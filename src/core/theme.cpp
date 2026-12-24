@@ -10,7 +10,7 @@ namespace theme {
 const RoleInfo& role(int r) { return ROLES[r]; }
 
 bool Theme::operator==(const Theme& o) const {
-    if (name != o.name || base != o.base) return false;
+    if (name != o.name || base != o.base || font != o.font || pixel != o.pixel || mono != o.mono) return false;
     for (int r = 0; r < ROLE_COUNT; ++r)
         if (set[r] != o.set[r] || (set[r] && color[r] != o.color[r])) return false;
     return true;
@@ -47,7 +47,7 @@ double luminance(uint32_t c) { return 0.2126 * to_linear(c >> 16 & 255) + 0.7152
 // The member keeps the step it had from the role's official colour. A step that would leave the
 // range of lightness is taken the other way, or a border on a very dark panel would vanish.
 uint32_t follow(uint32_t member, uint32_t from, uint32_t to) {
-    if (member == from) return to;
+    if (member == from) return safe_color(to);
     const Lab m = lab(member), f = lab(from), t = lab(to);
     double l = t.l + (m.l - f.l);
     if (l > 1.0 || l < 0.0) l = t.l - (m.l - f.l);
@@ -71,16 +71,33 @@ double contrast(uint32_t a, uint32_t b) {
     return x > y ? x / y : y / x;
 }
 
-uint32_t color_of(const Theme& t, int r, const uint32_t* official) { return t.set[r] ? t.color[r] : official[ROLES[r].base] & 0xffffff; }
+uint32_t color_of(const Theme& t, int r, const uint32_t* official) {
+    if (t.set[r]) return t.color[r];
+    const uint32_t own = official[ROLES[r].base] & 0xffffff;
+    const int p = ROLES[r].parent;
+    return p >= 0 && t.set[p] ? follow(own, official[ROLES[p].base] & 0xffffff, t.color[p]) : own;
+}
 
 void build_table(const Theme& t, const uint32_t* official, uint32_t* out) {
     memcpy(out, official, sizeof(uint32_t) * COLORS);
     for (int r = 0; r < ROLE_COUNT; ++r) {
-        if (!t.set[r]) continue;
-        const uint32_t to = safe_color(t.color[r]), from = official[ROLES[r].base] & 0xffffff;
+        if (!t.set[r] && (ROLES[r].parent < 0 || !t.set[ROLES[r].parent])) continue;
+        const uint32_t to = color_of(t, r, official) & 0xffffff, from = official[ROLES[r].base] & 0xffffff;
         for (int i : ROLES[r].members) out[i] = (official[i] & 0xff000000) | follow(official[i] & 0xffffff, from, to);
-        out[ROLES[r].base] = (official[ROLES[r].base] & 0xff000000) | to;
+        out[ROLES[r].base] = (official[ROLES[r].base] & 0xff000000) | safe_color(to);
     }
+    // The headings in the shortcut window are title bars in all but name: same colours, not the same step.
+    const auto differs = [&](int r) { return t.set[r] && (t.color[r] & 0xffffff) != (official[ROLES[r].base] & 0xffffff); };
+    if (differs(TITLE)) for (int i : {273, 274, 275, 276}) out[i] = (official[i] & 0xff000000) | safe_color(t.color[TITLE]);
+    if (differs(TITLE_TEXT)) out[288] = (official[288] & 0xff000000) | safe_color(t.color[TITLE_TEXT]);
+    if (!t.mono) return;
+    // Everything keeps its lightness and takes the panel's tint; roles the user set stay as they are.
+    const Lab tint = lab(color_of(t, PANEL, official));
+    bool keep[COLORS] = {};
+    for (int i : {0, 1, 53, 54, 63, 64, 121, 122}) keep[i] = true;      // no colours, see roles.inc
+    for (int r = 0; r < ROLE_COUNT; ++r) keep[ROLES[r].base] = t.set[r];
+    for (int i = 0; i < COLORS; ++i)
+        if (!keep[i]) out[i] = (out[i] & 0xff000000) | safe_color(rgb({lab(out[i] & 0xffffff).l, tint.a, tint.b}));
 }
 
 void rgb_to_hsv(uint32_t c, double* h, double* s, double* v) {
@@ -158,6 +175,9 @@ std::string serialize(const Theme& t) {
     std::wstring name = t.name;
     for (wchar_t& c : name) if (c < 32) c = L' ';
     std::string o = "SAI2 theme 1\nname=" + utf8(name) + "\nbase=" + (t.base ? "dark" : "light") + "\n";
+    if (!t.font.empty()) o += "font=" + utf8(t.font) + "\n";
+    if (t.pixel) o += "pixel=1\n";
+    if (t.mono) o += "mono=1\n";
     for (int r = 0; r < ROLE_COUNT; ++r)
         if (t.set[r]) o += std::string(ROLES[r].key) + "=" + utf8(to_hex(t.color[r])) + "\n";
     return o;
@@ -182,6 +202,9 @@ bool parse(const std::string& text, Theme* out, std::wstring* error) {
         if (line.empty() || line[0] == ';' || eq == std::string::npos) continue;
         const std::string key = trim(line.substr(0, eq)), value = trim(line.substr(eq + 1));
         if (key == "name") { t.name = wide(value).substr(0, 60); continue; }
+        if (key == "font") { t.font = wide(value).substr(0, 31); continue; }
+        if (key == "pixel") { t.pixel = value == "1"; continue; }
+        if (key == "mono") { t.mono = value == "1"; continue; }
         if (key == "base") {
             if (value != "light" && value != "dark") { *error = L"配色文件里的底色写法不对"; return false; }
             t.base = value == "dark";

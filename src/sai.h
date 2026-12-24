@@ -19,7 +19,8 @@ struct Host {
     uintptr_t ui_scale;                 // int: dpi of the interface, 0 = automatic
     uintptr_t skins_head, skins_tail;   // list of built skins, one per scheme
     uintptr_t restyle;                  // void(int ui_scale): every window looks its style up again
-    uintptr_t font_return;              // return address of the interface's CreateFontIndirectW call
+    uintptr_t skin_free;                // void(Skin*): fonts, tinted icons and the skin itself
+    uintptr_t skin_fonts[2];            // the function that makes a skin's fonts, start and end
 };
 extern const Host* host;                // null: unknown build, the plugin does nothing
 extern uintptr_t base;

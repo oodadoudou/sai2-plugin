@@ -9,13 +9,14 @@ namespace theme {
 constexpr int COLORS = 306;
 
 enum Role {
-    CANVAS, PANEL, WINDOW, FIELD, TEXT, TEXT_DISABLED, TEXT_SELECTED, TEXT_HOVER,
-    SELECTED, HOVER, SCROLL, SLIDER, BORDER, BUTTON, TITLE, TITLE_TEXT, ACCENT, ROLE_COUNT
+    CANVAS, PANEL, WINDOW, FIELD, TEXT, TEXT_DISABLED, BUTTON, BUTTON_TEXT, SELECTED, HOVER,
+    SLIDER, BORDER, TITLE, TITLE_TEXT, ACCENT, ROLE_COUNT
 };
 struct RoleInfo {
     const char* key;          // in preset files, never change
     const wchar_t* label;     // in the panel
     int base;                 // table entry that shows this role's colour exactly
+    int parent;               // while this role is not set it follows that one; -1: stays official
     std::vector<int> members; // entries that follow it, keeping their difference to the base
 };
 const RoleInfo& role(int r);
@@ -25,10 +26,13 @@ struct Theme {
     int base = 0;                       // 0: built on the official light table, 1: on the dark one
     uint32_t color[ROLE_COUNT] = {};    // 0x00RRGGBB
     bool set[ROLE_COUNT] = {};          // false: the official colour
+    std::wstring font;                  // the interface font it is made for; empty: SAI2's own
+    bool mono = false;                  // no colour anywhere in the interface but what the roles set
+    bool pixel = false;                 // draw that font without smoothing
     bool operator==(const Theme& o) const;
 };
 
-// The colour a role has: its own or the official one.
+// The colour a role has: its own, one that follows its parent, or the official one.
 uint32_t color_of(const Theme& t, int role, const uint32_t* official_base);
 void build_table(const Theme& t, const uint32_t* official_base, uint32_t* out);
 // Pure black and white have broken colour tools for SAI before: keep one step away.

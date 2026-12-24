@@ -45,7 +45,7 @@ with Panel() as p:
     p.press(101); p.type_name('我的/配色:1'); check('saved under its name', p.name() == '★ 我的/配色:1'); check('one preset file', len(os.listdir(data + r'\presets')) == 1)
     p.press(102); p.type_name('新名字'); check('renamed', p.name() == '★ 新名字' and len(os.listdir(data + r'\presets')) == 1)
     p.choose(100, 6); check('switch preset', p.name() == '深夜蓝'); shot(p.h, OUT + r'\panel3.png')
-    p.choose(108, 3); p.press(110); p.press(113)
+    p.choose(100, 9); shot(p.h, OUT + r'\panel4.png'); p.choose(100, 6); p.choose(108, 3); p.press(110); p.press(113)
 check('OK keeps settings', 'font=' in open(data + r'\settings.ini', encoding='utf8').read() and '深夜蓝' in open(data + r'\current-light.saitheme', encoding='utf8').read())
 saved = {f: open(os.path.join(data, f), 'rb').read() for f in os.listdir(data) if os.path.isfile(os.path.join(data, f)) and not f.endswith('.log')}
 with Panel() as p:

@@ -82,20 +82,20 @@ void draw_sample(G::Graphics& g) {
     p.box(FIELD, 14, 82, 128, 20, true, BORDER);
     p.box(SLIDER, 15, 83, 76, 18);
     p.text(TEXT, L"60%", 110, 83, 12, false);
-    p.box(SELECTED, 14, 112, 118, 24, true, ACCENT);
-    p.text(TEXT_SELECTED, L"已选中", 20, 115);
+    p.box(SELECTED, 14, 112, 118, 24);
+    p.text(TEXT, L"已选中", 20, 115, 12, false);
     p.box(HOVER, 14, 140, 118, 24);
-    p.text(TEXT_HOVER, L"鼠标悬停", 20, 143);
+    p.text(TEXT, L"鼠标悬停", 20, 143, 12, false);
     p.text(TEXT, L"未选中", 20, 171, 12, true);
     p.text(TEXT_DISABLED, L"禁用的文字", 20, 199);
     p.box(BORDER, 14, 224, 118, 1, false);
     p.hit(BORDER, 14, 220, 118, 9);
     p.box(BUTTON, 14, 236, 56, 24, true, BORDER);
-    p.text(TEXT, L"确定", 28, 239, 12, false);
+    p.text(BUTTON_TEXT, L"确定", 28, 239);
     p.box(BUTTON, 76, 236, 56, 24, true, BORDER);
-    p.text(TEXT_DISABLED, L"取消", 90, 239, 12, false);
-    p.box(BORDER, 138, 108, 1, 178, false);
-    p.box(SCROLL, 141, 118, 9, 66);
+    p.text(BUTTON_TEXT, L"取消", 90, 239);
+    p.box(WINDOW, 139, 108, 12, 178);
+    p.box(BUTTON, 141, 118, 9, 66);
     // right: canvas
     p.box(CANVAS, 158, 54, 276, 214, true, BORDER);
     G::SolidBrush paper(G::Color(255, 255, 255, 255));
@@ -103,7 +103,8 @@ void draw_sample(G::Graphics& g) {
     G::Pen stroke(G::Color(255, 70, 90, 140), G::REAL(px(3)));
     g.DrawBezier(&stroke, px(SX + 226), px(SY + 200), px(SX + 270), px(SY + 90), px(SX + 310), px(SY + 240), px(SX + 366), px(SY + 112));
     p.text(TEXT, L"画布外背景", 164, 58, 11, false);
-    p.box(SCROLL, 200, 271, 130, 9);
+    p.box(WINDOW, 158, 270, 176, 11);
+    p.box(BUTTON, 200, 271, 130, 9);
     p.text(ACCENT, L"特殊效果", 340, 270, 11);
     // the chosen one, outlined so that it shows on any colour
     for (const Spot& s : spots) {
@@ -184,10 +185,11 @@ void label(G::Graphics& g, const std::wstring& s, double x, double y, double siz
 // What text sits on what: a warning when it gets hard to read.
 std::wstring readability() {
     const struct { int text, back; const wchar_t* what; } pairs[] = {
-        {TEXT, PANEL, L"普通文字在面板上"}, {TEXT, WINDOW, L"普通文字在窗口底色上"}, {TEXT, FIELD, L"普通文字在输入框里"},
-        {TEXT_SELECTED, SELECTED, L"选中文字"}, {TEXT_HOVER, HOVER, L"悬停文字"}, {TITLE_TEXT, TITLE, L"标题栏文字"}};
+        {TEXT, PANEL, L"文字在面板上"}, {TEXT, FIELD, L"文字在输入框里"}, {TEXT, SELECTED, L"文字在选中背景上"}, {TEXT, HOVER, L"文字在悬停背景上"},
+        {BUTTON_TEXT, BUTTON, L"按钮上的字"}, {TITLE_TEXT, TITLE, L"标题栏文字"}};
     for (auto& p : pairs)
         if ((picked == p.text || picked == p.back) && contrast(shown(p.text), shown(p.back)) < 3) return std::wstring(p.what) + L"和底色太接近，会看不清";
+    if (picked == BUTTON && contrast(shown(BUTTON), 0xffffff) < 2.4) return L"按钮太浅：上面的白色图标是固定的，会看不清";
     return L"";
 }
 
@@ -582,7 +584,7 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         ReleaseDC(h, dc);
         std::sort(fonts.begin(), fonts.end(), [](auto& a, auto& b) { return CompareStringEx(LOCALE_NAME_USER_DEFAULT, 0, a.c_str(), -1, b.c_str(), -1, nullptr, nullptr, 0) == CSTR_LESS_THAN; });
         fonts.erase(std::unique(fonts.begin(), fonts.end()), fonts.end());
-        SendMessageW(item(ID_FONT), CB_ADDSTRING, 0, LPARAM(L"SAI2 默认字体"));
+        SendMessageW(item(ID_FONT), CB_ADDSTRING, 0, LPARAM(L"跟随配色（一般是默认字体）"));
         for (auto& f : fonts) SendMessageW(item(ID_FONT), CB_ADDSTRING, 0, LPARAM(f.c_str()));
         place();
         pull_color();

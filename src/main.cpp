@@ -31,7 +31,10 @@ void tables_for(const Settings& s, uint32_t out[2][sai::COLORS]) {
 bool write(const Settings& s) {
     uint32_t t[2][sai::COLORS];
     tables_for(s, t);
-    engine::set_font(s.font_on ? s.font : L"");
+    // The user's own choice of font first, then the one that belongs to the theme.
+    const theme::Theme& now = s.slot[s.lock ? 0 : engine::scheme()];
+    const bool own = !s.font.empty();
+    engine::set_font(!s.font_on ? L"" : own ? s.font : s.theme_on ? now.font : L"", !own && now.pixel);
     return engine::write_table(0, t[0]) && engine::write_table(1, t[1]);
 }
 
@@ -65,7 +68,7 @@ void place_button() {
     ClientToScreen(main_window, &origin);
     RECT c;
     GetClientRect(main_window, &c);
-    SetWindowPos(button, nullptr, origin.x + c.right - MulDiv(64, dpi, 96) - w - MulDiv(8, dpi, 96), origin.y + MulDiv(26, dpi, 96), w, h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    SetWindowPos(button, nullptr, origin.x + c.right - MulDiv(64, dpi, 96) - w - MulDiv(8, dpi, 96), origin.y - h - 1, w, h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
 }
 
 void CALLBACK moved(HWINEVENTHOOK, DWORD, HWND h, LONG object, LONG, DWORD, DWORD) {
@@ -125,7 +128,19 @@ LRESULT CALLBACK dev_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         memcpy(t, c->lpData, sizeof t);
         return bridge::run([&] { engine::write_table(engine::scheme(), t); engine::refresh(); });
     }
+    if (c->dwData == 3 && c->cbData == 4) {       // try a built-in theme, nothing is saved
+        Settings s;
+        s.lock = true;
+        s.slot[0] = theme::builtin()[*static_cast<const int*>(c->lpData)];
+        apply(s);
+        return bridge::run([] {});
+    }
     if (c->dwData == 2) { apply(settings); return bridge::run([] {}); }
+    if (c->dwData == 5 && c->cbData == 12) {
+        int v[3];
+        memcpy(v, c->lpData, 12);
+        return bridge::run([&] { engine::fake_mouse(HWND(INT_PTR(v[0])), v[1], v[2]); });
+    }
     if (c->dwData == 4) { open_panel(); return LRESULT(panel::window()); }
     if (c->dwData == 9) { PostQuitMessage(0); return 1; }
     return 0;
@@ -168,7 +183,7 @@ DWORD WINAPI worker(void*) {
     UnregisterClassW(d.lpszClassName, g_module);
     UnregisterClassW(L"Sai2ThemePanel", g_module);
     UnregisterClassW(L"Sai2ThemePrompt", g_module);
-    bridge::run([] { engine::set_font(L""); for (int s = 0; s < 2; ++s) engine::write_table(s, engine::official(s)); engine::refresh(); engine::stop(); });
+    bridge::run([] { engine::set_font(L"", false); for (int s = 0; s < 2; ++s) engine::write_table(s, engine::official(s)); engine::refresh(); engine::stop(); });
     bridge::close();
     Sleep(500);     // let SAI2's thread leave our code
     FreeLibraryAndExitThread(g_module, 0);

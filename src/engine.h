@@ -12,9 +12,12 @@ void start();                                   // remembers the official tables
 const uint32_t* official(int scheme);
 int scheme();                                   // the official light/dark choice right now
 bool write_table(int scheme, const uint32_t* colors);  // before SAI's window exists: enough
-void set_font(const std::wstring& face);        // empty: SAI's own
+void set_font(const std::wstring& face, bool pixel);        // empty: SAI's own
 void refresh();                                 // SAI's UI thread only: rebuild and repaint
 void stop();                                    // undo the font hook
+#ifdef PLUGIN_DEV
+void fake_mouse(HWND window, int x, int y);      // null: the real one again
+#endif
 int ui_dpi(HWND window);                        // the scale SAI2 draws this window at
 
 }  // namespace engine

@@ -8,7 +8,7 @@ k = C.WinDLL('kernel32', use_last_error=True); u = C.WinDLL('user32', use_last_e
 u.SetProcessDpiAwarenessContext(C.c_void_p(-4))
 for f in (k.OpenProcess, k.LoadLibraryW, u.FindWindowExW, u.SetWindowsHookExW, u.GetWindowDC, g.CreateCompatibleDC, g.CreateCompatibleBitmap, u.GetWindow): f.restype = C.c_void_p
 k.GetProcAddress.restype = C.c_void_p; k.GetProcAddress.argtypes = [C.c_void_p, C.c_char_p]
-u.SendMessageTimeoutW.argtypes = [C.c_void_p, W.UINT, C.c_void_p, C.c_void_p, W.UINT, W.UINT, C.c_void_p]
+u.SendMessageTimeoutW.argtypes = [C.c_void_p, W.UINT, C.c_size_t, C.c_ssize_t, W.UINT, W.UINT, C.c_void_p]
 
 def windows(pid=None, visible=True):
     out = []
@@ -38,7 +38,7 @@ def send(cmd, data=b'', timeout=20000):
     b = C.create_string_buffer(data, max(1, len(data)))
     class CDS(C.Structure): _fields_ = [('d', C.c_size_t), ('n', W.DWORD), ('p', C.c_void_p)]
     c = CDS(cmd, len(data), C.addressof(b)); r = C.c_size_t()
-    ok = u.SendMessageTimeoutW(h, 0x4a, None, C.addressof(c), 2, timeout, C.addressof(r))
+    ok = u.SendMessageTimeoutW(h, 0x4a, 0, C.addressof(c), 2, timeout, C.addressof(r))
     return bool(ok) and r.value
 
 def load(dll):

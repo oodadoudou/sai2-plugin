@@ -8,21 +8,35 @@ namespace {
 Table saved[2];
 std::mutex font_lock;
 std::wstring font_face;
+bool font_pixel;
 using CreateFontFn = HFONT(WINAPI*)(const LOGFONTW*);
 CreateFontFn real_create_font;
 void** font_slot;
 
+bool for_skin() {
+    void* from[6];
+    const int n = RtlCaptureStackBackTrace(0, 6, from, nullptr);
+    for (int i = 0; i < n; ++i) {
+        const uintptr_t a = uintptr_t(from[i]) - sai::base;
+        if (a >= sai::host->skin_fonts[0] && a < sai::host->skin_fonts[1]) return true;
+    }
+    return false;
+}
+
 HFONT WINAPI hook_create_font(const LOGFONTW* lf) {
-    // Only the call that makes interface fonts; the text tool's fonts go through untouched.
-    if (lf && uintptr_t(__builtin_return_address(0)) == sai::base + sai::host->font_return) {
+    // Only the fonts of a skin; the text tool's fonts go through untouched.
+    if (lf && for_skin()) {
         std::wstring face;
+        bool pixel;
         {
             std::lock_guard<std::mutex> g(font_lock);
             face = font_face;
+            pixel = font_pixel;
         }
         if (!face.empty() && face.size() < LF_FACESIZE) {
             LOGFONTW own = *lf;
             wcscpy(own.lfFaceName, face.c_str());
+            if (pixel) own.lfQuality = NONANTIALIASED_QUALITY;
             if (HFONT f = CreateFontIndirectW(&own)) return f;
         }
     }
@@ -52,6 +66,17 @@ void put_slot(void** slot, void* value) {
     VirtualProtect(slot, sizeof *slot, old, &old);
 }
 
+struct Skin { Skin *next, *prev; };
+Skin* retired;
+
+void free_retired() {
+    while (retired) {
+        Skin* const next = retired->next;
+        reinterpret_cast<void (*)(Skin*)>(sai::base + sai::host->skin_free)(retired);
+        retired = next;
+    }
+}
+
 // A style remembers the scheme it was built for and is only rebuilt for another one.
 BOOL CALLBACK forget_scheme(HWND hwnd, LPARAM) {
     if (auto* info = static_cast<unsigned char*>(GetPropW(hwnd, L"SYSTEMAX-WININFO")))
@@ -77,9 +102,10 @@ bool write_table(int scheme, const uint32_t* colors) {
     return true;
 }
 
-void set_font(const std::wstring& face) {
+void set_font(const std::wstring& face, bool pixel) {
     std::lock_guard<std::mutex> g(font_lock);
     font_face = face;
+    font_pixel = pixel;
     if (font_slot || face.empty()) return;
     font_slot = import_slot("GDI32.dll", "CreateFontIndirectW");
     if (!font_slot) return;
@@ -89,14 +115,38 @@ void set_font(const std::wstring& face) {
 
 void refresh() {
     // SAI keeps one built skin (fonts, tinted icons) per scheme. Take them out of its list so the
-    // next lookup builds new ones; the old stay allocated because controls may still point at them.
-    struct Skin { Skin *next, *prev; };
+    // next lookup builds new ones. The old are freed one change later: by then every window has
+    // looked its style up twice, and nothing further up this thread's stack can hold them either.
     Skin*& head = sai::at<Skin*>(sai::host->skins_head);
-    Skin*& tail = sai::at<Skin*>(sai::host->skins_tail);
-    head = tail = nullptr;
+    Skin* const old = head;
+    head = sai::at<Skin*>(sai::host->skins_tail) = nullptr;
     EnumThreadWindows(GetCurrentThreadId(), forget_scheme, 0);
     reinterpret_cast<void (*)(int)>(sai::base + sai::host->restyle)(sai::at<int>(sai::host->ui_scale));
+    free_retired();
+    retired = old;
 }
+
+#ifdef PLUGIN_DEV
+namespace {
+HWND fake_window;
+POINT fake_point;
+BOOL WINAPI fake_pos(POINT* p) { if (!fake_window) return GetCursorPos(p); *p = fake_point; return TRUE; }
+HWND WINAPI fake_from(POINT p) { return fake_window ? fake_window : WindowFromPoint(p); }
+HWND WINAPI fake_front() { return fake_window ? GetAncestor(fake_window, GA_ROOT) : GetForegroundWindow(); }
+HWND WINAPI fake_active() { return fake_window ? GetAncestor(fake_window, GA_ROOT) : GetActiveWindow(); }
+DWORD WINAPI fake_msgpos() { return fake_window ? DWORD(MAKELONG(fake_point.x, fake_point.y)) : GetMessagePos(); }
+struct Fake { const char* name; void* ours; void** slot; void* real; } fakes[] = {
+    {"GetCursorPos", reinterpret_cast<void*>(&fake_pos)}, {"WindowFromPoint", reinterpret_cast<void*>(&fake_from)}, {"GetForegroundWindow", reinterpret_cast<void*>(&fake_front)},
+    {"GetActiveWindow", reinterpret_cast<void*>(&fake_active)}, {"GetMessagePos", reinterpret_cast<void*>(&fake_msgpos)}};
+void unfake() { for (Fake& f : fakes) if (f.slot) { put_slot(f.slot, f.real); f.slot = nullptr; } }
+}  // namespace
+void fake_mouse(HWND window, int x, int y) {
+    fake_point = {x, y};
+    fake_window = window;
+    if (!window) return unfake();
+    for (Fake& f : fakes) if (!f.slot && (f.slot = import_slot("USER32.dll", f.name))) { f.real = *f.slot; put_slot(f.slot, f.ours); }
+}
+#endif
 
 int ui_dpi(HWND window) {
     int dpi = sai::at<int>(sai::host->ui_scale);
@@ -105,6 +155,9 @@ int ui_dpi(HWND window) {
 }
 
 void stop() {
+#ifdef PLUGIN_DEV
+    unfake();
+#endif
     if (font_slot && *font_slot == reinterpret_cast<void*>(&hook_create_font)) put_slot(font_slot, reinterpret_cast<void*>(real_create_font));
     font_slot = nullptr;
 }
