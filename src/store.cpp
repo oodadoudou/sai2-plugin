@@ -1,0 +1,192 @@
+#include "store.h"
+#include <stdarg.h>
+#include <stdio.h>
+#include <algorithm>
+
+namespace store {
+namespace {
+
+std::wstring preset_folder() {
+    const std::wstring f = folder();
+    if (f.empty()) return f;
+    CreateDirectoryW((f + L"\\presets").c_str(), nullptr);
+    return f + L"\\presets";
+}
+
+struct File { std::wstring path; theme::Theme theme; };
+std::vector<File> preset_files() {
+    std::vector<File> out;
+    const std::wstring dir = preset_folder();
+    WIN32_FIND_DATAW d;
+    HANDLE h = dir.empty() ? INVALID_HANDLE_VALUE : FindFirstFileW((dir + L"\\*.saitheme").c_str(), &d);
+    if (h == INVALID_HANDLE_VALUE) return out;
+    do {
+        File f;
+        std::string text;
+        std::wstring error;
+        f.path = dir + L"\\" + d.cFileName;
+        if (!(d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && read_file(f.path, &text) && theme::parse(text, &f.theme, &error)) out.push_back(f);
+    } while (FindNextFileW(h, &d));
+    FindClose(h);
+    return out;
+}
+
+std::string line_value(const std::string& text, const char* key) {
+    const std::string want = std::string("\n") + key + "=";
+    const std::string all = "\n" + text;
+    const size_t a = all.find(want);
+    if (a == std::string::npos) return "";
+    const size_t b = all.find('\n', a + 1);
+    std::string v = all.substr(a + want.size(), b == std::string::npos ? b : b - a - want.size());
+    while (!v.empty() && v.back() == '\r') v.pop_back();
+    return v;
+}
+
+}  // namespace
+
+std::wstring folder() {
+    static const std::wstring f = [] {
+        // From the environment: this runs while SAI2 is still loading, too early for shell functions.
+        std::wstring r;
+        wchar_t p[1024];
+#ifdef PLUGIN_DEV
+        const DWORD n = GetEnvironmentVariableW(L"TEMP", p, 1024);   // tests never touch the real settings
+#else
+        const DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", p, 1024);
+#endif
+        if (n && n < 1024) r = std::wstring(p) + L"\\SAI2-Theme-Plugin";
+        if (!r.empty() && !CreateDirectoryW(r.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) r.clear();
+        return r;
+    }();
+    return f;
+}
+
+bool read_file(const std::wstring& path, std::string* out) {
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    LARGE_INTEGER n;
+    bool ok = GetFileSizeEx(h, &n) && n.QuadPart <= 1 << 20;
+    DWORD got = 0;
+    if (ok) {
+        out->resize(size_t(n.QuadPart));
+        ok = ReadFile(h, &(*out)[0], DWORD(out->size()), &got, nullptr) && got == out->size();
+    }
+    CloseHandle(h);
+    return ok;
+}
+
+bool write_file(const std::wstring& path, const std::string& data) {
+    const std::wstring temp = path + L".tmp";
+    HANDLE h = CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD put = 0;
+    const bool ok = WriteFile(h, data.data(), DWORD(data.size()), &put, nullptr) && put == data.size() && FlushFileBuffers(h);
+    CloseHandle(h);
+    if (ok && MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) return true;
+    DeleteFileW(temp.c_str());
+    return false;
+}
+
+Settings load() {
+    Settings s;
+    s.slot[1].base = 1;
+    s.slot[0].name = theme::builtin()[0].name;
+    s.slot[1].name = theme::builtin()[1].name;
+    const std::wstring dir = folder();
+    std::string text;
+    std::wstring error;
+    if (dir.empty()) return s;
+    if (read_file(dir + L"\\settings.ini", &text)) {
+        s.theme_on = line_value(text, "theme") != "0";
+        s.font_on = line_value(text, "font_on") != "0";
+        s.lock = line_value(text, "lock") != "0";
+        s.font = theme::wide(line_value(text, "font"));
+    } else {
+        s.lock = false;     // first start: exactly what SAI2 shows by itself
+    }
+    for (int i = 0; i < 2; ++i) {
+        theme::Theme t;
+        if (read_file(dir + (i ? L"\\current-dark.saitheme" : L"\\current-light.saitheme"), &text) && theme::parse(text, &t, &error)) s.slot[i] = t;
+    }
+    return s;
+}
+
+bool save(const Settings& s) {
+    const std::wstring dir = folder();
+    if (dir.empty()) return false;
+    const std::string text = std::string("theme=") + (s.theme_on ? "1" : "0") + "\nfont_on=" + (s.font_on ? "1" : "0") + "\nlock=" + (s.lock ? "1" : "0") +
+                             "\nfont=" + theme::utf8(s.font) + "\n";
+    bool ok = write_file(dir + L"\\current-light.saitheme", theme::serialize(s.slot[0]));
+    ok &= write_file(dir + L"\\current-dark.saitheme", theme::serialize(s.slot[1]));
+    ok &= write_file(dir + L"\\settings.ini", text);
+    return ok;
+}
+
+std::vector<theme::Theme> presets() {
+    std::vector<theme::Theme> out;
+    for (auto& f : preset_files()) out.push_back(f.theme);
+    std::sort(out.begin(), out.end(), [](const theme::Theme& a, const theme::Theme& b) { return CompareStringEx(LOCALE_NAME_USER_DEFAULT, 0, a.name.c_str(), -1, b.name.c_str(), -1, nullptr, nullptr, 0) == CSTR_LESS_THAN; });
+    return out;
+}
+
+bool save_preset(const theme::Theme& t) {
+    const std::wstring dir = preset_folder();
+    if (dir.empty()) return false;
+    for (auto& f : preset_files())
+        if (f.theme.name == t.name) return write_file(f.path, theme::serialize(t));
+    std::wstring stem;
+    for (wchar_t c : t.name) stem += c < 32 || wcschr(L"<>:\"/\\|?*.", c) ? L'_' : c;
+    stem = L"配色-" + stem;     // never a reserved device name
+    for (int i = 1; i < 1000; ++i) {
+        const std::wstring path = dir + L"\\" + stem + (i > 1 ? L" " + std::to_wstring(i) : L"") + L".saitheme";
+        if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) return write_file(path, theme::serialize(t));
+    }
+    return false;
+}
+
+bool delete_preset(const std::wstring& name) {
+    bool ok = false;
+    for (auto& f : preset_files())
+        if (f.theme.name == name) ok |= DeleteFileW(f.path.c_str()) != 0;
+    return ok;
+}
+
+void log(const wchar_t* format, ...) {
+    const std::wstring dir = folder();
+    if (dir.empty()) return;
+    wchar_t line[700];
+    va_list a;
+    va_start(a, format);
+    _vsnwprintf(line, 699, format, a);
+    va_end(a);
+    line[699] = 0;
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    char stamp[40];
+    snprintf(stamp, sizeof stamp, "%04d-%02d-%02d %02d:%02d:%02d ", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+    HANDLE h = CreateFileW((dir + L"\\plugin.log").c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return;
+    LARGE_INTEGER n;
+    if (GetFileSizeEx(h, &n) && n.QuadPart > 200000) {
+        CloseHandle(h);
+        MoveFileExW((dir + L"\\plugin.log").c_str(), (dir + L"\\plugin.old.log").c_str(), MOVEFILE_REPLACE_EXISTING);
+        h = CreateFileW((dir + L"\\plugin.log").c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, 0, nullptr);
+        if (h == INVALID_HANDLE_VALUE) return;
+    }
+    const std::string text = stamp + theme::utf8(line) + "\r\n";
+    DWORD put;
+    WriteFile(h, text.data(), DWORD(text.size()), &put, nullptr);
+    CloseHandle(h);
+}
+
+bool mark_running() {
+    const std::wstring p = folder() + L"\\running";
+    const bool left = GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES;
+    HANDLE h = CreateFileW(p.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    return left;
+}
+
+void mark_stopped() { DeleteFileW((folder() + L"\\running").c_str()); }
+
+}  // namespace store

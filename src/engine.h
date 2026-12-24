@@ -1,0 +1,20 @@
+#pragma once
+// Puts colours and the interface font into the running SAI2.
+#include <stdint.h>
+#include <string>
+#include "sai.h"
+
+namespace engine {
+
+using Table = uint32_t[sai::COLORS];
+
+void start();                                   // remembers the official tables
+const uint32_t* official(int scheme);
+int scheme();                                   // the official light/dark choice right now
+bool write_table(int scheme, const uint32_t* colors);  // before SAI's window exists: enough
+void set_font(const std::wstring& face);        // empty: SAI's own
+void refresh();                                 // SAI's UI thread only: rebuild and repaint
+void stop();                                    // undo the font hook
+int ui_dpi(HWND window);                        // the scale SAI2 draws this window at
+
+}  // namespace engine

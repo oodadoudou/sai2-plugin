@@ -1,0 +1,14 @@
+# 用户的程序、设置、画，以及工具和编译结果，都不进仓库
+test-sai2/
+test-profile/
+backup/
+.devtools/
+.cache/
+build/
+shots/
+*.sai2
+*.sai
+*.ssd
+*.slc
+sai2.exe
+7ewl.dll

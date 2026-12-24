@@ -1,0 +1,20 @@
+// PROVISIONAL until measured in the running program (tools/idmap.py).
+static const RoleInfo ROLES[ROLE_COUNT] = {
+    {"canvas", L"画布外背景", 151, {151, 152}},
+    {"panel", L"面板与控件底色", 18, {18, 19, 20, 21, 22}},
+    {"window", L"窗口底色", 24, {24, 27}},
+    {"input", L"输入框底色", 23, {23, 65, 66}},
+    {"text", L"普通文字", 2, {2, 123, 213, 240}},
+    {"text_disabled", L"禁用文字", 7, {7}},
+    {"text_selected", L"选中文字", 291, {291}},
+    {"text_hover", L"悬停文字", 292, {292}},
+    {"selected", L"选中背景", 55, {55, 81, 83}},
+    {"hover", L"悬停背景", 67, {67, 68, 69, 70}},
+    {"scroll", L"滚动条滑块", 39, {39, 40}},
+    {"slider", L"数值条与预填充", 125, {125}},
+    {"border", L"细边框与分隔线", 32, {32, 33, 34}},
+    {"button", L"按钮底色", 73, {73, 74, 75, 76}},
+    {"title", L"标题栏底色", 131, {131, 132}},
+    {"title_text", L"标题栏文字", 137, {137}},
+    {"accent", L"强调色", 130, {130}},
+};

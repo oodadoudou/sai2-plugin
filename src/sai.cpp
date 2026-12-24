@@ -1,0 +1,67 @@
+#include "sai.h"
+#include <stddef.h>
+#include <string.h>
+
+namespace sai {
+
+const Host* host;
+uintptr_t base;
+
+static const Host HOSTS[] = {
+    {"2026.10.19", 0xf8c9aaab4c6ecae7ull, {0x469470, 0x468fa0}, 0x4329f0, 0x4a11a0, 0x483d28, 0x483db8, 0x483dc0, 0x2447d0, 0x2dce08},
+};
+
+const Host* host_for_text(uint64_t fnv) {
+    for (const Host& h : HOSTS)
+        if (h.text_fnv == fnv) return &h;
+    return nullptr;
+}
+
+bool text_hash(const wchar_t* path, uint64_t* out) {
+    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    LARGE_INTEGER size;
+    const bool sized = GetFileSizeEx(f, &size);
+    HANDLE map = CreateFileMappingW(f, nullptr, PAGE_READONLY, 0, 0, nullptr);
+    CloseHandle(f);
+    if (!map || !sized) { if (map) CloseHandle(map); return false; }
+    auto* file = static_cast<const unsigned char*>(MapViewOfFile(map, FILE_MAP_READ, 0, 0, 0));
+    CloseHandle(map);
+    if (!file) return false;
+    bool ok = false;
+    const uint64_t bytes = uint64_t(size.QuadPart);
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(file);
+    if (bytes >= sizeof *dos && dos->e_magic == IMAGE_DOS_SIGNATURE && dos->e_lfanew > 0 && uint64_t(dos->e_lfanew) + sizeof(IMAGE_NT_HEADERS64) <= bytes) {
+        const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(file + dos->e_lfanew);
+        const uint64_t table = uint64_t(dos->e_lfanew) + offsetof(IMAGE_NT_HEADERS64, OptionalHeader) + nt->FileHeader.SizeOfOptionalHeader;
+        if (nt->Signature == IMAGE_NT_SIGNATURE && nt->FileHeader.Machine == IMAGE_FILE_MACHINE_AMD64 && nt->FileHeader.NumberOfSections >= 1 &&
+            table + uint64_t(nt->FileHeader.NumberOfSections) * sizeof(IMAGE_SECTION_HEADER) <= bytes) {
+            const auto* sec = reinterpret_cast<const IMAGE_SECTION_HEADER*>(file + table);
+            if (!memcmp(sec->Name, ".text\0\0\0", 8) && sec->VirtualAddress == 0x1000 && uint64_t(sec->PointerToRawData) + sec->SizeOfRawData <= bytes) {
+                uint64_t h = 0xcbf29ce484222325ull;
+                for (DWORD j = 0; j < sec->SizeOfRawData; ++j) h = (h ^ file[sec->PointerToRawData + j]) * 0x100000001b3ull;
+                *out = h;
+                ok = true;
+            }
+        }
+    }
+    UnmapViewOfFile(file);
+    return ok;
+}
+
+bool detect() {
+    base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    wchar_t path[1024];
+    uint64_t hash;
+    const DWORD n = GetModuleFileNameW(nullptr, path, 1024);
+    if (!n || n >= 1024 || !text_hash(path, &hash)) return false;
+    const Host* h = host_for_text(hash);
+    if (!h) return false;
+    // The file is the right one; the memory must look right too before anything is written.
+    for (int s = 0; s < 2; ++s)
+        if (at<uint64_t>(h->table_ptrs + 8 * s) != base + h->table[s] || at<uint32_t>(h->table[s]) != uint32_t(COLORS)) return false;
+    host = h;
+    return true;
+}
+
+}  // namespace sai

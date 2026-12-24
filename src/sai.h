@@ -1,0 +1,33 @@
+#pragma once
+// Everything that depends on one exact SAI2 build. Build detection and the .text hash follow
+// SAI2-RefBoard (MIT, (c) 2026 lebepoho-design; docs/LICENSE-SAI2-RefBoard.txt).
+#include <windows.h>
+#include <stdint.h>
+
+namespace sai {
+
+constexpr int COLORS = 306;             // entries of one colour table, [0] is the count
+constexpr int FIRST_COLOR = 2;          // [0] count, [1] a constant
+enum Scheme { LIGHT = 0, DARK = 1 };
+
+struct Host {
+    const char* name;
+    uint64_t text_fnv;                  // FNV-1a 64 of .text in the sai2.exe file
+    uintptr_t table[2];                 // colour tables, light and dark: uint32 0x00RRGGBB
+    uintptr_t table_ptrs;               // the two pointers to them
+    uintptr_t scheme;                   // int: the official light/dark choice
+    uintptr_t ui_scale;                 // int: dpi of the interface, 0 = automatic
+    uintptr_t skins_head, skins_tail;   // list of built skins, one per scheme
+    uintptr_t restyle;                  // void(int ui_scale): every window looks its style up again
+    uintptr_t font_return;              // return address of the interface's CreateFontIndirectW call
+};
+extern const Host* host;                // null: unknown build, the plugin does nothing
+extern uintptr_t base;
+
+bool text_hash(const wchar_t* path, uint64_t* out);
+const Host* host_for_text(uint64_t fnv);
+bool detect();                          // sets base and host; also checks the tables in memory
+
+template <class T> T& at(uintptr_t rva) { return *reinterpret_cast<T*>(base + rva); }
+
+}  // namespace sai
