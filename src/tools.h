@@ -6,7 +6,7 @@
 #include <functional>
 
 struct ToolSettings {
-    bool picker_button = true, gray_button = true;  // what the menu row offers
+    bool picker_button = true, gray_button = true, filter_button = true;  // what the menu row offers
     int wheel = 2;              // 0 square, 1 triangle, 2 constant lightness
     int groups = 1 | 4;         // sliders shown: 1 HSV, 2 RGB, 4 LCH
     int gray_how = 0;           // color::Gray

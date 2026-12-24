@@ -487,6 +487,7 @@ void command(int id, int code) {
         if (host.tools) {
             AppendMenuW(m, MF_STRING | (host.tools->picker_button ? MF_CHECKED : 0), 4, L"启用取色窗口");
             AppendMenuW(m, MF_STRING | (host.tools->gray_button ? MF_CHECKED : 0), 5, L"启用灰度预览");
+            AppendMenuW(m, MF_STRING | (host.tools->filter_button ? MF_CHECKED : 0), 6, L"启用滤镜");
         }
         AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(m, MF_STRING, 3, L"打开配色和日志所在的文件夹");
@@ -498,7 +499,8 @@ void command(int id, int code) {
         if (c == 2) { draft.font_on = !draft.font_on; changed(); }
         if (c == 4) host.tools->picker_button = !host.tools->picker_button;
         if (c == 5) host.tools->gray_button = !host.tools->gray_button;
-        if (c == 4 || c == 5) host.tools_changed();     // at once, not with 确定: no colours involved
+        if (c == 6) host.tools->filter_button = !host.tools->filter_button;
+        if (c >= 4) host.tools_changed();     // at once, not with 确定: no colours involved
         if (c == 3) ShellExecuteW(self, L"open", store::folder().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         break;
     }

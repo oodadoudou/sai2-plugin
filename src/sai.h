@@ -10,6 +10,15 @@ constexpr int COLORS = 306;             // entries of one colour table, [0] is t
 constexpr int FIRST_COLOR = 2;          // [0] count, [1] a constant
 enum Scheme { LIGHT = 0, DARK = 1 };
 
+struct Filters {                        // SAI2's own filter machinery, and the pieces of its dialogs
+    uintptr_t create, show, close;      // Object*(Desc*, void* params), int(Object*), void(Object*, bool keep)
+    uintptr_t app, doc, busy, current;  // the program, the open canvas, something modal is going on, the filter that is open
+    uintptr_t texts, skin;              // table of texts for ids 0x1xxxx (null), the default skin
+    uintptr_t rows, grid, column, row, gap, label, slider, set_slider;
+    uintptr_t owner;                    // the params a dialog belongs to
+    uintptr_t changed[3];               // a slider was pressed, moved, let go
+};
+
 struct Host {
     const char* name;
     uint64_t text_fnv;                  // FNV-1a 64 of .text in the sai2.exe file
@@ -24,6 +33,7 @@ struct Host {
     uintptr_t draw_color;               // uint32 0xAARRGGBB: the foreground colour
     uintptr_t set_draw_color;           // void(uint64 of four 16-bit b, g, r, 0): what a palette click calls
     int canvas_id;                      // control id of the area the canvas views lie in
+    Filters filters;
 };
 extern const Host* host;                // null: unknown build, the plugin does nothing
 extern uintptr_t base;

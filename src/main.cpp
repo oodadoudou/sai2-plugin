@@ -4,7 +4,9 @@
 #include <string.h>
 #include <atomic>
 #include "bridge.h"
+#include "core/filters.h"
 #include "engine.h"
+#include "filters.h"
 #include "panel.h"
 #include "sai.h"
 #include "store.h"
@@ -16,13 +18,14 @@ extern "C" __declspec(dllexport) void sai2_theme_plugin() {}
 namespace {
 
 Settings settings;
+bool beside;                    // development build next to an installed plugin: commands only
 ToolSettings tool_settings;
 bool paused;                    // SAI2 did not close normally last time: colours wait for the user
 std::atomic<HWND> main_window{nullptr};
-struct Button { const wchar_t* text; int width; HWND h; } buttons[] = {{L"主题配色", 64, nullptr}, {L"取色", 40, nullptr}, {L"灰度", 40, nullptr}};     // from the right
-enum { THEME, PICKER, GRAY };
+struct Button { const wchar_t* text; int width; HWND h; } buttons[] = {{L"主题配色", 64, nullptr}, {L"取色", 40, nullptr}, {L"灰度", 40, nullptr}, {L"滤镜", 40, nullptr}};     // from the right
+enum { THEME, PICKER, GRAY, FILTER, BUTTONS };
 HWND hovered;
-bool offered(int i) { return i == THEME || (i == PICKER ? tool_settings.picker_button : tool_settings.gray_button); }
+bool offered(int i) { return i == THEME || (i == PICKER ? tool_settings.picker_button : i == GRAY ? tool_settings.gray_button : tool_settings.filter_button); }
 bool pressed(int i) { return i == PICKER ? tools::picker_open() : i == GRAY && (tools::gray_open() || tools::overlay_open()); }
 void redraw_buttons() { for (Button& b : buttons) if (b.h) InvalidateRect(b.h, nullptr, TRUE); }
 
@@ -102,6 +105,19 @@ void gray_menu(HWND from) {
     SetForegroundWindow(main_window);
 }
 
+void filter_menu(HWND from) {
+    HMENU m = CreatePopupMenu();
+    const bool ready = filter_host::ready() && IsWindowEnabled(main_window);
+    for (int i = 0; i < filters::COUNT; ++i) AppendMenuW(m, MF_STRING | (ready ? 0 : MF_GRAYED), i + 1, filters::LIST[i].menu);
+    RECT r;
+    GetWindowRect(from, &r);
+    SetForegroundWindow(from);
+    const int c = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTALIGN, r.right, r.bottom, 0, from, nullptr);
+    DestroyMenu(m);
+    SetForegroundWindow(main_window);
+    if (c) bridge::post([c] { filter_host::open(c - 1); });     // SAI2 itself says why when a layer is locked
+}
+
 // The way in: small buttons on the empty part of SAI2's menu row.
 void place_button() {
     RECT r;
@@ -113,7 +129,7 @@ void place_button() {
     RECT c;
     GetClientRect(main_window, &c);
     int right = origin.x + c.right - MulDiv(72, dpi, 96);
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < BUTTONS; ++i) {
         Button& b = buttons[i];
         if (!b.h) continue;
         if (!offered(i)) { ShowWindow(b.h, SW_HIDE); continue; }
@@ -129,12 +145,13 @@ void CALLBACK moved(HWINEVENTHOOK, DWORD, HWND h, LONG object, LONG, DWORD, DWOR
 
 LRESULT CALLBACK button_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     int me = 0;
-    for (int i = 0; i < 3; ++i) if (buttons[i].h == h) me = i;
+    for (int i = 0; i < BUTTONS; ++i) if (buttons[i].h == h) me = i;
     switch (m) {
     case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
     case WM_LBUTTONUP:
         if (me == PICKER) tools::toggle_picker();
         else if (me == GRAY) gray_menu(h);
+        else if (me == FILTER) filter_menu(h);
         else open_panel();
         redraw_buttons();
         return 0;
@@ -178,6 +195,12 @@ LRESULT CALLBACK button_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
 LRESULT CALLBACK dev_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m != WM_COPYDATA) return DefWindowProcW(h, m, w, l);
     const auto* c = reinterpret_cast<const COPYDATASTRUCT*>(l);
+    if (c->dwData == 8 && c->cbData == 4) {       // open a filter: result + 1
+        const int what = *static_cast<const int*>(c->lpData);
+        int result = -1;
+        return bridge::run([&] { result = filter_host::open(what); }) ? result + 1 : 0;
+    }
+    if (beside && c->dwData != 7 && c->dwData != 9) return 0;
     if (c->dwData == 1 && c->cbData == sizeof(engine::Table)) {     // raw colours into the table in use
         engine::Table t;
         memcpy(t, c->lpData, sizeof t);
@@ -229,7 +252,10 @@ DWORD WINAPI worker(void*) {
     t.canvas = [] { return engine::canvas(main_window); };
     t.changed = redraw_buttons;
     tools::init(g_module, t, &tool_settings);
-    for (Button& b : buttons) b.h = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, c.lpszClassName, L"", WS_POPUP, 0, 0, 10, 10, h, nullptr, g_module, nullptr);
+#ifdef PLUGIN_DEV
+    EnumWindows([](HWND w, LPARAM) -> BOOL { DWORD pid; wchar_t name[32]; GetWindowThreadProcessId(w, &pid); if (pid == GetCurrentProcessId() && GetClassNameW(w, name, 32) && !wcscmp(name, L"Sai2ThemeButton")) beside = true; return TRUE; }, 0);
+#endif
+    if (!beside) for (Button& b : buttons) b.h = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, c.lpszClassName, L"", WS_POPUP, 0, 0, 10, 10, h, nullptr, g_module, nullptr);
     place_button();
     HWINEVENTHOOK follow = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, nullptr, moved, GetCurrentProcessId(), GetWindowThreadProcessId(h, nullptr), WINEVENT_OUTOFCONTEXT);
 #ifdef PLUGIN_DEV
@@ -248,14 +274,15 @@ DWORD WINAPI worker(void*) {
     // Only development builds ever leave a running SAI2: put everything back first.
     if (panel::window()) DestroyWindow(panel::window());
     tools::close_all();
-    for (Button& b : buttons) DestroyWindow(b.h);
+    for (Button& b : buttons) if (b.h) DestroyWindow(b.h);
+    bridge::run([] { filter_host::stop(); });
     DestroyWindow(dev);
     UnregisterClassW(c.lpszClassName, g_module);
     UnregisterClassW(d.lpszClassName, g_module);
     UnregisterClassW(L"Sai2ThemePanel", g_module);
     UnregisterClassW(L"Sai2ThemePrompt", g_module);
     for (auto* name : {L"Sai2ColorWindow", L"Sai2ScreenPicker", L"Sai2GrayWindow", L"Sai2GrayCover"}) UnregisterClassW(name, g_module);
-    bridge::run([] { engine::set_font(L"", false); for (int s = 0; s < 2; ++s) engine::write_table(s, engine::official(s)); engine::refresh(); engine::stop(); });
+    if (!beside) bridge::run([] { engine::set_font(L"", false); for (int s = 0; s < 2; ++s) engine::write_table(s, engine::official(s)); engine::refresh(); engine::stop(); });
     bridge::close();
     Sleep(500);     // let SAI2's thread leave our code
     FreeLibraryAndExitThread(g_module, 0);

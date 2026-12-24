@@ -1,0 +1,33 @@
+#pragma once
+// The arithmetic of the plugin's filters. No Windows calls, testable alone.
+// Pixels are SAI2's: four 16-bit channels b, g, r, alpha, colour multiplied by alpha, sRGB curve.
+#include <stdint.h>
+
+namespace filters {
+
+constexpr int VALUES = 4;
+struct Slider { const wchar_t* label; int min, start, max; };
+
+struct Work {                       // what one setting of the sliders works out to
+    int v[VALUES];
+    bool same;                      // these settings change nothing: pixels are copied
+    float f[8];
+    float curve[4097];
+};
+
+struct Filter {
+    const wchar_t *menu, *title;
+    const char* id;
+    int count;
+    Slider slider[VALUES];
+    void (*prepare)(Work& w);       // v is set, fill in the rest
+    void (*color)(const Work& w, float* rgb);       // one colour, 0..1 in and out, alpha is left alone
+};
+extern const Filter LIST[];
+extern const int COUNT;
+
+void prepare(const Filter& f, Work& w);
+// Any number of threads at once. dst may be src.
+void run(const Filter& f, const Work& w, int count, uint16_t* dst, const uint16_t* src);
+
+}  // namespace filters

@@ -12,7 +12,8 @@ switch ($What) {
     'test' {
         & $zig c++ @common -o "$root\build\core_test.exe" "$root\tests\core_test.cpp" "$root\src\core\theme.cpp" "$root\src\sai.cpp"; if ($LASTEXITCODE) { exit 1 }
         & $zig c++ @common -o "$root\build\color_test.exe" "$root\tests\color_test.cpp" "$root\src\core\color.cpp"; if ($LASTEXITCODE) { exit 1 }
-        & "$root\build\core_test.exe"; $a = $LASTEXITCODE; & "$root\build\color_test.exe"; exit ($a + $LASTEXITCODE)
+        & $zig c++ @common -o "$root\build\filter_test.exe" "$root\tests\filter_test.cpp" "$root\src\core\filters.cpp" "$root\src\core\color.cpp"; if ($LASTEXITCODE) { exit 1 }
+        $bad = 0; foreach ($t in 'core_test', 'color_test', 'filter_test') { & "$root\build\$t.exe"; $bad += $LASTEXITCODE }; exit $bad
     }
     'dev' { if (-not $Out) { $Out = "$root\build\dev.dll" }; & $zig c++ @common -DPLUGIN_DEV -shared -o $Out @src @libs }
     'demo' { & $zig c++ @common -DPANEL_DEMO -municode -o "$root\build\panel_demo.exe" "$root\tests\panel_demo.cpp" "$root\src\panel.cpp" "$root\src\store.cpp" "$root\src\core\theme.cpp" @libs }
