@@ -85,6 +85,8 @@ for how in (0, 1):
 u.SendMessageW(top, 0x8003, 3, 0); c = wait('Sai2GrayCover'); time.sleep(.3); cr = [x[3] for x in windows(p.pid) if x[1] == 'Sai2GrayCover'][0]; kid = u.FindWindowExW(C.c_void_p(top), None, 'ToolsDemo', None); r = W.RECT(); u.GetWindowRect(C.c_void_p(kid), C.byref(r))
 check('cover lies exactly on the canvas', cr == (r.left, r.top, r.right, r.bottom)); ex = u.GetWindowLongW(W.HWND(c), -20); check('clicks go through the cover', ex & 0x80020 == 0x80020 and u.WindowFromPoint(W.POINT((r.left + r.right) // 2, (r.top + r.bottom) // 2)) != c)
 im = shot(c, OUT + r'\cover.png'); check('cover is grey', all(max(q) - min(q) == 0 for q in greys(im))); t0 = time.time(); m0 = memory(p.pid); time.sleep(4); check('no growing memory', memory(p.pid) - m0 < 1500, memory(p.pid) - m0)
+for _ in range(9): u.SendMessageW(top, 0x8005, 0, 0); time.sleep(.09)     # small changes one by one must give the same picture as drawing everything anew
+time.sleep(.2); part = [shot(q).tobytes() for q in (h, c)]; u.SendMessageW(h, 5, 0, 0); time.sleep(.3); check('partial updates equal a full one', part == [shot(q).tobytes() for q in (h, c)]); kp = shot(top).convert('RGB'); check('the changes are there', shot(c).tobytes() != im.tobytes())
 u.SendMessageW(top, 0x8003, 3, 0); check('cover goes away', not wait('Sai2GrayCover', False)); u.PostMessageW(top, 0x10, 0, 0); p.wait(5); check('ends cleanly', p.returncode == 0, p.returncode)
 open(ini, 'wb').write(b'wheel=99\ngroups=-3\npicker_place=1,2\ngray_place=99999,99999,99999,x\n\xff\0'); start(); u.SendMessageW(top, 0x8003, 1, 0); check('broken settings file: still opens', bool(wait('Sai2ColorWindow'))); u.PostMessageW(top, 0x10, 0, 0); p.wait(5)
 shutil.rmtree(prof); print('failed', bad); sys.exit(bad != 0)

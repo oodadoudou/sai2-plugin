@@ -20,7 +20,9 @@ RECT tab_rect(HWND h, int i) {
     return {p(6 + i * 104), p(4), p(6 + i * 104 + 100), p(26)};
 }
 
-// True: `now` holds the canvas and it is worth drawing again.
+RECT dirty;                     // the part of the canvas that changed
+
+// True: `now` holds the canvas and the part in `dirty` is worth drawing again.
 bool grab() {
     HWND c = host.canvas ? host.canvas() : nullptr;
     RECT r;
@@ -33,35 +35,74 @@ bool grab() {
     ReleaseDC(c, dc);
     GdiFlush();
     if (!ok) return false;
-    const size_t bytes = size_t(now.w) * now.h * 4;
-    if (!stale && !memcmp(now.px, before.px, bytes)) return false;
-    memcpy(before.px, now.px, bytes);
+    dirty = {0, 0, now.w, now.h};
+    if (!stale) {
+        dirty = {now.w, now.h, 0, 0};
+        for (int y = 0; y < now.h; ++y) {
+            const uint32_t *a = now.px + size_t(y) * now.w, *b = before.px + size_t(y) * now.w;
+            if (!memcmp(a, b, size_t(now.w) * 4)) continue;
+            dirty.top = min(dirty.top, LONG(y));
+            dirty.bottom = y + 1;
+            LONG x = 0;
+            while (x < dirty.left && a[x] == b[x]) ++x;
+            dirty.left = x;
+            for (x = now.w; x > dirty.right && a[x - 1] == b[x - 1];) --x;
+            dirty.right = max(dirty.right, x);
+        }
+        if (dirty.top >= dirty.bottom) return false;
+    }
+    for (LONG y = dirty.top; y < dirty.bottom; ++y) memcpy(before.px + size_t(y) * now.w + dirty.left, now.px + size_t(y) * now.w + dirty.left, size_t(dirty.right - dirty.left) * 4);
     stale = false;
     return true;
+}
+
+RECT picture() {                // where the small picture lies in its window
+    RECT r;
+    GetClientRect(small_, &r);
+    const int top = strip(small_), x = (r.right - shown.w) / 2, y = top + (r.bottom - top - shown.h) / 2;
+    return {x, y, x + shown.w, y + shown.h};
 }
 
 void draw_small() {
     RECT r;
     GetClientRect(small_, &r);
-    const int top = strip(small_), room = r.bottom - top;
+    const int room = r.bottom - strip(small_);
     if (r.right < 8 || room < 8 || !before.px) return;
     const double k = min(double(r.right) / before.w, double(room) / before.h);
-    if (!shown.size(max(1, int(before.w * k)), max(1, int(before.h * k)))) return;
-    SetStretchBltMode(shown.dc, HALFTONE);
-    SetBrushOrgEx(shown.dc, 0, 0, nullptr);
-    StretchBlt(shown.dc, 0, 0, shown.w, shown.h, before.dc, 0, 0, before.w, before.h, SRCCOPY);
-    GdiFlush();
-    color::gray_pixels(shown.px, size_t(shown.w) * shown.h, color::Gray(settings->gray_how));
-    const RECT body{0, top, r.right, r.bottom};
-    InvalidateRect(small_, &body, FALSE);
+    const int w = max(1, int(before.w * k)), h = max(1, int(before.h * k));
+    RECT part = dirty;
+    const bool resized = !shown.px || shown.w != w || shown.h != h;
+    if (!shown.size(w, h)) return;
+    if (resized) part = {0, 0, before.w, before.h};
+    // The mean of the canvas pixels behind each small one, only where something changed.
+    const int x0 = int(int64_t(part.left) * w / before.w), y0 = int(int64_t(part.top) * h / before.h);
+    const int x1 = min(w, int(int64_t(part.right) * w / before.w) + 1), y1 = min(h, int(int64_t(part.bottom) * h / before.h) + 1);
+    for (int y = y0; y < y1; ++y) {
+        const int top = int(int64_t(y) * before.h / h), bottom = max(top + 1, int(int64_t(y + 1) * before.h / h));
+        for (int x = x0; x < x1; ++x) {
+            const int left = int(int64_t(x) * before.w / w), right = max(left + 1, int(int64_t(x + 1) * before.w / w));
+            uint32_t red = 0, green = 0, blue = 0;
+            for (int j = top; j < bottom; ++j) {
+                const uint32_t* line = before.px + size_t(j) * before.w;
+                for (int i = left; i < right; ++i) { red += line[i] >> 16 & 255; green += line[i] >> 8 & 255; blue += line[i] & 255; }
+            }
+            const uint32_t n = uint32_t((bottom - top) * (right - left)), half = n / 2;
+            shown.px[size_t(y) * w + x] = (red + half) / n << 16 | (green + half) / n << 8 | (blue + half) / n;
+        }
+        color::gray_pixels(shown.px + size_t(y) * w + x0, size_t(x1 - x0), color::Gray(settings->gray_how));
+    }
+    if (resized) { InvalidateRect(small_, nullptr, FALSE); return; }
+    const RECT at = picture();
+    HDC dc = GetDC(small_);
+    BitBlt(dc, at.left + x0, at.top + y0, x1 - x0, y1 - y0, shown.dc, x0, y0, SRCCOPY);
+    ReleaseDC(small_, dc);
 }
 
 void draw_cover() {
-    HWND c = host.canvas ? host.canvas() : nullptr;
-    if (!c || !before.px) return;
-    color::gray_pixels(now.px, size_t(now.w) * now.h, color::Gray(settings->gray_how));
+    const int w = dirty.right - dirty.left;
+    for (LONG y = dirty.top; y < dirty.bottom; ++y) color::gray_pixels(now.px + size_t(y) * now.w + dirty.left, size_t(w), color::Gray(settings->gray_how));
     HDC dc = GetDC(cover);
-    BitBlt(dc, 0, 0, now.w, now.h, now.dc, 0, 0, SRCCOPY);
+    BitBlt(dc, dirty.left, dirty.top, w, dirty.bottom - dirty.top, now.dc, dirty.left, dirty.top, SRCCOPY);
     ReleaseDC(cover, dc);
 }
 
@@ -120,7 +161,8 @@ LRESULT CALLBACK small_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             tab(g, L"明度（推荐）", tab_rect(h, 0), size, settings->gray_how == 0);
             tab(g, L"亮度 Y", tab_rect(h, 1), size, settings->gray_how == 1);
             const RECT body{0, strip(h), r.right, r.bottom};
-            if (shown.px) BitBlt(b.dc, (r.right - shown.w) / 2, body.top + (body.bottom - body.top - shown.h) / 2, shown.w, shown.h, shown.dc, 0, 0, SRCCOPY);
+            const RECT at = picture();
+            if (shown.px) BitBlt(b.dc, at.left, at.top, shown.w, shown.h, shown.dc, 0, 0, SRCCOPY);
             else text(g, L"打开一张画布就会显示", body, size, host.look(theme::TEXT_DISABLED));
             BitBlt(dc, 0, 0, r.right, r.bottom, b.dc, 0, 0, SRCCOPY);
         }
