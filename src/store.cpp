@@ -122,6 +122,38 @@ bool save(const Settings& s) {
     return ok;
 }
 
+ToolSettings load_tools() {
+    ToolSettings s;
+    std::string text;
+    if (folder().empty() || !read_file(folder() + L"\\tools.ini", &text)) return s;
+    auto number = [&](const char* key, int* out, int low, int high) {
+        int v;
+        if (sscanf(line_value(text, key).c_str(), "%d", &v) == 1 && v >= low && v <= high) *out = v;
+    };
+    auto rect = [&](const char* key, RECT* out) {
+        int v[4];
+        if (sscanf(line_value(text, key).c_str(), "%d,%d,%d,%d", v, v + 1, v + 2, v + 3) != 4) return;
+        for (int i : v) if (i < -100000 || i > 100000) return;
+        if (v[2] - v[0] >= 100 && v[3] - v[1] >= 100 && v[2] - v[0] < 10000 && v[3] - v[1] < 10000) *out = {v[0], v[1], v[2], v[3]};
+    };
+    s.picker_button = line_value(text, "picker_button") != "0";
+    s.gray_button = line_value(text, "gray_button") != "0";
+    number("wheel", &s.wheel, 0, 2);
+    number("groups", &s.groups, 0, 7);
+    number("gray", &s.gray_how, 0, 1);
+    rect("picker_place", &s.picker);
+    rect("gray_place", &s.gray);
+    return s;
+}
+
+bool save_tools(const ToolSettings& s) {
+    if (folder().empty()) return false;
+    char b[400];
+    snprintf(b, sizeof b, "picker_button=%d\ngray_button=%d\nwheel=%d\ngroups=%d\ngray=%d\npicker_place=%ld,%ld,%ld,%ld\ngray_place=%ld,%ld,%ld,%ld\n", s.picker_button, s.gray_button, s.wheel, s.groups, s.gray_how,
+             s.picker.left, s.picker.top, s.picker.right, s.picker.bottom, s.gray.left, s.gray.top, s.gray.right, s.gray.bottom);
+    return write_file(folder() + L"\\tools.ini", b);
+}
+
 std::vector<theme::Theme> presets() {
     std::vector<theme::Theme> out;
     for (auto& f : preset_files()) out.push_back(f.theme);

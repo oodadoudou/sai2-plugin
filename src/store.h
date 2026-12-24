@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 #include "core/theme.h"
+#include "tools.h"
 
 struct Settings {
     bool theme_on = true, font_on = true;
@@ -18,6 +19,8 @@ bool read_file(const std::wstring& path, std::string* out);
 bool write_file(const std::wstring& path, const std::string& data);
 Settings load();
 bool save(const Settings& s);
+ToolSettings load_tools();                               // a file of its own
+bool save_tools(const ToolSettings& s);
 std::vector<theme::Theme> presets();                     // the user's own, sorted by name
 bool save_preset(const theme::Theme& t);                 // replaces the one with the same name
 bool delete_preset(const std::wstring& name);

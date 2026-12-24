@@ -484,6 +484,10 @@ void command(int id, int code) {
         HMENU m = CreatePopupMenu();
         AppendMenuW(m, MF_STRING | (draft.theme_on ? MF_CHECKED : 0), 1, L"启用主题配色");
         AppendMenuW(m, MF_STRING | (draft.font_on ? MF_CHECKED : 0), 2, L"启用更改字体");
+        if (host.tools) {
+            AppendMenuW(m, MF_STRING | (host.tools->picker_button ? MF_CHECKED : 0), 4, L"启用取色窗口");
+            AppendMenuW(m, MF_STRING | (host.tools->gray_button ? MF_CHECKED : 0), 5, L"启用灰度预览");
+        }
         AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(m, MF_STRING, 3, L"打开配色和日志所在的文件夹");
         RECT r;
@@ -492,6 +496,9 @@ void command(int id, int code) {
         DestroyMenu(m);
         if (c == 1) { draft.theme_on = !draft.theme_on; changed(); }
         if (c == 2) { draft.font_on = !draft.font_on; changed(); }
+        if (c == 4) host.tools->picker_button = !host.tools->picker_button;
+        if (c == 5) host.tools->gray_button = !host.tools->gray_button;
+        if (c == 4 || c == 5) host.tools_changed();     // at once, not with 确定: no colours involved
         if (c == 3) ShellExecuteW(self, L"open", store::folder().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         break;
     }

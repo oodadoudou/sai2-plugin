@@ -8,6 +8,7 @@
 #include "panel.h"
 #include "sai.h"
 #include "store.h"
+#include "tools.h"
 
 HMODULE g_module;
 extern "C" __declspec(dllexport) void sai2_theme_plugin() {}
@@ -15,10 +16,15 @@ extern "C" __declspec(dllexport) void sai2_theme_plugin() {}
 namespace {
 
 Settings settings;
+ToolSettings tool_settings;
 bool paused;                    // SAI2 did not close normally last time: colours wait for the user
 std::atomic<HWND> main_window{nullptr};
-HWND button;
-bool hovered;
+struct Button { const wchar_t* text; int width; HWND h; } buttons[] = {{L"主题配色", 64, nullptr}, {L"取色", 40, nullptr}, {L"灰度", 40, nullptr}};     // from the right
+enum { THEME, PICKER, GRAY };
+HWND hovered;
+bool offered(int i) { return i == THEME || (i == PICKER ? tool_settings.picker_button : tool_settings.gray_button); }
+bool pressed(int i) { return i == PICKER ? tools::picker_open() : i == GRAY && (tools::gray_open() || tools::overlay_open()); }
+void redraw_buttons() { for (Button& b : buttons) if (b.h) InvalidateRect(b.h, nullptr, TRUE); }
 
 void tables_for(const Settings& s, uint32_t out[2][sai::COLORS]) {
     for (int i = 0; i < 2; ++i) {
@@ -46,8 +52,11 @@ void apply(const Settings& s) {
         if (write(s)) engine::refresh();
     });
     paused = false;
-    if (button) InvalidateRect(button, nullptr, TRUE);
+    redraw_buttons();
+    tools::look_changed();
 }
+
+void place_button();
 
 void open_panel() {
     if (!IsWindowEnabled(main_window)) { MessageBeep(MB_ICONWARNING); return; }   // SAI2 waits for a dialog
@@ -55,20 +64,63 @@ void open_panel() {
     h.apply = apply;
     h.scheme = engine::scheme;
     h.official = engine::official;
+    h.tools = &tool_settings;
+    h.tools_changed = [] { store::save_tools(tool_settings); if (!tool_settings.picker_button && tools::picker_open()) tools::toggle_picker(); if (!tool_settings.gray_button) { if (tools::gray_open()) tools::toggle_gray(); if (tools::overlay_open()) tools::toggle_overlay(); } place_button(); };
     panel::open(main_window, g_module, h, &settings);
 }
 
-// The way in: a small button on the empty part of SAI2's menu row.
+uint32_t look(int role) {       // a colour of the theme that is on, for the plugin's own windows
+    const theme::Theme& t = settings.slot[settings.lock ? 0 : engine::scheme()];
+    const bool on = settings.theme_on && !paused;
+    static const theme::Theme plain;
+    return theme::color_of(on ? t : plain, role, engine::official(on ? t.base : engine::scheme()));
+}
+
+void set_draw_color(uint32_t c) {
+    static std::atomic<uint32_t> latest;
+    static std::atomic<bool> waiting{false};
+    latest = c;
+    if (waiting.exchange(true)) return;     // the one on its way takes the newest colour along
+    bridge::post([] { waiting = false; engine::set_draw_color(latest); });
+}
+
+void gray_menu(HWND from) {
+    HMENU m = CreatePopupMenu();
+    AppendMenuW(m, MF_STRING | (tools::gray_open() ? MF_CHECKED : 0), 1, L"灰度小窗");
+    AppendMenuW(m, MF_STRING | (tools::overlay_open() ? MF_CHECKED : 0), 2, L"整个画布显示成灰度");
+    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(m, MF_STRING | (tool_settings.gray_how == 0 ? MF_CHECKED : 0), 3, L"按明度（推荐）");
+    AppendMenuW(m, MF_STRING | (tool_settings.gray_how == 1 ? MF_CHECKED : 0), 4, L"按亮度 Y");
+    RECT r;
+    GetWindowRect(from, &r);
+    SetForegroundWindow(from);      // or the menu would not close on a click elsewhere
+    const int c = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTALIGN, r.right, r.bottom, 0, from, nullptr);
+    DestroyMenu(m);
+    if (c == 1) tools::toggle_gray();
+    if (c == 2) tools::toggle_overlay();
+    if (c == 3 || c == 4) tools::set_gray(c - 3);
+    SetForegroundWindow(main_window);
+}
+
+// The way in: small buttons on the empty part of SAI2's menu row.
 void place_button() {
     RECT r;
-    if (!button || !GetWindowRect(main_window, &r) || IsIconic(main_window)) return;
+    if (!GetWindowRect(main_window, &r) || IsIconic(main_window)) return;
     const int dpi = int(engine::ui_dpi(main_window));
-    const int w = MulDiv(64, dpi, 96), h = MulDiv(19, dpi, 96);
+    const int h = MulDiv(19, dpi, 96);
     POINT origin{0, 0};
     ClientToScreen(main_window, &origin);
     RECT c;
     GetClientRect(main_window, &c);
-    SetWindowPos(button, nullptr, origin.x + c.right - MulDiv(64, dpi, 96) - w - MulDiv(8, dpi, 96), origin.y - h - 1, w, h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    int right = origin.x + c.right - MulDiv(72, dpi, 96);
+    for (int i = 0; i < 3; ++i) {
+        Button& b = buttons[i];
+        if (!b.h) continue;
+        if (!offered(i)) { ShowWindow(b.h, SW_HIDE); continue; }
+        const int w = MulDiv(b.width, dpi, 96);
+        SetWindowPos(b.h, nullptr, right - w, origin.y - h - 1, w, h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        right -= w + MulDiv(4, dpi, 96);
+    }
 }
 
 void CALLBACK moved(HWINEVENTHOOK, DWORD, HWND h, LONG object, LONG, DWORD, DWORD) {
@@ -76,18 +128,25 @@ void CALLBACK moved(HWINEVENTHOOK, DWORD, HWND h, LONG object, LONG, DWORD, DWOR
 }
 
 LRESULT CALLBACK button_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    int me = 0;
+    for (int i = 0; i < 3; ++i) if (buttons[i].h == h) me = i;
     switch (m) {
     case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
-    case WM_LBUTTONUP: open_panel(); return 0;
+    case WM_LBUTTONUP:
+        if (me == PICKER) tools::toggle_picker();
+        else if (me == GRAY) gray_menu(h);
+        else open_panel();
+        redraw_buttons();
+        return 0;
     case WM_MOUSEMOVE:
-        if (!hovered) {
-            hovered = true;
+        if (hovered != h) {
+            hovered = h;
             TRACKMOUSEEVENT t{sizeof t, TME_LEAVE, h, 0};
             TrackMouseEvent(&t);
             InvalidateRect(h, nullptr, TRUE);
         }
         return 0;
-    case WM_MOUSELEAVE: hovered = false; InvalidateRect(h, nullptr, TRUE); return 0;
+    case WM_MOUSELEAVE: if (hovered == h) hovered = nullptr; InvalidateRect(h, nullptr, TRUE); return 0;
     case WM_ERASEBKGND: return 1;
     case WM_ENDSESSION: if (w) store::mark_stopped(); return 0;
     case WM_PAINT: {
@@ -95,12 +154,8 @@ LRESULT CALLBACK button_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         HDC dc = BeginPaint(h, &ps);
         RECT r;
         GetClientRect(h, &r);
-        const theme::Theme& t = settings.slot[settings.lock ? 0 : engine::scheme()];
-        const bool on = settings.theme_on && !paused;
-        const uint32_t* o = engine::official(on ? t.base : engine::scheme());
-        const theme::Theme plain;
-        auto color = [&](int role) { const uint32_t c = theme::color_of(on ? t : plain, role, o); return RGB(c >> 16 & 255, c >> 8 & 255, c & 255); };
-        HBRUSH back = CreateSolidBrush(color(hovered ? theme::HOVER : theme::PANEL)), edge = CreateSolidBrush(color(theme::BORDER));
+        auto color = [&](int role) { const uint32_t c = look(role); return RGB(c >> 16 & 255, c >> 8 & 255, c & 255); };
+        HBRUSH back = CreateSolidBrush(color(pressed(me) ? theme::SELECTED : hovered == h ? theme::HOVER : theme::PANEL)), edge = CreateSolidBrush(color(theme::BORDER));
         FillRect(dc, &r, back);
         FrameRect(dc, &r, edge);
         DeleteObject(back);
@@ -109,7 +164,7 @@ LRESULT CALLBACK button_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         HGDIOBJ old = SelectObject(dc, f);
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, color(theme::TEXT));
-        DrawTextW(dc, paused ? L"配色已停" : L"主题配色", -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        DrawTextW(dc, me == THEME && paused ? L"配色已停" : buttons[me].text, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         SelectObject(dc, old);
         DeleteObject(f);
         EndPaint(h, &ps);
@@ -141,6 +196,13 @@ LRESULT CALLBACK dev_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         memcpy(v, c->lpData, 12);
         return bridge::run([&] { engine::fake_mouse(HWND(INT_PTR(v[0])), v[1], v[2]); });
     }
+    if (c->dwData == 6 && c->cbData == 4) {       // 1 colour window, 2 grey window, 3 grey canvas
+        const int what = *static_cast<const int*>(c->lpData);
+        what == 1 ? tools::toggle_picker() : what == 2 ? tools::toggle_gray() : tools::toggle_overlay();
+        redraw_buttons();
+        return 1;
+    }
+    if (c->dwData == 7) return LRESULT(engine::draw_color()) + 1;
     if (c->dwData == 4) { open_panel(); return LRESULT(panel::window()); }
     if (c->dwData == 9) { PostQuitMessage(0); return 1; }
     return 0;
@@ -159,7 +221,15 @@ DWORD WINAPI worker(void*) {
     c.hCursor = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_HAND));
     c.lpszClassName = L"Sai2ThemeButton";
     RegisterClassW(&c);
-    button = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, c.lpszClassName, L"", WS_POPUP, 0, 0, 10, 10, h, nullptr, g_module, nullptr);
+    tools::Host t;
+    t.owner = h;
+    t.color = engine::draw_color;
+    t.set_color = set_draw_color;
+    t.look = look;
+    t.canvas = [] { return engine::canvas(main_window); };
+    t.changed = redraw_buttons;
+    tools::init(g_module, t, &tool_settings);
+    for (Button& b : buttons) b.h = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, c.lpszClassName, L"", WS_POPUP, 0, 0, 10, 10, h, nullptr, g_module, nullptr);
     place_button();
     HWINEVENTHOOK follow = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, nullptr, moved, GetCurrentProcessId(), GetWindowThreadProcessId(h, nullptr), WINEVENT_OUTOFCONTEXT);
 #ifdef PLUGIN_DEV
@@ -177,12 +247,14 @@ DWORD WINAPI worker(void*) {
 #ifdef PLUGIN_DEV
     // Only development builds ever leave a running SAI2: put everything back first.
     if (panel::window()) DestroyWindow(panel::window());
-    DestroyWindow(button);
+    tools::close_all();
+    for (Button& b : buttons) DestroyWindow(b.h);
     DestroyWindow(dev);
     UnregisterClassW(c.lpszClassName, g_module);
     UnregisterClassW(d.lpszClassName, g_module);
     UnregisterClassW(L"Sai2ThemePanel", g_module);
     UnregisterClassW(L"Sai2ThemePrompt", g_module);
+    for (auto* name : {L"Sai2ColorWindow", L"Sai2ScreenPicker", L"Sai2GrayWindow", L"Sai2GrayCover"}) UnregisterClassW(name, g_module);
     bridge::run([] { engine::set_font(L"", false); for (int s = 0; s < 2; ++s) engine::write_table(s, engine::official(s)); engine::refresh(); engine::stop(); });
     bridge::close();
     Sleep(500);     // let SAI2's thread leave our code
@@ -221,6 +293,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID exiting) {
     active = true;
     engine::start();
     settings = store::load();
+    tool_settings = store::load_tools();
     paused = store::mark_running();
     store::log(L"启动，SAI2 %hs%ls", sai::host->name, paused ? L"；上次没有正常退出，这次先不加载配色" : L"");
 #ifndef PLUGIN_DEV

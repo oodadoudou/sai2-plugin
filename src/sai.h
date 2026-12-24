@@ -21,6 +21,9 @@ struct Host {
     uintptr_t restyle;                  // void(int ui_scale): every window looks its style up again
     uintptr_t skin_free;                // void(Skin*): fonts, tinted icons and the skin itself
     uintptr_t skin_fonts[2];            // the function that makes a skin's fonts, start and end
+    uintptr_t draw_color;               // uint32 0xAARRGGBB: the foreground colour
+    uintptr_t set_draw_color;           // void(uint64 of four 16-bit b, g, r, 0): what a palette click calls
+    int canvas_id;                      // control id of the area the canvas views lie in
 };
 extern const Host* host;                // null: unknown build, the plugin does nothing
 extern uintptr_t base;

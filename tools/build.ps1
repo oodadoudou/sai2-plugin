@@ -1,5 +1,5 @@
-# test: core tests. dev: DLL with the command window. demo: the panel alone. release: what gets installed.
-param([ValidateSet('test', 'dev', 'demo', 'release')][string]$What = 'test', [string]$Out)
+# test: core tests. dev: DLL with the command window. demo, tools: the windows alone. release: what gets installed.
+param([ValidateSet('test', 'dev', 'demo', 'tools', 'release')][string]$What = 'test', [string]$Out)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $env:ZIG_GLOBAL_CACHE_DIR = "$root\.cache\g"; $env:ZIG_LOCAL_CACHE_DIR = "$root\.cache\l"
@@ -9,9 +9,14 @@ New-Item -ItemType Directory -Force "$root\build" | Out-Null
 $src = (Get-ChildItem "$root\src\*.cpp", "$root\src\core\*.cpp").FullName
 $libs = '-luser32', '-lgdi32', '-lgdiplus', '-lcomdlg32', '-lshell32', '-lole32', '-lcomctl32', '-ldwmapi'
 switch ($What) {
-    'test' { & $zig c++ @common -o "$root\build\core_test.exe" "$root\tests\core_test.cpp" "$root\src\core\theme.cpp" "$root\src\sai.cpp"; if ($LASTEXITCODE) { exit 1 }; & "$root\build\core_test.exe"; exit $LASTEXITCODE }
+    'test' {
+        & $zig c++ @common -o "$root\build\core_test.exe" "$root\tests\core_test.cpp" "$root\src\core\theme.cpp" "$root\src\sai.cpp"; if ($LASTEXITCODE) { exit 1 }
+        & $zig c++ @common -o "$root\build\color_test.exe" "$root\tests\color_test.cpp" "$root\src\core\color.cpp"; if ($LASTEXITCODE) { exit 1 }
+        & "$root\build\core_test.exe"; $a = $LASTEXITCODE; & "$root\build\color_test.exe"; exit ($a + $LASTEXITCODE)
+    }
     'dev' { if (-not $Out) { $Out = "$root\build\dev.dll" }; & $zig c++ @common -DPLUGIN_DEV -shared -o $Out @src @libs }
     'demo' { & $zig c++ @common -DPANEL_DEMO -municode -o "$root\build\panel_demo.exe" "$root\tests\panel_demo.cpp" "$root\src\panel.cpp" "$root\src\store.cpp" "$root\src\core\theme.cpp" @libs }
+    'tools' { & $zig c++ @common -DPANEL_DEMO -municode -o "$root\build\tools_demo.exe" "$root\tests\tools_demo.cpp" "$root\src\picker.cpp" "$root\src\gray.cpp" "$root\src\tools_ui.cpp" "$root\src\store.cpp" "$root\src\core\theme.cpp" "$root\src\core\color.cpp" @libs }
     'release' { & $zig c++ @common -shared -o "$root\build\mscms.dll" @src "$root\src\mscms.def" @libs }
 }
 exit $LASTEXITCODE

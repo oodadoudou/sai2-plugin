@@ -1,0 +1,35 @@
+#pragma once
+// The colour window and the grey previews. They only look at SAI2; the one thing they change is
+// the drawing colour, the same way a click on SAI2's own palette does.
+#include <windows.h>
+#include <stdint.h>
+#include <functional>
+
+struct ToolSettings {
+    bool picker_button = true, gray_button = true;  // what the menu row offers
+    int wheel = 2;              // 0 square, 1 triangle, 2 constant lightness
+    int groups = 1 | 4;         // sliders shown: 1 HSV, 2 RGB, 4 LCH
+    int gray_how = 0;           // color::Gray
+    RECT picker{}, gray{};      // last place and size, empty: not opened yet
+};
+
+namespace tools {
+struct Host {
+    HWND owner = nullptr;
+    std::function<uint32_t()> color;            // SAI2's drawing colour, 0x00RRGGBB
+    std::function<void(uint32_t)> set_color;    // returns at once
+    std::function<uint32_t(int)> look;          // colour of a theme::Role, to match SAI2
+    std::function<HWND()> canvas;               // the window the drawing is shown in, or null
+    std::function<void()> changed;              // a window opened or closed
+};
+void init(HINSTANCE module, const Host& host, ToolSettings* settings);   // on the thread that runs them
+void toggle_picker();
+void toggle_gray();             // the small window
+void toggle_overlay();          // the whole canvas
+bool picker_open();
+bool gray_open();
+bool overlay_open();
+void set_gray(int how);
+void look_changed();            // SAI2 got other colours
+void close_all();
+}  // namespace tools

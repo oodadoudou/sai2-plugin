@@ -148,6 +148,40 @@ void fake_mouse(HWND window, int x, int y) {
 }
 #endif
 
+uint32_t draw_color() { return sai::at<volatile uint32_t>(sai::host->draw_color) & 0xffffff; }
+
+void set_draw_color(uint32_t rgb) {
+    auto wide = [&](int shift) { return uint64_t(rgb >> shift & 255) * 257; };
+    reinterpret_cast<void (*)(uint64_t)>(sai::base + sai::host->set_draw_color)(wide(0) | wide(8) << 16 | wide(16) << 32);
+}
+
+HWND canvas(HWND main_window) {
+    struct Find { HWND area, best; long size; } f{nullptr, nullptr, 0};
+    EnumChildWindows(main_window, [](HWND h, LPARAM p) -> BOOL {
+        auto* f = reinterpret_cast<Find*>(p);
+        if (GetDlgCtrlID(h) != sai::host->canvas_id) return TRUE;
+        f->area = h;
+        return FALSE;
+    }, LPARAM(&f));
+    if (!f.area || !IsWindowVisible(f.area)) return nullptr;
+    // Windows inside windows: the innermost one that still fills most of the area.
+    RECT r;
+    GetClientRect(f.area, &r);
+    f.best = f.area;
+    f.size = r.right * r.bottom / 2;
+    for (HWND in = f.area; in;) {
+        HWND next = nullptr;
+        for (HWND c = GetWindow(in, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT)) {
+            if (!IsWindowVisible(c) || !GetClientRect(c, &r) || r.right * r.bottom < f.size) continue;
+            next = c;
+            break;
+        }
+        if (next) f.best = next;
+        in = next;
+    }
+    return f.best;
+}
+
 int ui_dpi(HWND window) {
     int dpi = sai::at<int>(sai::host->ui_scale);
     if (!dpi) dpi = int(GetDpiForWindow(window));
