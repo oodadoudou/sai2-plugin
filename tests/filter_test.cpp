@@ -10,7 +10,7 @@ using namespace filters;
 static int failed, checks;
 #define CHECK(x) do { ++checks; if (!(x)) { if (++failed < 20) printf("FAIL line %d: %s\n", __LINE__, #x); } } while (0)
 static void go(const Filter& f, std::vector<int> v, std::vector<uint16_t>& px) {
-    static Work w; for (size_t i = 0; i < v.size(); ++i) w.v[i] = v[i];
+    static Work w; w.v[SLIDERS] = 0x402060; w.v[SLIDERS + 1] = 0xffe0a0; for (size_t i = 0; i < v.size(); ++i) w.v[i] = v[i];
     prepare(f, w); run(f, w, int(px.size() / 4), px.data(), px.data());
 }
 int main() {
@@ -26,7 +26,10 @@ int main() {
     for (int f = 0; f < COUNT; ++f) {
         std::vector<int> start, low, high;
         for (int i = 0; i < LIST[f].count; ++i) { const Slider& s = LIST[f].slider[i]; CHECK(s.min <= s.start && s.start <= s.max); start.push_back(s.start); low.push_back(s.min); high.push_back(s.max); }
-        auto px = all; go(LIST[f], start, px); CHECK(px == all);                 // start values: not one bit changes
+        static Work n; for (size_t i = 0; i < start.size(); ++i) n.v[i] = start[i];
+        prepare(LIST[f], n); auto px = all;
+        if (f < 4) CHECK(n.same);
+        if (n.same) { go(LIST[f], start, px); CHECK(px == all); }               // sliders in the middle: not one bit changes
         std::vector<std::vector<int>> sets{low, high};
         for (int i = 0; i < LIST[f].count; ++i) { auto v = start; v[i] = low[i]; sets.push_back(v); v[i] = high[i]; sets.push_back(v); v[i] = (start[i] + high[i]) / 2; sets.push_back(v); }
         for (auto& v : sets) {
@@ -59,10 +62,24 @@ int main() {
         const int want = int(fmin(1, fmax(0, (v - 50) / 150.0)) * 255 + .5); CHECK(abs(int(get(p) & 255) - want) <= 1);
         p = put(uint32_t(v * 0x010101), A); go(levels, {0, 50, 255}, p); CHECK(abs(int(get(p) & 255) - int(pow(v / 255.0, pow(10, -.5)) * 255 + .5)) <= (v < 3 ? 6 : 1));
     }
+    // The other filters, by what they promise.
+    const Filter &bal = LIST[2], &vib = LIST[3], &grad = LIST[4], &step = LIST[5], &thr = LIST[6], &inv = LIST[7];
+    for (uint32_t c = 0; c < 0x1000000; c += 100003) {
+        const color::Lch was = color::to_lch(c);
+        auto p = put(c, A); go(bal, {70, -30, 20}, p); CHECK(fabs(color::to_lch(get(p)).l - was.l) < 0.006);
+        p = put(c, A); go(vib, {80}, p); const color::Lch v = color::to_lch(get(p)); CHECK(fabs(v.l - was.l) < 0.006 && v.c >= was.c - 0.004);
+        p = put(c, A); go(vib, {-100}, p); CHECK(color::to_lch(get(p)).c <= was.c + 0.004);
+        p = put(c, A); go(inv, {100}, p); CHECK(get(p) == 0xffffff - c); go(inv, {100}, p); CHECK(get(p) == c);
+        p = put(c, A); go(thr, {128}, p); if (fabs(was.l * 255 - 128) > 1) CHECK(get(p) == (was.l * 255 > 128 ? 0xffffffu : 0u));
+        p = put(c, A); go(step, {2}, p); uint32_t want = 0; for (int s = 0; s < 24; s += 8) want |= ((c >> s & 255) >= 128 ? 255u : 0u) << s; CHECK(get(p) == want);
+        p = put(c, A); go(grad, {0, 0}, p); CHECK(get(p) == c);
+    }
+    { auto p = put(0, A); go(grad, {100, 0}, p); CHECK(get(p) == 0x402060); p = put(0xffffff, A); go(grad, {100, 0}, p); const uint32_t g = get(p); for (int s = 0; s < 24; s += 8) CHECK(abs(int(g >> s & 255) - int(0xffe0a0 >> s & 255)) <= 1); }
+    { auto p = put(0xa06060, A); go(bal, {100, 0, 0}, p); CHECK((get(p) >> 16) > 0xa0); p = put(0x808080, A); go(bal, {0, 0, 100}, p); CHECK((get(p) & 255) > (get(p) >> 16)); }
     { auto p = put(0x808080, A); go(levels, {254, 0, 1}, p); CHECK(get(p) == 0); }       // points the wrong way round
     for (int f = 0; f < COUNT; ++f) {
         std::vector<uint16_t> px; for (int i = 0; i < 6; ++i) px.insert(px.end(), all.begin(), all.end());
-        LARGE_INTEGER q, a, z; QueryPerformanceFrequency(&q); QueryPerformanceCounter(&a); go(LIST[f], {33, 20, f ? 220 : 10}, px); QueryPerformanceCounter(&z);
+        LARGE_INTEGER q, a, z; QueryPerformanceFrequency(&q); QueryPerformanceCounter(&a); { std::vector<int> v{33, 20, f == 1 ? 220 : 10}; v.resize(size_t(LIST[f].count)); go(LIST[f], v, px); }; QueryPerformanceCounter(&z);
         printf("%s: %.0f ns a pixel\n", LIST[f].id, (z.QuadPart - a.QuadPart) * 1e9 / q.QuadPart / (px.size() / 4));
     }
     printf("%d checks, %d failed\n", checks, failed); return failed != 0;

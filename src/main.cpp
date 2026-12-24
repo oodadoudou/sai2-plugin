@@ -200,7 +200,7 @@ LRESULT CALLBACK dev_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         int result = -1;
         return bridge::run([&] { result = filter_host::open(what); }) ? result + 1 : 0;
     }
-    if (beside && c->dwData != 7 && c->dwData != 9) return 0;
+    if (beside && c->dwData != 5 && c->dwData != 7 && c->dwData != 9) return 0;
     if (c->dwData == 1 && c->cbData == sizeof(engine::Table)) {     // raw colours into the table in use
         engine::Table t;
         memcpy(t, c->lpData, sizeof t);

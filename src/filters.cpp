@@ -30,7 +30,7 @@ struct Desc {
 };
 static_assert(offsetof(Desc, pixels) == 0x50 && offsetof(Desc, title) == 0x74 && offsetof(Desc, size) == 0x84 && offsetof(Desc, name) == 0x8b && sizeof(Desc) == 0xb0, "layout");
 
-struct Params { Work work; int value[VALUES]; HWND slider[VALUES]; const Filter* filter; void* object; };
+struct Params { Work work; int value[VALUES]; HWND slider[SLIDERS]; const Filter* filter; void* object; };
 constexpr int MOST = 16, STEP = 16;
 Params params[MOST];
 
@@ -83,7 +83,7 @@ void build(void* self, HWND dialog, void* box, void*) {
         if (i) call<void(void*, int, int)>(at().gap)(rows, 0, 1);
         void* row = call<void*(void*, void*, int, int)>(at().row)(rows, grid, 0, 0);
         call<void*(void*, int, int, int)>(at().label)(row, 1, 0, id_of(me, 1 + 2 * i));
-        call<void*(void*, int, int, int, decltype(&slid), int, int, int, int, void*, int, int, int)>(at().slider)(row, 2, 0, id_of(me, 2 + 2 * i), slid, 0, 0, 0x169, 0, nullptr, s.min, s.start, s.max);
+        call<void*(void*, int, int, int, decltype(&slid), int, int, int, int, void*, int, int, int)>(at().slider)(row, 2, 0, id_of(me, 2 + 2 * i), slid, 0, 0, 0x169, 0, nullptr, s.min, s.min < 0 ? 0 : s.min, s.max);     // counted from 0, or from the left end
     }
     for (int i = 0; i < p->filter->count; ++i) {
         p->slider[i] = GetDlgItem(dialog, id_of(me, 2 + 2 * i));
@@ -138,6 +138,7 @@ Result open(int index) {
         p.object = call<void*(const Desc*, void*)>(at().create)(&d, &p);
         if (!p.object) return FAILED;
     }
+    for (int i = 0; i < 2; ++i) p.value[SLIDERS + i] = int(sai::at<uint32_t>(sai::host->draw_color + 4 * i) & 0xffffff);     // the background colour lies right behind
     return call<int(void*)>(at().show)(p.object) ? FAILED : OPENED;
 }
 

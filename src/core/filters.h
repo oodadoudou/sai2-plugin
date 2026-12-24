@@ -5,13 +5,13 @@
 
 namespace filters {
 
-constexpr int VALUES = 4;
+constexpr int SLIDERS = 4, VALUES = SLIDERS + 2;     // the last two: drawing and background colour, 0x00RRGGBB
 struct Slider { const wchar_t* label; int min, start, max; };
 
 struct Work {                       // what one setting of the sliders works out to
     int v[VALUES];
     bool same;                      // these settings change nothing: pixels are copied
-    float f[8];
+    float f[12];
     float curve[4097];
 };
 
@@ -19,7 +19,7 @@ struct Filter {
     const wchar_t *menu, *title;
     const char* id;
     int count;
-    Slider slider[VALUES];
+    Slider slider[SLIDERS];
     void (*prepare)(Work& w);       // v is set, fill in the rest
     void (*color)(const Work& w, float* rgb);       // one colour, 0..1 in and out, alpha is left alone
 };

@@ -40,6 +40,35 @@ bool shows(const float* c) {
     return true;
 }
 
+struct Lab { float l, a, b; };
+Lab to_lab(const float* rgb) {
+    float c[3];
+    for (int i = 0; i < 3; ++i) c[i] = look_up(curves.linear, Curves::N, rgb[i]);
+    const float x = cbrtf(0.4122214708f * c[0] + 0.5363325363f * c[1] + 0.0514459929f * c[2]), y = cbrtf(0.2119034982f * c[0] + 0.6806995451f * c[1] + 0.1073969566f * c[2]), z = cbrtf(0.0883024619f * c[0] + 0.2817188376f * c[1] + 0.6299787005f * c[2]);
+    Lab v{0.2104542553f * x + 0.7936177850f * y - 0.0040720468f * z, 1.9779984951f * x - 2.4285922050f * y + 0.4505937099f * z, 0.0259040371f * x + 0.7827717662f * y - 0.8086757660f * z};
+    if (v.a * v.a + v.b * v.b < 1e-7f) v.a = v.b = 0;       // greys have no hue; rounding must not invent one
+    return v;
+}
+void from_lab(const Lab& v, float* rgb) {
+    if (v.l <= 0 || v.l >= 1) { for (int i = 0; i < 3; ++i) rgb[i] = v.l > 0; return; }
+    float c[3];
+    lab_to_linear(v.l, v.a, v.b, c);
+    if (!shows(c)) {                                // a screen cannot show it: less colour, same lightness
+        float low = 0, high = 1;
+        for (int i = 0; i < 12; ++i) {
+            const float mid = (low + high) / 2;
+            lab_to_linear(v.l, v.a * mid, v.b * mid, c);
+            (shows(c) ? low : high) = mid;
+        }
+        lab_to_linear(v.l, v.a * low, v.b * low, c);
+    }
+    for (int i = 0; i < 3; ++i) rgb[i] = look_up(curves.srgb, Curves::N, c[i]);
+}
+Lab lab_of(int rgb) {
+    const float c[3] = {(rgb >> 16 & 255) / 255.0f, (rgb >> 8 & 255) / 255.0f, (rgb & 255) / 255.0f};
+    return to_lab(c);
+}
+
 // Hue, strength and lightness in OKLCH: turning the hue leaves the lightness where it was.
 void tone_prepare(Work& w) {
     const double turn = w.v[0] * 3.14159265358979323846 / 180;
@@ -50,27 +79,50 @@ void tone_prepare(Work& w) {
     w.f[3] = w.v[2] / 100.0f;
 }
 void tone(const Work& w, float* rgb) {
-    float c[3];
-    for (int i = 0; i < 3; ++i) c[i] = look_up(curves.linear, Curves::N, rgb[i]);
-    const float x = cbrtf(0.4122214708f * c[0] + 0.5363325363f * c[1] + 0.0514459929f * c[2]), y = cbrtf(0.2119034982f * c[0] + 0.6806995451f * c[1] + 0.1073969566f * c[2]), z = cbrtf(0.0883024619f * c[0] + 0.2817188376f * c[1] + 0.6299787005f * c[2]);
-    float l = 0.2104542553f * x + 0.7936177850f * y - 0.0040720468f * z;
-    float a = 1.9779984951f * x - 2.4285922050f * y + 0.4505937099f * z, b = 0.0259040371f * x + 0.7827717662f * y - 0.8086757660f * z;
-    if (a * a + b * b < 1e-7f) a = b = 0;           // greys have no hue; rounding must not invent one
-    const float ta = (a * w.f[0] - b * w.f[1]) * w.f[2], tb = (a * w.f[1] + b * w.f[0]) * w.f[2];
-    l = clamp01(w.f[3] > 0 ? l + (1 - l) * w.f[3] : l * (1 + w.f[3]));
-    if (l <= 0 || l >= 1) { for (int i = 0; i < 3; ++i) rgb[i] = l > 0; return; }
-    lab_to_linear(l, ta, tb, c);
-    if (!shows(c)) {                                // a screen cannot show it: less colour, same lightness
-        float low = 0, high = 1;
-        for (int i = 0; i < 12; ++i) {
-            const float mid = (low + high) / 2;
-            lab_to_linear(l, ta * mid, tb * mid, c);
-            (shows(c) ? low : high) = mid;
-        }
-        lab_to_linear(l, ta * low, tb * low, c);
-    }
-    for (int i = 0; i < 3; ++i) rgb[i] = look_up(curves.srgb, Curves::N, c[i]);
+    const Lab v = to_lab(rgb);
+    from_lab({clamp01(w.f[3] > 0 ? v.l + (1 - v.l) * w.f[3] : v.l * (1 + w.f[3])), (v.a * w.f[0] - v.b * w.f[1]) * w.f[2], (v.a * w.f[1] + v.b * w.f[0]) * w.f[2]}, rgb);
 }
+
+// Pale colours move most, strong ones hardly.
+void vibrance_prepare(Work& w) { w.same = !w.v[0]; w.f[0] = w.v[0] / 100.0f; }
+void vibrance(const Work& w, float* rgb) {
+    const Lab v = to_lab(rgb);
+    const float k = 1 + w.f[0] * (1 - std::min(1.0f, sqrtf(v.a * v.a + v.b * v.b) / 0.26f));
+    from_lab({v.l, v.a * k, v.b * k}, rgb);
+}
+
+// Towards red, green, blue or away from them, most in the middle tones; the lightness is put back.
+void balance_prepare(Work& w) { w.same = !w.v[0] && !w.v[1] && !w.v[2]; for (int i = 0; i < 3; ++i) w.f[i] = w.v[i] / 100.0f * 0.4f; }
+void balance(const Work& w, float* rgb) {
+    const float l = to_lab(rgb).l;
+    for (int i = 0; i < 3; ++i) rgb[i] = clamp01(rgb[i] + w.f[i] * 4 * rgb[i] * (1 - rgb[i]));
+    const Lab v = to_lab(rgb);
+    from_lab({l, v.a, v.b}, rgb);
+}
+
+// Dark places get the drawing colour, light ones the background colour.
+void gradient_prepare(Work& w) {
+    const Lab a = lab_of(w.v[SLIDERS]), b = lab_of(w.v[SLIDERS + 1]);
+    w.same = !w.v[0];
+    w.f[0] = w.v[0] / 100.0f;
+    w.f[1] = a.l; w.f[2] = a.a; w.f[3] = a.b; w.f[4] = b.l; w.f[5] = b.a; w.f[6] = b.b;
+    w.f[7] = powf(4, -w.v[1] / 100.0f);
+}
+void gradient(const Work& w, float* rgb) {
+    const float t = powf(clamp01(to_lab(rgb).l), w.f[7]);
+    float to[3];
+    from_lab({w.f[1] + (w.f[4] - w.f[1]) * t, w.f[2] + (w.f[5] - w.f[2]) * t, w.f[3] + (w.f[6] - w.f[3]) * t}, to);
+    for (int i = 0; i < 3; ++i) rgb[i] += (to[i] - rgb[i]) * w.f[0];
+}
+
+void steps_prepare(Work& w) { w.same = false; w.f[0] = float(w.v[0]); }
+void steps(const Work& w, float* rgb) { for (int i = 0; i < 3; ++i) rgb[i] = std::min(floorf(rgb[i] * w.f[0]), w.f[0] - 1) / (w.f[0] - 1); }
+
+void threshold_prepare(Work& w) { w.same = false; w.f[0] = w.v[0] / 255.0f; }
+void threshold(const Work& w, float* rgb) { const float to = to_lab(rgb).l >= w.f[0]; for (int i = 0; i < 3; ++i) rgb[i] = to; }
+
+void invert_prepare(Work& w) { w.same = !w.v[0]; w.f[0] = w.v[0] / 100.0f; }
+void invert(const Work& w, float* rgb) { for (int i = 0; i < 3; ++i) rgb[i] += (1 - 2 * rgb[i]) * w.f[0]; }
 
 // Black point, middle, white point.
 void levels_prepare(Work& w) {
@@ -85,6 +137,12 @@ void levels(const Work& w, float* rgb) { for (int i = 0; i < 3; ++i) rgb[i] = lo
 const Filter LIST[] = {
     {L"保明度调色 ...", L"保明度调色", "plugin.tone", 3, {{L"色相 :", -180, 0, 180}, {L"鲜艳度 :", -100, 0, 100}, {L"明度 :", -100, 0, 100}}, tone_prepare, tone},
     {L"色阶 ...", L"色阶", "plugin.levels", 3, {{L"暗部 :", 0, 0, 254}, {L"中间调 :", -100, 0, 100}, {L"亮部 :", 1, 255, 255}}, levels_prepare, levels},
+    {L"色彩平衡 ...", L"色彩平衡", "plugin.balance", 3, {{L"青 - 红 :", -100, 0, 100}, {L"洋红 - 绿 :", -100, 0, 100}, {L"黄 - 蓝 :", -100, 0, 100}}, balance_prepare, balance},
+    {L"自然饱和度 ...", L"自然饱和度", "plugin.vibrance", 1, {{L"自然饱和度 :", -100, 0, 100}}, vibrance_prepare, vibrance},
+    {L"渐变映射（前景色到背景色） ...", L"渐变映射：暗处用前景色，亮处用背景色", "plugin.gradient", 2, {{L"强度 :", 0, 100, 100}, {L"偏向 :", -100, 0, 100}}, gradient_prepare, gradient},
+    {L"色调分离 ...", L"色调分离", "plugin.steps", 1, {{L"层数 :", 2, 6, 32}}, steps_prepare, steps},
+    {L"二值化 ...", L"二值化", "plugin.threshold", 1, {{L"分界 :", 0, 128, 255}}, threshold_prepare, threshold},
+    {L"反相 ...", L"反相", "plugin.invert", 1, {{L"强度 :", 0, 100, 100}}, invert_prepare, invert},
 };
 const int COUNT = sizeof LIST / sizeof *LIST;
 
