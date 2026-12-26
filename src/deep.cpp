@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <atomic>
 #include "box.h"
+#include "center.h"
 #include "live.h"
 #include "bridge.h"
 #include "patch.h"
@@ -52,6 +53,7 @@ bool pick(void* doc, unsigned x, unsigned y, void* out) {
 
 // ---- rubbing out on a layer whose transparency is locked ----
 std::atomic<void*> opened{nullptr}, opened_in{nullptr};
+std::atomic<bool> stroking{false};
 int lock_bits;              // 1: its own, 16: from the group it is in
 void lock_again() {
     void *l = opened.exchange(nullptr), *doc = opened_in.exchange(nullptr);
@@ -62,6 +64,7 @@ void lock_again() {
 int begin(void* job) {
     lock_again();
     const int r = call<int(void*)>(at().stroke_begin)(job);
+    stroking = r >= 0;
     if (r < 0 || !on->erase_locked) return r;
     void *s = in<void*>(job, 0x68), *layer = in<void*>(s, 0xb20);
     const bool rubs = in<int>(s, 0x378) == 15 || !sai::at<uint8_t>(sai::host->draw_color + 3);
@@ -75,10 +78,12 @@ int begin(void* job) {
 }
 void end(void* stroke) {
     call<void(void*)>(at().stroke_end)(stroke);
+    stroking = false;
     lock_again();
 }
 void keep(void* job) {
     call<void(void*)>(at().stroke_keep)(job);
+    stroking = false;
     lock_again();
 }
 UINT_PTR timer;
@@ -94,6 +99,8 @@ void CALLBACK watch(HWND, UINT, UINT_PTR, DWORD) {      // a stroke that never c
 }
 }  // namespace
 
+bool drawing() { return stroking && GetAsyncKeyState(VK_LBUTTON) < 0; }
+
 void start(const ToolSettings* settings) {
     on = settings;
     timer = SetTimer(nullptr, 0, 250, watch);
@@ -108,6 +115,7 @@ void start(const ToolSettings* settings) {
         patch::redirect(&d.pick_site, 1, d.pick, &pick);
         if (patch::redirect(d.end_sites, 6, d.stroke_end, &end) && patch::redirect(d.keep_sites, 2, d.stroke_keep, &keep)) patch::redirect(d.begin_sites, 2, d.stroke_begin, &begin);
         box::start(on);
+        center::start(on);
     });
     live::start();
 }
@@ -118,6 +126,7 @@ void stop() {
         const uint8_t none = 0;
         for (uint8_t* p : shift_turns) if (p) patch::write(p, &none, 1);
         live::stop();
+        center::stop();
         patch::undo_all();
         lock_again();
     });

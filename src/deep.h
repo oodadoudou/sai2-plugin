@@ -5,4 +5,5 @@
 namespace deep {
 void start(const ToolSettings* settings);    // on the plugin's thread
 void stop();
+bool drawing();                              // a brush stroke is under way; any thread
 }  // namespace deep

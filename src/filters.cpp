@@ -51,7 +51,8 @@ struct Params {
 };
 constexpr int FILTERS = 48, MOST = 2 * FILTERS, STEP = 32;       // the second half: the same filters for live layers
 // Empty rows of SAI2's dialog, below the sliders, make room for the curve graph and the liquify buttons.
-int rows_of(const Filter& f) { return f.count + (f.panel == Filter::CURVE ? 10 : f.panel == Filter::LIQUIFY ? 6 : 0); }
+bool brushed(const Filter& f) { return f.panel == Filter::LIQUIFY || f.panel == Filter::RUB; }       // worked with a brush: warp::field()
+int rows_of(const Filter& f) { return f.count + (f.panel == Filter::CURVE ? 10 : f.panel == Filter::LIQUIFY ? 6 : f.panel == Filter::LINES || f.panel == Filter::BUBBLE || f.panel == Filter::RUB ? 5 : 0); }
 Params params[MOST];
 const int* starts;               // settings the next dialog begins with, or null
 
@@ -89,7 +90,7 @@ LRESULT slid(void*, int id, unsigned what, void*, void* control, void*, void* di
     const int n = (id - 0x10001) % STEP / 2 - 1;
     if (n < 0 || n >= p->filter->count) return 0;     // the rows under the curve graph too
     p->value[n] = *reinterpret_cast<int*>(static_cast<char*>(control) + 0xc8);
-    if (p->filter->panel != Filter::LIQUIFY) call<void()>(at().changed[what - 0x544])();      // there the sliders are the next stroke's
+    if (!brushed(*p->filter)) call<void()>(at().changed[what - 0x544])();      // there the sliders are the next stroke's
     return 0;
 }
 
@@ -151,7 +152,9 @@ bool tile(void* self, void* layer, int tx, int ty, uint16_t* room, void* view, A
     a->even = 2;
     const Taken* from = nullptr;
     for (const auto& t : p->taken) if (t->layer == layer) from = t.get();
-    if (from) run_area(*p->filter, p->work, from->source, level, tx * TILE, ty * TILE, room);
+    static const Work& still = *[] { auto* w = new Work(); w->same = true; return w; }();
+    if (from && p->filter->panel == Filter::RUB && in<uint32_t>(layer, 0x2a8) & 0x11) run_area(*p->filter, still, from->source, level, tx * TILE, ty * TILE, room);      // nothing can be taken away here
+    else if (from) run_area(*p->filter, p->work, from->source, level, tx * TILE, ty * TILE, room);
     else memset(room, 0, 8192);
     if (in<uint8_t>(layer, 0x208) == 1) {       // this layer keeps its pixels in the other format
         alignas(16) uint16_t t[4096];
@@ -250,7 +253,8 @@ bool area_begin(void* self, void* doc, void* layers, const void* settings) {
             if (p->filter->cut && in<uint8_t>(doc, 0x294)) cut_out(doc, *t);
             p->taken.push_back(std::move(t));
         });
-        if (p->filter->panel == Filter::LIQUIFY) { const RECT c = canvas_of(doc); warp::field().start(c.right - c.left, c.bottom - c.top); p->work.field = &warp::field(); }
+        if (brushed(*p->filter)) { const RECT c = canvas_of(doc); warp::field().start(c.right - c.left, c.bottom - c.top); p->work.field = &warp::field(); }
+        if (p->filter->panel == Filter::LINES) { const RECT c = canvas_of(doc); warp::lines().start(c.right - c.left, c.bottom - c.top); p->work.flow = &warp::lines(); }
     } catch (const std::bad_alloc&) { good = false; }
     call<void(void*, int, void*)>(at().fill_in)(doc, 1, layers);
     take(self, settings);
@@ -264,10 +268,10 @@ void widen(Params* p, RECT* area, bool keep) {
     void* doc = sai::at<void*>(at().doc);
     if (!doc || !area) return;
     RECT most = canvas_of(doc);
-    if (p->filter->panel == Filter::LIQUIFY) { const liquify::Box b = keep ? warp::field().all() : warp::take_pending(); if (b.empty()) return; most = {b.left, b.top, b.right, b.bottom}; }
+    if (brushed(*p->filter)) { const liquify::Box b = keep ? warp::field().all() : warp::take_pending(); if (b.empty()) return; most = {b.left, b.top, b.right, b.bottom}; }
     if (in<uint8_t>(doc, 0x294) && in<uint8_t>(p->object, 0x180)) { RECT r; if (IntersectRect(&r, &most, &in<RECT>(p->object, 0x160))) most = r; else return; }
     RECT both;
-    if (p->filter->panel == Filter::LIQUIFY) *area = most;      // just the part that moved
+    if (brushed(*p->filter)) *area = most;      // just the part that moved
     else if (UnionRect(&both, &most, area)) *area = both;
 }
 bool redo(void* self, const void* s, RECT* area, bool keep) {
@@ -318,10 +322,19 @@ void put_panel(Params& p, int index) {
     }
     if (!dialog) return;
     MapWindowPoints(nullptr, dialog, reinterpret_cast<POINT*>(&all), 2);
-    if (p.filter->panel == Filter::LIQUIFY) {
+    if (p.filter->panel != Filter::CURVE) {
+        const auto to = [&p](int i, int v) { const Slider& s = p.filter->slider[i]; p.value[i] = std::min(std::max(v, s.min), s.max); call<void(HWND, int, bool)>(at().set_slider)(p.slider[i], p.value[i], false); };
+        if (p.filter->panel == Filter::BUBBLE) {        // begins in the upper middle
+            const RECT c = canvas_of(sai::at<void*>(at().doc));
+            const int w = c.right - c.left, h = c.bottom - c.top, side = std::min(w, h) / 4;
+            const int start[7] = {1, w / 2 - side * 5 / 4, h / 3 - side * 3 / 4, w / 2 + side * 5 / 4, h / 3 + side * 3 / 4, w / 2 - side / 2, h / 3 + side * 5 / 4};
+            memcpy(p.value + VALUES, start, sizeof start);
+        }
         warp::open(dialog, all, {p.value, p.value + 1, p.value + 2,
-            [&p](int size) { const Slider& s = p.filter->slider[0]; p.value[0] = std::min(std::max(size, s.min), s.max); call<void(HWND, int, bool)>(at().set_slider)(p.slider[0], p.value[0], false); },
+            p.filter->panel == Filter::RUB ? warp::Host::RUB : p.filter->panel == Filter::LIQUIFY ? warp::Host::BRUSH : p.filter->panel == Filter::LINES ? warp::Host::LINES : warp::Host::BUBBLE, p.value + VALUES, p.value, [to](int n) { to(0, n); for (int i = 0; i < 3; ++i) call<void()>(at().changed[i])(); },
+            [to](int size) { to(0, size); },
             [](int what) { call<void()>(at().changed[what])(); }});
+        if (p.filter->panel == Filter::BUBBLE) for (int i = 0; i < 3; ++i) call<void()>(at().changed[i])();
         return;
     }
     curve::open(dialog, all, reinterpret_cast<HINSTANCE>(&__ImageBase), {p.value + VALUES, [](int what) { call<void()>(at().changed[what])(); }});
@@ -386,7 +399,9 @@ Result open_live(int index, const int* values) { starts = values; const Result r
 
 void stop() {
     void* now = sai::at<void*>(at().current);
-    for (Params& p : params) if (now && p.object == now) call<void(void*, int)>(at().close)(now, 0);    // cancel
+    bool ours = !now && sai::at<int>(at().busy) == 5;       // its window went away on its own
+    for (Params& p : params) ours |= now && p.object == now;
+    if (ours) call<void(int)>(at().leave)(2);
     curve::close();
     warp::close();
     put_all(nullptr);

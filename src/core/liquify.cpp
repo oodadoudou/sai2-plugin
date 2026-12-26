@@ -64,18 +64,32 @@ Box Field::dab(Mode mode, float cx, float cy, float r, float amount, Vec move) {
         if (steps.size() > KEEP) steps.pop_front();
         fresh = false;
     }
-    for (int y = j0 / BLOCK; y <= j1 / BLOCK; ++y) for (int x = i0 / BLOCK; x <= i1 / BLOCK; ++x) { save(y * bx + x); dirty[size_t(y) * size_t(bx) + size_t(x)] = 1; }
+    for (int y = j0 / BLOCK; y <= j1 / BLOCK; ++y) for (int x = i0 / BLOCK; x <= i1 / BLOCK; ++x) {
+        const bool first = mode == RUB && !steps.back().was[y * bx + x];
+        save(y * bx + x);
+        dirty[size_t(y) * size_t(bx) + size_t(x)] = 1;
+        if (first) for (int j = y * BLOCK; j < min(ny, (y + 1) * BLOCK); ++j) for (int i = x * BLOCK; i < min(nx, (x + 1) * BLOCK); ++i) node[size_t(j) * size_t(nx) + size_t(i)].y = 0;       // y: what this stroke did
+    }
 
     // Each node looks up the old map a little way off. The new values go to the side until all have looked.
     const int n = i1 - i0 + 1;
     scratch.resize(size_t(n) * size_t(j1 - j0 + 1));
     const float turn = mode == CLOCKWISE ? -amount : amount;        // the colour comes from where it turned away from
+    int block = -1;             // the one before belongs to
+    const Vec* before = nullptr;
     for (int j = j0; j <= j1; ++j) for (int i = i0; i <= i1; ++i) {
         const float x = float(i * step), y = float(j * step), dx = x - cx, dy = y - cy, t = (dx * dx + dy * dy) / (r * r);
         const Vec old = node[size_t(j) * size_t(nx) + size_t(i)];
         Vec& out = scratch[size_t(j - j0) * size_t(n) + size_t(i - i0)];
         out = old;
         if (t >= 1) continue;
+        if (mode == RUB) {          // going over it again in one stroke takes no more away
+            const float hard = min(max(move.x, 0.0f), 0.98f), d = sqrtf(t), e = min(max((1 - d) / (1 - hard), 0.0f), 1.0f), now = max(old.y, amount * e * e * (3 - 2 * e));
+            if (const int b = j / BLOCK * bx + i / BLOCK; b != block) { block = b; before = steps.back().was[b].get(); }
+            const float was = before[size_t(j % BLOCK * BLOCK + i % BLOCK)].x;
+            out = {1 - (1 - was) * (1 - now), now};
+            continue;
+        }
         const float k = (1 - t) * (1 - t);
         float ox = 0, oy = 0;
         switch (mode) {

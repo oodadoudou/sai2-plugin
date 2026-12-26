@@ -16,8 +16,14 @@ struct ToolSettings {
     bool snap_turn = true;      // Shift while turning the view
     bool pick_unlocked = false; // merged colour without locked layers
     bool erase_locked = false;  // rub out although transparency is locked
+    bool snap_move = false;     // a layer being moved stops at the middle and the edges of the canvas
+    bool solo = true;           // only the layer the mouse is held on
     bool turn_frame = true;     // ` while dragging in a free transform
     RECT picker{}, gray{}, diary{}, actions{}, reels{}, brushes{};      // last place and size, empty: not opened yet
+    enum { REFS, PALETTE, WALL, SLICE, MOCK, FRAMES_, CARDS, SLOTS };
+    RECT place[SLOTS]{};        // of the windows built on win.h
+    bool pen_sound = false;     // a pencil on paper
+    int pen_volume = 40, pen_kind = 0;
     bool reel_on = false;       // time-lapse recording
     int reel_every = 2;         // seconds between two frames at least
 };

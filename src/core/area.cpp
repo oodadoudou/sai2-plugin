@@ -4,6 +4,7 @@
 #include <string.h>
 #include <algorithm>
 #include "color_math.h"
+#include "flow.h"
 #include "liquify.h"
 
 namespace filters {
@@ -279,6 +280,41 @@ struct Spin {
 };
 void spin(const Work& w, const Source& s, int l, int x, int y, F4* out) { swept(w, s, l, x, y, out, Spin{float(s.width) * float(w.v[1]) / 100, float(s.height) * float(w.v[2]) / 100, float(w.v[0]) * PI / 180}); }
 
+// Along lines drawn on the canvas: follows the way they give, step by step to both sides.
+struct Along {
+    const flow::Flow* flow;
+    float size, range;          // range 0: the same everywhere
+    float length(float x, float y) const {
+        float d;
+        const flow::Vec v = flow->at(x, y, &d);
+        const float k = std::min(1.0f, hypotf(v.x, v.y));
+        return size * k * (range > 0 ? expf(-(d * d) / (range * range)) : 1);
+    }
+    void reach(float, float, float, float, float* x, float* y) const { *x = *y = size / 2; }
+    template <class F> void walk(float x, float y, int n, F f) const {
+        const float len = length(x, y), step = len / float(n);
+        // An even number of places has none in the middle.
+        if (n & 1) f(x, y);
+        for (int side = -1; side < 2; side += 2) {
+            float a = x, b = y, last_x = 0, last_y = 0;
+            for (int i = 0; i < n / 2; ++i) {
+                flow::Vec v = flow->at(a, b, nullptr);
+                const float l = hypotf(v.x, v.y);
+                if (l > 1e-3f) { v.x /= l; v.y /= l; } else v = {last_x, last_y};
+                last_x = v.x; last_y = v.y;
+                const float go = i || n & 1 ? step : step / 2;
+                a += v.x * go * float(side); b += v.y * go * float(side);
+                f(a, b);
+            }
+        }
+    }
+};
+void along(const Work& w, const Source& s, int l, int x, int y, F4* out) {
+    if (!w.flow || !w.flow->any()) return as_it_was(s, l, x, y, out);
+    const float side = float(std::max(s.width, s.height));
+    swept(w, w.v[2] && s.cut ? *s.cut : s, l, x, y, out, Along{w.flow, float(w.v[0]), w.v[1] >= 100 ? 0 : std::max(1.0f, side * float(w.v[1] * w.v[1]) / 10000)});
+}
+
 // An even disc of radius r, in pixels of level l; bright spots weigh more. out holds colour, then the weights.
 void disc(const Source& s, int l, int x, int y, int w, int h, float r, float boost, F4* out, float* weight) {
     if (r > 16 && l + 1 < Source::LEVELS) {
@@ -475,7 +511,9 @@ void sharpen(const Work& w, const Source& s, int l, int x, int y, F4* out) {
 
 void mosaic(const Work& w, const Source& s, int l, int x, int y, F4* out) {
     const float cell = float(w.v[0]);
-    const int from = level_for(cell / 8, 0), n = std::min(16, std::max(1, int(ceilf(cell / scale_of(from)))));
+    int from = level_for(cell / 8, 0);
+    while (from + 1 < Source::LEVELS && s.level[from].tile.empty()) ++from;      // a small copy has no finer ones
+    const int n = std::min(16, std::max(1, int(ceilf(cell / scale_of(from)))));
     float lx = -1e9f, ly = 0;
     F4 last = ZERO;
     each(l, x, y, out, [&](float px, float py, int, int) {
@@ -740,6 +778,131 @@ void panels(const Work& w, const Source& s, int l, int x, int y, F4* out) {     
     });
 }
 
+// ---- frames and speech bubbles: a distance to the edge, above 0 inside, then paper and ink
+float in_box(float x, float y, float a, float b, float r) {     // a, b: half its size; r: round corners
+    r = std::min(r, std::min(a, b));
+    const float dx = fabsf(x) - a + r, dy = fabsf(y) - b + r;
+    return r - hypotf(std::max(dx, 0.0f), std::max(dy, 0.0f)) - std::min(std::max(dx, dy), 0.0f);
+}
+float in_ellipse(float x, float y, float a, float b) {
+    const float u = x / a, v = y / b, r = hypotf(u, v), g = hypotf(u / a, v / b);
+    return g > 1e-9f ? (1 - r) * r / g : std::min(a, b);
+}
+F4 erased(const F4& p, float k) { return p * all(1 - clamp01(k)); }
+void border(const Work& w, const Source& s, int l, int x, int y, F4* out) {
+    const float wide = float(s.width), high = float(s.height), side = std::min(wide, high), size = std::max(1.0f, side * float(w.v[1]) / 1000), line = float(w.v[2]), corner = side * float(w.v[3]) / 200, k = scale_of(l);
+    const int kind = w.v[0];
+    const F4 ink = paint(w.v[SLIDERS]), paper = paint(w.v[SLIDERS + 1]);
+    each(l, x, y, out, [&](float px, float py, int i, int j) {
+        F4 p = s.at(l, x + i, y + j);
+        const float cx = px - wide / 2, cy = py - high / 2;
+        auto box = [&](float in, float round) { return in_box(cx, cy, wide / 2 - in, high / 2 - in, round); };
+        auto cover = [&](float d) { return d / k + 0.5f; };                                    // 1 inside
+        auto stroke = [&](float d, float width) { return std::min(cover(d), 1 - cover(d - width)); };      // from the edge inwards
+        switch (kind) {
+        case 0: return inked(p, ink, stroke(box(size, corner), line));
+        case 1: return inked(inked(p, ink, stroke(box(size, corner), line * 2)), ink, stroke(box(size + line * 4, std::max(0.0f, corner - line * 4)), std::max(line / 2, k * 0.8f)));
+        case 2: return inked(inked(p, paper, 1 - cover(box(size, corner))), ink, stroke(box(size, corner), line));    // paper all around
+        case 3: {       // an instant photo: more room below
+            const float d = in_box(cx, py - (size + high - size * 3.5f) / 2, wide / 2 - size, (high - size * 4.5f) / 2, corner);
+            return inked(inked(p, paper, 1 - cover(d)), ink, stroke(d, line));
+        }
+        case 4: {       // film: holes along the longer sides
+            const bool lying = wide >= high;
+            const float across = lying ? py : px, along = lying ? px : py, whole = lying ? high : wide, length = lying ? wide : high, band = size * 1.6f;
+            const float d = std::min(across, whole - across), n = std::max(1.0f, floorf(length / (band * 0.75f))), step = length / n, u = along - (floorf(along / step) + 0.5f) * step;
+            p = inked(p, ink, 1 - cover(d - band));
+            return inked(p, paper, cover(in_box(u, d - band / 2, step * 0.28f, band * 0.24f, band * 0.08f)));
+        }
+        case 5: {       // a stamp: bites out of the edge
+            const float r = size * 0.32f;
+            auto bite = [&](float along, float length) { const float n = std::max(1.0f, floorf(length / (r * 3))), step = length / n; return along - floorf(along / step + 0.5f) * step; };
+            const float dx = std::min(px, wide - px), dy = std::min(py, high - py), d = std::min(hypotf(bite(px, wide), dy), hypotf(bite(py, high), dx)) - r;
+            p = inked(p, paper, 1 - cover(box(size, 0)));
+            return erased(inked(p, ink, stroke(box(size, 0), line)), 1 - cover(d));
+        }
+        case 6: {       // torn paper
+            auto noise = [](float v, uint32_t seed) { const float f = floorf(v), t = v - f, q = t * t * (3 - 2 * t); return share(uint32_t(int(f)) * 31 + seed) * (1 - q) + share(uint32_t(int(f) + 1) * 31 + seed) * q; };
+            const float dx = std::min(px, wide - px), dy = std::min(py, high - py), at = dy < dx ? px : py + 7000;
+            const uint32_t seed = dy < dx ? (py < high / 2 ? 1u : 2u) : px < wide / 2 ? 3u : 4u;
+            const float d = std::min(dx, dy), rough = size * (0.35f + 0.4f * noise(at / size * 0.7f, seed) + 0.2f * noise(at / size * 3, seed + 10) + 0.08f * noise(at / size * 11, seed + 20));
+            return erased(inked(p, paper, 1 - cover(d - rough - size * 0.12f * (0.5f + noise(at / size * 2, seed + 30)))), 1 - cover(d - rough));
+        }
+        case 7: {       // only the corners
+            const float dx = std::min(px, wide - px) - size, dy = std::min(py, high - py) - size, arm = side * 0.14f;
+            const float a = std::min(in_box(dx - arm / 2, dy - line / 2, arm / 2, line / 2, 0), 1e9f), b = in_box(dx - line / 2, dy - arm / 2, line / 2, arm / 2, 0);
+            return inked(p, ink, cover(std::max(a, b)));
+        }
+        default: return erased(p, 1 - cover(box(0, std::max(corner, size))));      // round corners, nothing outside
+        }
+    });
+}
+
+// v[VALUES]: 1 when it was placed on the canvas, then left, top, right, bottom and where the tail points.
+void bubble_prepare(Work& w) {
+    w.same = false;
+    const int kind = w.v[0], n = w.v[4], *at = w.v + VALUES;
+    if (!at[0]) return;
+    const float a = std::max(2.0f, fabsf(float(at[3] - at[1])) / 2), b = std::max(2.0f, fabsf(float(at[4] - at[2])) / 2), deep = float(w.v[3]) / 100;
+    // Corner points of the burst, or the middles of a cloud's puffs, around the middle.
+    for (int i = 0; i < 2 * n; ++i) {
+        const float wild = kind == 4 ? (share(uint32_t(i) * 7 + 5) - 0.5f) * 0.55f : (share(uint32_t(i) * 7 + 5) - 0.5f) * 0.25f, t = (float(i) + wild) * PI / float(n);
+        const float r = kind == 4 ? (i & 1 ? 1 - deep * 0.55f : 1 - 0.12f * share(uint32_t(i) * 13 + 3)) : 1 - deep * 0.3f;
+        w.tone[0][i] = cosf(t) * a * r; w.tone[1][i] = sinf(t) * b * r;
+    }
+}
+void bubble(const Work& w, const Source& s, int l, int x, int y, F4* out) {
+    const int* at = w.v + VALUES;
+    if (!at[0]) return as_it_was(s, l, x, y, out);
+    const float cx = float(at[1] + at[3]) / 2, cy = float(at[2] + at[4]) / 2, a = std::max(2.0f, fabsf(float(at[3] - at[1])) / 2), b = std::max(2.0f, fabsf(float(at[4] - at[2])) / 2), tx = float(at[5]) - cx, ty = float(at[6]) - cy;
+    const float line = float(w.v[1]), k = scale_of(l), deep = float(w.v[3]) / 100, far_ = std::max(a + fabsf(tx), b + fabsf(ty)) + 4 * k;
+    const int kind = w.v[0], n = w.v[4];
+    if (float(x) * k > cx + far_ || float(x + TILE) * k < cx - far_ || float(y) * k > cy + far_ || float(y + TILE) * k < cy - far_) return as_it_was(s, l, x, y, out);
+    const F4 ink = paint(w.v[SLIDERS]), paper = paint(w.v[SLIDERS + 1]);
+    const float *qx = w.tone[0], *qy = w.tone[1], reach = hypotf(tx, ty), edge = reach > 0 ? 1 / hypotf(tx / reach / a, ty / reach / b) : 0;
+    const bool thought = kind == 5, tail = w.v[2] > 0 && reach > edge * 1.03f;
+    const float ux = tail ? tx / reach : 0, uy = tail ? ty / reach : 0, root = std::min(a, b) * float(w.v[2]) / 100;
+    const float puff = PI * (a + b) / float(2 * n) * (0.62f + deep * 0.3f);
+    each(l, x, y, out, [&](float px, float py, int i, int j) {
+        const F4 p = s.at(l, x + i, y + j);
+        const float dx = px - cx, dy = py - cy;
+        float d;
+        bool on_tail = false;
+        switch (kind) {
+        case 1: d = in_box(dx, dy, a, b, std::min(a, b) * 0.45f); break;
+        case 2: d = in_box(dx, dy, a, b, 0); break;
+        case 3: case 5:         // a cloud
+            d = in_ellipse(dx, dy, a * (1 - deep * 0.3f), b * (1 - deep * 0.3f));
+            for (int q = 0; q < 2 * n; q += 2) d = std::max(d, puff * (0.85f + 0.3f * share(uint32_t(q) + 90)) - hypotf(dx - qx[q], dy - qy[q]));
+            break;
+        case 4: {               // a burst: the side of the star straight ahead, and the two beside it
+            float near_ = 1e9f;
+            bool in = false;
+            for (int q = 0, o = 2 * n - 1; q < 2 * n; o = q++) {
+                const float ex = qx[o] - qx[q], ey = qy[o] - qy[q], wx = dx - qx[q], wy = dy - qy[q], t = clamp01((wx * ex + wy * ey) / (ex * ex + ey * ey));
+                near_ = std::min(near_, hypotf(wx - ex * t, wy - ey * t));
+                if ((qy[q] > dy) != (qy[o] > dy) && dx < ex * (dy - qy[q]) / ey + qx[q]) in = !in;
+            }
+            d = in ? near_ : -near_;
+            break;
+        }
+        default: d = in_ellipse(dx, dy, a, b);
+        }
+        if (tail && thought) {
+            const float free_ = reach - edge;
+            for (int q = 0; q < 3; ++q) { const float r = root * (0.55f - 0.15f * float(q)), m = edge + puff * 0.6f + (free_ - puff * 0.6f) * (0.22f + 0.36f * float(q)); d = std::max(d, in_ellipse(dx - ux * m, dy - uy * m, r * 1.15f, r)); }
+        } else if (tail) {      // from the middle, slightly bent
+            const float t = (dx * ux + dy * uy) / reach, bend = sinf(clamp01(t) * PI) * reach * 0.05f, off = dx * uy - dy * ux + bend;
+            if (t > 0 && t < 1.2f) { const float half = root * 0.5f * (1 - t) / std::max(0.2f, 1 - edge / reach), slope_ = root * 0.5f / std::max(0.2f, 1 - edge / reach) / reach; const float in = std::min((half - fabsf(off)) / sqrtf(1 + slope_ * slope_), t * reach); on_tail = in > d; d = std::max(d, in); }
+        }
+        const float body = d / k + 0.5f;
+        if (body <= 0) return p;
+        float rim = 1 - ((d - line) / k + 0.5f);
+        if (kind == 6 && !on_tail) { const float turn = atan2f(dy / b, dx / a) / (2 * PI) * float(2 * n); if (turn - floorf(turn) > 0.62f) rim = 0; }     // whispered
+        return inked(inked(p, paper, body), ink, std::min(clamp01(body), clamp01(rim)));
+    });
+}
+
 void moved(const Work& w, const Source& s, int l, int x, int y, F4* out) {
     const int size = TILE << l;
     if (!w.field || !w.field->ready() || w.field->still(x * (1 << l), y * (1 << l), x * (1 << l) + size, y * (1 << l) + size)) return as_it_was(s, l, x, y, out);
@@ -752,12 +915,19 @@ void moved(const Work& w, const Source& s, int l, int x, int y, F4* out) {
     });
 }
 
+void rubbed(const Work& w, const Source& s, int l, int x, int y, F4* out) {
+    const int size = TILE << l;
+    if (!w.field || !w.field->ready() || w.field->still(x * (1 << l), y * (1 << l), x * (1 << l) + size, y * (1 << l) + size)) return as_it_was(s, l, x, y, out);
+    each(l, x, y, out, [&](float px, float py, int i, int j) { return s.at(l, x + i, y + j) * all(1 - clamp01(w.field->at(px, py).x)); });
+}
+
 }  // namespace
 
 const Filter AREA[] = {
     {L"运动模糊 ...", L"运动模糊", "plugin.motion", 2, {{L"距离 :", 0, 40, 600}, {L"角度 :", -90, 0, 90}}, motion_prepare, nullptr, motion, 1},
     {L"径向模糊（缩放） ...", L"径向模糊（缩放）", "plugin.zoom", 3, {{L"强度 :", 0, 20, 100}, {L"中心横向 :", 0, 50, 100}, {L"中心纵向 :", 0, 50, 100}}, same_if_zero, nullptr, zoom, 1},
     {L"径向模糊（旋转） ...", L"径向模糊（旋转）", "plugin.spin", 3, {{L"角度 :", 0, 10, 90}, {L"中心横向 :", 0, 50, 100}, {L"中心纵向 :", 0, 50, 100}}, same_if_zero, nullptr, spin, 1},
+    {L"路径模糊（画线） ...", L"路径模糊：在画布上画线，沿着线糊开", "plugin.along", 2, {{L"距离 :", 0, 60, 600}, {L"范围 :", 5, 100, 100}}, same_if_zero, nullptr, along, 1, Filter::LINES, true},
     {L"镜头模糊 ...", L"镜头模糊", "plugin.lens", 2, {{L"半径 :", 0, 12, 100}, {L"亮点 :", 0, 0, 100}}, same_if_zero, nullptr, lens, 1},
     {L"表面模糊 ...", L"表面模糊", "plugin.surface", 2, {{L"半径 :", 0, 6, 30}, {L"阈值 :", 2, 20, 100}}, same_if_zero, nullptr, surface, 1},
     {L"特殊模糊 ...", L"特殊模糊：颜色相近的才混在一起", "plugin.special", 2, {{L"半径 :", 0, 8, 60}, {L"阈值 :", 2, 25, 120}}, same_if_zero, nullptr, special, 1},
@@ -782,6 +952,9 @@ const Filter AREA[] = {
     {L"集中线（前景色） ...", L"集中线", "plugin.focus", 6, {{L"数量 :", 12, 140, 600}, {L"粗细 :", 5, 55, 100}, {L"中间留空 :", 0, 45, 150}, {L"参差 :", 0, 60, 100}, {L"中心横向 :", -50, 50, 150}, {L"中心纵向 :", -50, 50, 150}}, never_same, nullptr, focus, 5},
     {L"速度线（前景色） ...", L"速度线", "plugin.speed", 5, {{L"角度 :", -180, 0, 180}, {L"间隔 :", 4, 18, 300}, {L"粗细 :", 5, 45, 100}, {L"长度 :", 5, 70, 100}, {L"参差 :", 0, 70, 100}}, never_same, nullptr, speed, 5},
     {L"分格（前景色画线，背景色填缝） ...", L"分格", "plugin.panels", 6, {{L"行 :", 1, 3, 12}, {L"列 :", 1, 2, 12}, {L"横向间距 :", 0, 16, 400}, {L"纵向间距 :", 0, 32, 400}, {L"边框粗细 :", 0, 4, 60}, {L"页边 :", 0, 5, 30}}, never_same, nullptr, panels, 5},
+    {L"画框（前景色画线，背景色填边） ...", L"画框：0 单线 1 双线 2 留白 3 拍立得 4 胶片 5 邮票 6 撕纸 7 四角 8 圆角", "plugin.border", 4, {{L"样式 :", 0, 0, 8}, {L"宽度 :", 0, 60, 300}, {L"线粗 :", 0, 4, 60}, {L"圆角 :", 0, 0, 100}}, never_same, nullptr, border, 3},
+    {L"对话气泡（前景色画线，背景色填里面） ...", L"对话气泡：0 圆 1 圆角 2 方 3 云 4 爆炸 5 心声 6 小声", "plugin.bubble", 5, {{L"样式 :", 0, 0, 6}, {L"线粗 :", 0, 5, 60}, {L"尾巴 :", 0, 35, 100}, {L"起伏 :", 0, 50, 100}, {L"数量 :", 5, 14, 60}}, bubble_prepare, nullptr, bubble, 5, Filter::BUBBLE},
+    {L"穿透橡皮（选中的图层一起擦） ...", L"穿透橡皮：选中的图层和组一起擦", "plugin.rub", 3, {{L"画笔大小 :", 2, 80, 2000}, {L"力度 :", 1, 100, 100}, {L"硬度 :", 0, 80, 100}}, never_same, nullptr, rubbed, 4, Filter::RUB},
     {L"液化 ...", L"液化", "plugin.liquify", 2, {{L"画笔大小 :", 2, 150, 2000}, {L"力度 :", 1, 60, 100}}, never_same, nullptr, moved, 4, Filter::LIQUIFY, true},
 };
 const int AREAS = sizeof AREA / sizeof *AREA;

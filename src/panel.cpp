@@ -497,6 +497,8 @@ void command(int id, int code) {
             AppendMenuW(habits, MF_STRING | (host.tools->pick_unlocked ? MF_CHECKED : 0), 11, L"取色时跳过锁定的图层");
             AppendMenuW(habits, MF_STRING | (host.tools->erase_locked ? MF_CHECKED : 0), 12, L"锁定透明度时，橡皮和透明色也能擦掉");
             AppendMenuW(habits, MF_STRING | (host.tools->turn_frame ? MF_CHECKED : 0), 13, L"自由变换时按住 ~ 拖动，只转选框");
+            AppendMenuW(habits, MF_STRING | (host.tools->snap_move ? MF_CHECKED : 0), 15, L"移动图层时，靠近画布中线和边就吸住（按住 Alt 不吸）");
+            AppendMenuW(habits, MF_STRING | (host.tools->solo ? MF_CHECKED : 0), 16, L"在图层上按住不动，只看这一层");
             AppendMenuW(m, MF_POPUP, UINT_PTR(habits), L"画画习惯");
         }
         AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
@@ -517,6 +519,8 @@ void command(int id, int code) {
         if (c == 10) host.tools->snap_turn = !host.tools->snap_turn;
         if (c == 11) host.tools->pick_unlocked = !host.tools->pick_unlocked;
         if (c == 12) host.tools->erase_locked = !host.tools->erase_locked;
+        if (c == 15) host.tools->snap_move = !host.tools->snap_move;
+        if (c == 16) host.tools->solo = !host.tools->solo;
         if (c == 13) host.tools->turn_frame = !host.tools->turn_frame;
         if (c >= 4) host.tools_changed();     // at once, not with 确定: no colours involved
         if (c == 3) ShellExecuteW(self, L"open", store::folder().c_str(), nullptr, nullptr, SW_SHOWNORMAL);

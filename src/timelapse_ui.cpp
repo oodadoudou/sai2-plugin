@@ -300,7 +300,7 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     case WM_MOUSEMOVE: if (dragging) slide(at.x); return 0;
     case WM_LBUTTONUP: case WM_CAPTURECHANGED: if (dragging) { dragging = false; if (m == WM_LBUTTONUP) ReleaseCapture(); again(); } return 0;
-    case WM_CLOSE:
+    case WM_CLOSE: if (!IsWindowEnabled(h)) return 0;
         if (film && form::say(h, L"缩时录像", L"视频还在导出，关掉窗口就不导了。关掉吗？", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return 0;
         remember(h, &settings->reels); store::save_tools(*settings); DestroyWindow(h); back_to_sai(); return 0;
     case WM_DESTROY: if (film) { film->stop = true; film->thread.join(); film.reset(); } reader.close(); chosen.clear(); items.clear(); self = nullptr; return 0;

@@ -1,0 +1,14 @@
+#pragma once
+// The windows behind 「工具」 that stand on win.h, and the pen sound.
+#include "win.h"
+
+namespace extras {
+win::Window& refs();            // reference pictures beside the canvas
+win::Window& palette();         // the colours a picture is made of
+win::Window& wall();            // what every filter would do, side by side
+win::Window& slice();           // the picture cut into pieces
+win::Window& mock();            // printed on a cup, a cushion ...
+win::Window& cards();           // in a ready-made setting: film, record, ticket ...
+win::Window& flipbook();        // layers as frames, with onion skin
+void before_unload();           // development builds: threads and helpers end
+}  // namespace extras

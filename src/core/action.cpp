@@ -54,7 +54,7 @@ bool get_values(const std::vector<std::string>& w, size_t at, const filters::Fil
     return at == w.size();
 }
 }  // namespace
-bool usable(const filters::Filter& f) { return f.panel != filters::Filter::LIQUIFY && strcmp(f.id, "plugin.lut") && strcmp(f.id, "plugin.preset"); }     // drawn by hand, or with a table from a file
+bool usable(const filters::Filter& f) { return f.panel != filters::Filter::LIQUIFY && f.panel != filters::Filter::LINES && f.panel != filters::Filter::BUBBLE && f.panel != filters::Filter::RUB && strcmp(f.id, "plugin.lut") && strcmp(f.id, "plugin.preset"); }     // drawn by hand, or with a table from a file
 
 std::string utf8(const std::wstring& s) {
     std::string o(size_t(WideCharToMultiByte(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0, nullptr, nullptr)), 0);

@@ -34,7 +34,7 @@ int main() {
         a.steps.push_back(s); ++written;
         s.kind = Step::LIVE; a.steps.push_back(s);
     }
-    CHECK(written == filters::total() - 3);
+    CHECK(written == filters::total() - 6);
     all = {a, Action()};
     all[1].name = L"b";
     CHECK(!parse(text(all), &back));

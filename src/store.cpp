@@ -145,6 +145,8 @@ ToolSettings load_tools() {
     s.tip_cursor = line_value(text, "tip_cursor") != "0";
     s.big_thumb = line_value(text, "big_thumb") != "0";
     s.snap_turn = line_value(text, "snap_turn") != "0";
+    s.snap_move = line_value(text, "snap_move") == "1";
+    s.solo = line_value(text, "solo") != "0";
     s.pick_unlocked = line_value(text, "pick_unlocked") == "1";
     s.erase_locked = line_value(text, "erase_locked") == "1";
     s.turn_frame = line_value(text, "turn_frame") != "0";
@@ -158,6 +160,10 @@ ToolSettings load_tools() {
     rect("reels_place", &s.reels);
     rect("brushes_place", &s.brushes);
     number("reel_every", &s.reel_every, 1, 60);
+    for (int i = 0; i < ToolSettings::SLOTS; ++i) rect(("window" + std::to_string(i) + "_place").c_str(), &s.place[i]);
+    s.pen_sound = line_value(text, "pen_sound") == "1";
+    number("pen_volume", &s.pen_volume, 5, 100);
+    number("pen_kind", &s.pen_kind, 0, 3);
     return s;
 }
 
@@ -173,6 +179,9 @@ bool save_tools(const ToolSettings& s) {
     line("reels_place=%ld,%ld,%ld,%ld\n", s.reels.left, s.reels.top, s.reels.right, s.reels.bottom);
     line("brushes_place=%ld,%ld,%ld,%ld\n", s.brushes.left, s.brushes.top, s.brushes.right, s.brushes.bottom);
     line("actions_place=%ld,%ld,%ld,%ld\n", s.actions.left, s.actions.top, s.actions.right, s.actions.bottom);
+    for (int i = 0; i < ToolSettings::SLOTS; ++i) line("window%d_place=%ld,%ld,%ld,%ld\n", i, s.place[i].left, s.place[i].top, s.place[i].right, s.place[i].bottom);
+    line("snap_move=%d\nsolo=%d\n", int(s.snap_move), int(s.solo));
+    line("pen_sound=%d\npen_volume=%d\npen_kind=%d\n", int(s.pen_sound), s.pen_volume, s.pen_kind);
     return write_file(folder() + L"\\tools.ini", all);
 }
 

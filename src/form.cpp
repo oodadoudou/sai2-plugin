@@ -1,5 +1,6 @@
 #include "form.h"
 #include <commdlg.h>
+#include <shlobj.h>
 #include <shobjidl.h>
 #include <algorithm>
 #include "core/action.h"
@@ -166,6 +167,8 @@ bool dialog(HWND owner, bool save, bool many, const wchar_t* title, const wchar_
     o.nMaxFile = DWORD(b->size());
     o.lpstrTitle = title;
     o.lpstrDefExt = ending;
+    wchar_t start[MAX_PATH] = L"";          // the first time only: Windows remembers where the last file went. Without it: System32.
+    if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_MYPICTURES, nullptr, 0, start))) o.lpstrInitialDir = start;
     o.Flags = OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_HIDEREADONLY | (save ? OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST : OFN_FILEMUSTEXIST) | (many ? OFN_ALLOWMULTISELECT : 0);
     return save ? GetSaveFileNameW(&o) : GetOpenFileNameW(&o);
 }

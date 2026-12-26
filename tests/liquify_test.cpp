@@ -26,6 +26,10 @@ int main() {
     // Restoring and smoothing.
     f.dab(PUSH, 400, 300, 80, 1, {40, 0}); const float was = f.at(400, 300).x; f.dab(RESTORE, 400, 300, 80, 0.5f); CHECK(near_to(f.at(400, 300).x, was / 2)); for (int i = 0; i < 40; ++i) f.dab(RESTORE, 400, 300, 120, 0.5f); CHECK(near_to(f.at(400, 300).x, 0)); f.clear();
     f.dab(PUSH, 400, 300, 30, 1, {20, 0}); const float steep = fabsf(f.at(400, 300).x - f.at(415, 300).x); for (int i = 0; i < 30; ++i) f.dab(SMOOTH, 400, 300, 80, 1); CHECK(fabsf(f.at(400, 300).x - f.at(415, 300).x) < steep * 0.7f); f.clear(); CHECK(f.all().empty());
+    // Rubbing out: x is how much is gone. Going over it again in one stroke takes no more; a new stroke does; undo brings it back.
+    f.stroke(); f.dab(RUB, 400, 300, 60, 0.5f, {1, 0}); CHECK(near_to(f.at(400, 300).x, 0.5f)); for (int i = 0; i < 5; ++i) f.dab(RUB, 400, 300, 60, 0.5f, {1, 0}); CHECK(near_to(f.at(400, 300).x, 0.5f)); CHECK(f.at(470, 300).x == 0 && f.still(0, 0, 300, 200) && !f.still(390, 290, 410, 310));
+    f.stroke(); f.dab(RUB, 400, 300, 60, 0.5f, {1, 0}); CHECK(near_to(f.at(400, 300).x, 0.75f)); f.undo(); CHECK(near_to(f.at(400, 300).x, 0.5f)); f.undo(); CHECK(f.at(400, 300).x == 0 && !f.moved());
+    f.stroke(); f.dab(RUB, 400, 300, 60, 1, {0, 0}); const float soft = f.at(440, 300).x; CHECK(soft > 0.01f && soft < 0.9f); f.clear(); f.stroke(); f.dab(RUB, 400, 300, 60, 1, {1, 0}); CHECK(f.at(440, 300).x > soft && f.at(400, 300).x > 0.99f && f.at(400, 300).x <= 1); f.clear();
     // Edges, corners, outside, silly sizes: no crash, values stay finite.
     srand(3); for (int i = 0; i < 4000; ++i) { if (i % 9 == 0) f.stroke(); f.dab(Mode(rand() % MODES), float(rand() % 1200 - 100), float(rand() % 900 - 100), float(rand() % 300) / 2, float(rand() % 100) / 100, {float(rand() % 41 - 20), float(rand() % 41 - 20)}); if (i % 50 == 49) f.undo(); }
     bool ok = true; for (int y = 0; y < 700; y += 3) for (int x = 0; x < 1000; x += 3) { d = f.at(float(x), float(y)); ok &= fabsf(d.x) < 1e5f && fabsf(d.y) < 1e5f; } CHECK(ok); printf("%.0f MB\n", double(f.memory()) / 1e6);

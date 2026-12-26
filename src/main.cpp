@@ -12,6 +12,7 @@
 #include "deep.h"
 #include "edits.h"
 #include "engine.h"
+#include "extras.h"
 #include "filters.h"
 #include "form.h"
 #include "frame.h"
@@ -19,6 +20,8 @@
 #include "live.h"
 #include "panel.h"
 #include "sai.h"
+#include "solo.h"
+#include "sound.h"
 #include "stats.h"
 #include "thumb.h"
 #include "timelapse.h"
@@ -78,6 +81,7 @@ void apply(const Settings& s) {
     actions_ui::look_changed();
     timelapse_ui::look_changed();
     brushes_ui::look_changed();
+    win::Window::look_changed();
 }
 
 void place_button();
@@ -140,7 +144,7 @@ void recolor() {
     actions::run(s);
 }
 
-constexpr int STAMP = 1000, FRAME = 1001, LUT = 1002, EDIT = 1003, RECOLOR = 1004, LIVE = 2000, GRADIENTS = 3000;
+constexpr int STAMP = 1000, FRAME = 1001, LUT = 1002, EDIT = 1003, RECOLOR = 1004, WALL = 1005, LIVE = 2000, GRADIENTS = 3000;
 void filter_menu(HWND from) {
     HMENU m = CreatePopupMenu();
     const bool ready = filter_host::ready() && IsWindowEnabled(main_window);
@@ -166,6 +170,8 @@ void filter_menu(HWND from) {
     AppendMenuW(layer, MF_STRING | (mine ? 0 : MF_GRAYED), RECOLOR, L"这一层改用现在的前景色和背景色");
     AppendMenuW(m, MF_POPUP, UINT_PTR(layer), L"可再编辑的图层");
     for (int i = 0; i < filters::total(); ++i) if (filters::filter(i).group == 4) AppendMenuW(m, MF_STRING | (ready ? 0 : MF_GRAYED), UINT_PTR(i + 1), filters::filter(i).menu);
+    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(m, MF_STRING, WALL, L"滤镜一览（看着效果选）");
     AppendMenuW(m, MF_STRING | (ready ? 0 : MF_GRAYED), STAMP, L"盖印可见图层");
     AppendMenuW(m, MF_STRING | (ready ? 0 : MF_GRAYED), FRAME, L"拖动改画布大小 ...");
     RECT r;
@@ -176,6 +182,7 @@ void filter_menu(HWND from) {
     SetForegroundWindow(main_window);
     if (c == STAMP) bridge::post([] { stamp(); });
     else if (c == FRAME) bridge::post([] { frame::start(); });
+    else if (c == WALL) extras::wall().toggle();
     else if (c == LUT) library::open_lut(main_window);
     else if (c == EDIT) bridge::post([] { live::edit(); });
     else if (c == RECOLOR) bridge::post(recolor);
@@ -189,6 +196,20 @@ void more_menu(HWND from) {
     AppendMenuW(m, MF_STRING | (actions_ui::open() ? MF_CHECKED : 0) | (actions::ready() ? 0 : MF_GRAYED), 1, L"动作（录下操作，一键重做）");
     AppendMenuW(m, MF_STRING | (timelapse_ui::open() ? MF_CHECKED : 0), 2, tool_settings.reel_on ? L"缩时录像（正在录）" : L"缩时录像");
     AppendMenuW(m, MF_STRING | (brushes_ui::open() ? MF_CHECKED : 0), 3, L"笔刷管理（改名、分组、导入导出）");
+    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    win::Window* const windows[] = {&extras::refs(), &extras::palette(), &extras::flipbook(), &extras::slice(), &extras::mock(), &extras::cards()};
+    static const wchar_t* const NAMES[] = {L"参考图", L"色卡（从图里取一套颜色）", L"动画和洋葱皮", L"切图导出", L"周边打样", L"展示图模板（胶片、唱片、车票）"};
+    for (int i = 0; i < 6; ++i) AppendMenuW(m, MF_STRING | (windows[i]->is_open() ? MF_CHECKED : 0), UINT_PTR(10 + i), NAMES[i]);
+    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    HMENU pen = CreatePopupMenu();
+    AppendMenuW(pen, MF_STRING | (tool_settings.pen_sound ? 0 : MF_CHECKED), 20, L"关");
+    static const wchar_t* const PENS[] = {L"铅笔", L"蘸水笔", L"马克笔", L"毛笔"};
+    for (int i = 0; i < 4; ++i) AppendMenuW(pen, MF_STRING | (tool_settings.pen_sound && tool_settings.pen_kind == i ? MF_CHECKED : 0), UINT_PTR(21 + i), PENS[i]);
+    AppendMenuW(pen, MF_SEPARATOR, 0, nullptr);
+    const int loud[] = {15, 40, 80};
+    static const wchar_t* const LOUD[] = {L"小声", L"中等", L"大声"};
+    for (int i = 0; i < 3; ++i) AppendMenuW(pen, MF_STRING | (tool_settings.pen_volume == loud[i] ? MF_CHECKED : 0), UINT_PTR(30 + i), LOUD[i]);
+    AppendMenuW(m, MF_POPUP, UINT_PTR(pen), L"画画的声音");
     RECT r;
     GetWindowRect(from, &r);
     SetForegroundWindow(from);
@@ -198,6 +219,12 @@ void more_menu(HWND from) {
     if (c == 1) actions_ui::toggle();
     if (c == 2) timelapse_ui::toggle();
     if (c == 3) brushes_ui::toggle();
+    if (c >= 10 && c < 16) windows[c - 10]->toggle();
+    if (c >= 20 && c < 33) {
+        if (c == 20) tool_settings.pen_sound = false; else if (c < 30) { tool_settings.pen_sound = true; tool_settings.pen_kind = c - 21; } else tool_settings.pen_volume = loud[c - 30];
+        store::save_tools(tool_settings);
+        sound::set(tool_settings.pen_sound, tool_settings.pen_kind, tool_settings.pen_volume);
+    }
 }
 
 // The way in: small buttons on the empty part of SAI2's menu row.
@@ -313,9 +340,10 @@ LRESULT CALLBACK dev_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         const int what = *static_cast<const int*>(c->lpData);
         if (what == 50) { actions_ui::toggle(); return 1; }
         if (what == 48) { brushes_ui::toggle(); return 1; }
+        if (what >= 41000 && what < 41007) { win::Window* const w[] = {&extras::refs(), &extras::palette(), &extras::wall(), &extras::slice(), &extras::mock(), &extras::flipbook(), &extras::cards()}; w[what - 41000]->toggle(); return 1; }
         if (what == 49) { timelapse_ui::toggle(); return 1; }       // windows belong to this thread
         bool ok = false;
-        return bridge::run([&] { if (what == 0) ok = stamp(); if (what == 1) ok = frame::start(); if (what == 3) ok = cursor::show(POINT{700, 400}); if (what == 4) cursor::enable(false); if (what >= 20 && what < 28) { tool_settings.snap_turn = (what - 20) & 1; tool_settings.pick_unlocked = (what - 20) & 2; tool_settings.erase_locked = (what - 20) & 4; } if (what >= 1000 && what < 2000) ok = thumb::test(what - 1000); if (what == 51) actions::undo_last(); if (what == 52) actions::halt(); if (what >= 59 && what < 80) actions::record(what - 60); if (what >= 80 && what < 100) actions::play(what - 80); if (what == 40) ok = live::edit(); if (what == 41) recolor(); if (what >= 2000) ok = add_live(what - 2000); }) && ok;
+        return bridge::run([&] { if (what == 0) ok = stamp(); if (what == 1) ok = frame::start(); if (what == 3) ok = cursor::show(POINT{700, 400}); if (what == 4) cursor::enable(false); if (what >= 20 && what < 28) { tool_settings.snap_turn = (what - 20) & 1; tool_settings.pick_unlocked = (what - 20) & 2; tool_settings.erase_locked = (what - 20) & 4; } if (what >= 1000 && what < 2000) ok = thumb::test(what - 1000); if (what == 40000) solo::test(-1); if (what > 40000 && what < 41000) ok = solo::test(what - 40000); if (what >= 41010 && what < 41012) tool_settings.snap_move = what - 41010; if (what == 51) actions::undo_last(); if (what == 52) actions::halt(); if (what >= 59 && what < 80) actions::record(what - 60); if (what >= 80 && what < 100) actions::play(what - 80); if (what == 40) ok = live::edit(); if (what == 41) recolor(); if (what >= 2000 && what < 40000) ok = add_live(what - 2000); }) && ok;
     }
     if (c->dwData == 10 && c->cbData == 16) return bridge::run([&] { engine::fake_keys(static_cast<const int*>(c->lpData)); });
     if (c->dwData == 6 && c->cbData == 4) {       // 1 colour window, 2 grey window, 3 grey canvas
@@ -362,8 +390,10 @@ DWORD WINAPI worker(void*) {
     thumb::enable(tool_settings.big_thumb);
     thumb::start();
     deep::start(&tool_settings);
+    solo::start(&tool_settings);
     actions::start(actions_ui::refresh);
     timelapse::start(tool_settings.reel_on, tool_settings.reel_every);
+    sound::set(tool_settings.pen_sound, tool_settings.pen_kind, tool_settings.pen_volume);
     HWINEVENTHOOK follow = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, nullptr, moved, GetCurrentProcessId(), GetWindowThreadProcessId(h, nullptr), WINEVENT_OUTOFCONTEXT);
 #ifdef PLUGIN_DEV
     WNDCLASSW d{};
@@ -387,9 +417,13 @@ DWORD WINAPI worker(void*) {
     actions_ui::close();
     timelapse_ui::close();
     brushes_ui::close();
+    win::Window::close_all();
+    extras::before_unload();
+    sound::stop();
     bridge::run(timelapse::stop);
     form::close();
     bridge::run(actions::stop);
+    solo::stop();
     deep::stop();
     for (Button& b : buttons) if (b.h) DestroyWindow(b.h);
     bridge::run([] { filter_host::stop(); view::close(); frame::close(); });

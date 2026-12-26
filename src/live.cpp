@@ -1,4 +1,5 @@
 #include "live.h"
+#include "solo.h"
 #include <math.h>
 #include <string.h>
 #include <algorithm>
@@ -248,7 +249,7 @@ void forget_closed() {          // their memory may become another canvas
 }
 void look() {
     void* doc = doc_now();
-    if (inside || !edits::ready()) return;
+    if (inside || solo::now() || !edits::ready()) return;
     struct Hold { Hold() { inside = true; } ~Hold() { inside = false; } } hold;
     forget_closed();
     bool again = false;
@@ -326,6 +327,7 @@ void rename(void* layer, const Filter& f, const int* v) {
 }
 }  // namespace
 
+void redraw() { if (void* doc = doc_now()) { draw_all(doc); draw_now(doc); } }
 bool is_live() { const Filter* f; int v[ALL]; return ready_ && chosen(&f, v); }
 
 bool add(int filter_, const int* values) {

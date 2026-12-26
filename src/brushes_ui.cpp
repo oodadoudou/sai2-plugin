@@ -381,7 +381,7 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         again();
         return 0;
     }
-    case WM_CLOSE: remember(h, &settings->brushes); store::save_tools(*settings); DestroyWindow(h); back_to_sai(); return 0;
+    case WM_CLOSE: if (!IsWindowEnabled(h)) return 0; remember(h, &settings->brushes); store::save_tools(*settings); DestroyWindow(h); back_to_sai(); return 0;
     case WM_DESTROY: DeleteObject(font); if (back) DeleteObject(back); back = nullptr; tips.clear(); self = search = nullptr; return 0;
     }
     return DefWindowProcW(h, m, w, l);

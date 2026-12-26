@@ -70,6 +70,8 @@ HMENU gradient_menu(int first_id) {
     return m;
 }
 
+void use(const filters::Gradient& g) { bridge::post([g] { if (filter_host::ready()) { filters::gradient_table(g, filters::gradient_now); open("plugin.preset"); } }); }
+
 void gradient_chosen(HWND owner, int which) {
     load();
     if (which == IMPORT) {
@@ -95,6 +97,6 @@ void gradient_chosen(HWND owner, int which) {
     const size_t i = size_t(which);
     if (which < 0 || i >= own.size() + kept.size()) return;
     const filters::Gradient g = i < own.size() ? own[i] : kept[i - own.size()];
-    bridge::post([g] { if (filter_host::ready()) { filters::gradient_table(g, filters::gradient_now); open("plugin.preset"); } });
+    use(g);
 }
 }  // namespace library

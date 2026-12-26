@@ -282,7 +282,7 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_LBUTTONDBLCLK: if (row_at(at.y) >= 0 && !now.recording && !now.playing) { if (step >= 0) edit_step(); else if (at.x >= px(26)) { opened = opened == chosen ? -1 : chosen; fetch(); InvalidateRect(h, nullptr, FALSE); } } return 0;
     case WM_RBUTTONUP: if (row_at(at.y) >= 0) { POINT p = at; ClientToScreen(h, &p); menu(p); } return 0;
     case WM_APP: again(); return 0;
-    case WM_CLOSE: if (now.recording) actions::record(-1); remember(h, &settings->actions); store::save_tools(*settings); DestroyWindow(h); back_to_sai(); return 0;
+    case WM_CLOSE: if (!IsWindowEnabled(h)) return 0; if (now.recording) actions::record(-1); remember(h, &settings->actions); store::save_tools(*settings); DestroyWindow(h); back_to_sai(); return 0;
     case WM_DESTROY: self = nullptr; return 0;
     }
     return DefWindowProcW(h, m, w, l);

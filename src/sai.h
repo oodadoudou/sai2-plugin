@@ -11,7 +11,7 @@ constexpr int FIRST_COLOR = 2;          // [0] count, [1] a constant
 enum Scheme { LIGHT = 0, DARK = 1 };
 
 struct Filters {                        // SAI2's own filter machinery, and the pieces of its dialogs
-    uintptr_t create, show, close;      // Object*(Desc*, void* params), int(Object*), void(Object*, bool keep)
+    uintptr_t create, show, close, leave;   // Object*(Desc*, void* params), int(Object*), void(Object*, bool keep), void(int how): 1 is OK, 2 is Cancel; also ends the mode
     uintptr_t app, doc, busy, current;  // the program, the open canvas, something modal is going on, the filter that is open
     uintptr_t texts, skin;              // table of texts for ids 0x1xxxx (null), the default skin
     uintptr_t rows, grid, column, row, gap, label, slider, set_slider;
@@ -42,6 +42,8 @@ struct Deep {                           // places inside SAI2's own tools
     uintptr_t begin_sites[2], stroke_begin; // int(job)
     uintptr_t end_sites[6], stroke_end;     // void(stroke): it was given up
     uintptr_t keep_sites[2], stroke_keep;   // void(job): it is finished
+    uintptr_t grab_site, grab;              // int(void* job, view, uint64 two int32 where): a layer begins to be moved
+    uintptr_t carry_sites[2], carry;        // int(void* job, uint64 two int32 where): on to there
 };
 
 // Free transform: the frame, and what SAI2 does with it.

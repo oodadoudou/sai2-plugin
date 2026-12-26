@@ -7,6 +7,7 @@
 #include <thread>
 #include <vector>
 #include "../src/core/area.h"
+#include "../src/core/flow.h"
 #include "../src/core/liquify.h"
 using namespace filters;
 static int failed, checks;
@@ -51,6 +52,34 @@ static void render(const Filter& f, Work& w, const Source& s, int l, std::vector
 }
 int main(int argc, char** argv) {
     static Source s, plain; const auto px = picture(); put(s, W, H, px);
+    {   // The path blur: a straight line does what the motion blur does; lines decide the way near them; undo and clear.
+        now = "along"; const Filter &f = AREA[find("plugin.along") - COUNT], &m = AREA[find("plugin.motion") - COUNT]; CHECK(f.panel == Filter::LINES);
+        static flow::Flow way; way.start(W, H); Work w = work(f), v = work(m); w.flow = &way; w.v[0] = v.v[0] = 40; v.v[1] = 0;
+        std::vector<uint16_t> a, b; render(f, w, s, 0, a, W, H); CHECK(a == px);
+        way.begin(20, 100); for (int i = 1; i < 20; ++i) way.add(20 + float(i) * 20, 100); render(f, w, s, 0, a, W, H); render(m, v, s, 0, b, W, H);
+        double off = 0; int worst = 0; for (size_t i = 0; i < a.size(); ++i) { const int d = abs(a[i] - b[i]); off += d; worst = std::max(worst, d); } CHECK(off / double(a.size()) < 30 && worst < 1200); printf("path blur against motion blur: %.1f and at most %d of 32768\n", off / double(a.size()), worst);
+        way.end(); render(f, w, s, 0, b, W, H); CHECK(a == b);
+        way.begin(100, 300); for (int i = 1; i < 12; ++i) way.add(100, 300 - float(i) * 9); way.end(); float d; flow::Vec p = way.at(100, 250, &d); CHECK(fabsf(p.y) > 0.9f && d < 9); p = way.at(300, 100, &d); CHECK(p.x > 0.9f && d < 9);
+        w.v[1] = 10; render(f, w, s, 0, b, W, H); size_t far_ = size_t((H - 5) * W + W - 40) * 4; CHECK(abs(b[far_] - px[far_]) < 300); w.v[1] = 100;
+        CHECK(way.undo() && way.lines.size() == 1); render(f, w, s, 0, b, W, H); CHECK(a == b);
+        way.begin(5, 5); way.end(); CHECK(way.lines.size() == 1); way.clear(); render(f, w, s, 0, b, W, H); CHECK(b == px && !way.undo());
+        way.begin(50, 50); way.add(200, 50); way.again(); way.add(50, 200); way.end(); p = way.at(60, 100, nullptr); CHECK(p.y > 0.9f);
+    }
+    {   // The eraser through layers: colour and cover go down together; the rest stays; the small pictures agree with the large one.
+        now = "rub"; const Filter& f = AREA[find("plugin.rub") - COUNT]; CHECK(f.panel == Filter::RUB); static liquify::Field gone; gone.start(W, H); Work w = work(f); w.field = &gone;
+        std::vector<uint16_t> r; render(f, w, s, 0, r, W, H); CHECK(r == px); gone.stroke(); gone.dab(liquify::RUB, 200, 120, 50, 1, {1, 0}); gone.stroke(); gone.dab(liquify::RUB, 60, 60, 30, 0.5f, {1, 0}); render(f, w, s, 0, r, W, H);
+        const size_t mid = size_t(120 * W + 200) * 4, half = size_t(60 * W + 60) * 4, off = size_t(200 * W + 60) * 4; for (size_t c = 0; c < 4; ++c) { CHECK(r[mid + c] < 40); CHECK(abs(int(r[half + c]) * 2 - int(px[half + c])) < 80); CHECK(r[off + c] == px[off + c]); }
+        bool less = true; for (size_t i = 0; i < r.size(); ++i) less &= r[i] <= px[i]; CHECK(less); gone.clear(); render(f, w, s, 0, r, W, H); CHECK(r == px);
+    }
+    {   // Bubbles: nothing before it is placed; then paper in the middle, ink at the edge, the tail reaches its point, far away nothing changes.
+        now = "bubble"; const Filter& f = AREA[find("plugin.bubble") - COUNT]; CHECK(f.panel == Filter::BUBBLE); std::vector<uint16_t> r; Work w = work(f); render(f, w, s, 0, r, W, H); CHECK(r == px);
+        auto at = [&](int x, int y) { return &r[size_t(y * W + x) * 4]; }; auto is = [&](const uint16_t* p, int rgb) { return abs(p[2] - (rgb >> 16 & 255) * 32768 / 255) < 200 && abs(p[1] - (rgb >> 8 & 255) * 32768 / 255) < 200 && p[3] == 32768; };
+        for (int kind = 0; kind <= 6; ++kind) { w = work(f); w.v[0] = kind; const int box[7] = {1, 120, 60, 320, 180, 140, 260}; memcpy(w.v + VALUES, box, sizeof box); render(f, w, s, 0, r, W, H); CHECK(is(at(220, 120), 0xfff4e0)); CHECK(!memcmp(at(20, 20), &px[size_t(20 * W + 20) * 4], 8) && !memcmp(at(W - 20, H - 20), &px[size_t((H - 20) * W + W - 20) * 4], 8)); if (kind != 5 && kind != 4) { bool ink = false; for (int y = 45; y < 80; ++y) ink |= is(at(220, y), 0x203050); CHECK(ink || kind == 6); bool tip = false; for (int y = 235; y < 262; ++y) for (int x = 130; x < 165; ++x) tip |= is(at(x, y), 0x203050); CHECK(tip); } }
+    }
+    {   // Frames: every kind leaves the middle alone; the ones that cut leave nothing in the corner.
+        now = "border"; const Filter& f = AREA[find("plugin.border") - COUNT]; std::vector<uint16_t> r;
+        for (int kind = 0; kind <= 8; ++kind) { Work w = work(f); w.v[0] = kind; render(f, w, s, 0, r, W, H); const size_t m = size_t(H / 2 * W + W / 2) * 4; CHECK(!memcmp(&r[m], &px[m], 8)); CHECK((r[3] == 0) == (kind == 5 || kind == 6 || kind == 8)); CHECK(r != px); }
+    }
     std::vector<uint16_t> one; for (int i = 0; i < 200 * 130; ++i) { one.push_back(8000); one.push_back(16000); one.push_back(24000); one.push_back(32768); } put(plain, 200, 130, one);
     {   // Liquify: exact between pixels where the picture is smooth, untouched outside the brush, the small view agrees, nothing from outside the selection.
         now = "liquify"; const Filter& f = AREA[AREAS - 1]; CHECK(f.panel == Filter::LIQUIFY); std::vector<uint16_t> ramp, half; for (int y = 0; y < 256; ++y) for (int x = 0; x < 256; ++x) { for (int c : {x * 100, y * 100, 9000, 32768}) { ramp.push_back(uint16_t(c)); half.push_back(uint16_t(x < 128 ? c : 0)); } }
@@ -79,7 +108,7 @@ int main(int argc, char** argv) {
         uint16_t t[4096]; int worst = 0; for (int at : {64, 131, 227}) { run_area(a, w, s, 0, at + 45, at - 13, t); for (int j = 0; j < 32; ++j) for (int i = 0; i < 128; ++i) { const int y = at - 13 + j, x = at + 45 + i / 4; worst = std::max(worst, abs(int(t[j * 128 + i]) - int(shown[size_t(f)][size_t(y * W + x) * 4 + size_t(i % 4)]))); } }
         if (worst > 40) printf("  seam %d\n", worst); CHECK(worst <= 40);
         // Slider at nothing: not one bit changes.
-        if (a.group != 5 && a.slider[0].min <= 0 && a.slider[0].max >= 0) { Work z = work(a); z.v[0] = 0; std::vector<uint16_t> r; render(a, z, s, 0, r, W, H); CHECK(z.same && r == px); }
+        if (a.group != 5 && strcmp(a.id, "plugin.border") && a.slider[0].min <= 0 && a.slider[0].max >= 0) { Work z = work(a); z.v[0] = 0; std::vector<uint16_t> r; render(a, z, s, 0, r, W, H); CHECK(z.same && r == px); }
         // An even colour stays, except where the filter is meant to draw.
         if (a.group == 1 || !strcmp(a.id, "plugin.sharpen") || !strcmp(a.id, "plugin.mosaic") || !strcmp(a.id, "plugin.fringe") || !strcmp(a.id, "plugin.oil") || !strcmp(a.id, "plugin.fisheye") || !strcmp(a.id, "plugin.waves")) { Work z = work(a); std::vector<uint16_t> r; render(a, z, plain, 0, r, 200, 130); int off = 0; for (size_t i = 0; i < r.size(); ++i) off = std::max(off, abs(int(r[i]) - int(one[i]))); if (off > 20) printf("  even colour off %d\n", off); CHECK(off <= 20); }
         // Seen from far away it looks like the full-size result, made smaller.

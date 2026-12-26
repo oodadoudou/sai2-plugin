@@ -9,7 +9,7 @@
 
 namespace liquify {
 
-enum Mode { PUSH, BLOAT, PINCH, CLOCKWISE, COUNTER, RESTORE, SMOOTH, MODES };
+enum Mode { PUSH, BLOAT, PINCH, CLOCKWISE, COUNTER, RESTORE, SMOOTH, MODES, RUB = MODES };     // RUB: x is not a way but how much is gone, 0..1; move.x is how hard its edge is
 struct Vec { float x, y; };
 struct Box {                        // canvas pixels, right and bottom not included
     int left = 0, top = 0, right = 0, bottom = 0;
