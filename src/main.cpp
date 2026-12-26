@@ -5,6 +5,7 @@
 #include <atomic>
 #include "bridge.h"
 #include "core/area.h"
+#include "cursor.h"
 #include "edits.h"
 #include "engine.h"
 #include "filters.h"
@@ -73,7 +74,7 @@ void open_panel() {
     h.scheme = engine::scheme;
     h.official = engine::official;
     h.tools = &tool_settings;
-    h.tools_changed = [] { store::save_tools(tool_settings); if (!tool_settings.picker_button && tools::picker_open()) tools::toggle_picker(); if (!tool_settings.gray_button) { if (tools::gray_open()) tools::toggle_gray(); if (tools::overlay_open()) tools::toggle_overlay(); } place_button(); stats::place(); };
+    h.tools_changed = [] { store::save_tools(tool_settings); if (!tool_settings.picker_button && tools::picker_open()) tools::toggle_picker(); if (!tool_settings.gray_button) { if (tools::gray_open()) tools::toggle_gray(); if (tools::overlay_open()) tools::toggle_overlay(); } place_button(); stats::place(); cursor::enable(tool_settings.tip_cursor); };
     panel::open(main_window, g_module, h, &settings);
 }
 
@@ -239,7 +240,7 @@ LRESULT CALLBACK dev_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (c->dwData == 11 && c->cbData == 4) {      // edits by number
         const int what = *static_cast<const int*>(c->lpData);
         bool ok = false;
-        return bridge::run([&] { if (what == 0) ok = edits::stamp_visible(); if (what == 1) ok = frame::start(); }) && ok;
+        return bridge::run([&] { if (what == 0) ok = edits::stamp_visible(); if (what == 1) ok = frame::start(); if (what == 3) ok = cursor::show(POINT{700, 400}); if (what == 4) cursor::enable(false); }) && ok;
     }
     if (c->dwData == 10 && c->cbData == 16) return bridge::run([&] { engine::fake_keys(static_cast<const int*>(c->lpData)); });
     if (c->dwData == 6 && c->cbData == 4) {       // 1 colour window, 2 grey window, 3 grey canvas
@@ -281,6 +282,8 @@ DWORD WINAPI worker(void*) {
     if (!beside) for (Button& b : buttons) b.h = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, c.lpszClassName, L"", WS_POPUP, 0, 0, 10, 10, h, nullptr, g_module, nullptr);
     place_button();
     stats::start();
+    cursor::enable(tool_settings.tip_cursor);
+    cursor::start();
     HWINEVENTHOOK follow = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, nullptr, moved, GetCurrentProcessId(), GetWindowThreadProcessId(h, nullptr), WINEVENT_OUTOFCONTEXT);
 #ifdef PLUGIN_DEV
     WNDCLASSW d{};
@@ -299,6 +302,7 @@ DWORD WINAPI worker(void*) {
     if (panel::window()) DestroyWindow(panel::window());
     tools::close_all();
     stats::stop(false);
+    cursor::stop();
     for (Button& b : buttons) if (b.h) DestroyWindow(b.h);
     bridge::run([] { filter_host::stop(); view::close(); frame::close(); });
     DestroyWindow(dev);

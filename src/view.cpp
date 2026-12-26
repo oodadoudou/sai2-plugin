@@ -46,6 +46,7 @@ bool to_client(float x, float y, POINT* p) {
     p->y = LONG(floor((b * t.m[0] - a * t.m[1]) / det - t.oy + 0.5));
     return true;
 }
+bool matrix(double* m) { Map t; if (!map(&t)) return false; memcpy(m, t.m, sizeof t.m); return true; }
 float zoom() { Map t; return map(&t) ? float(1 / sqrt(fabs(t.m[0] * t.m[3] - t.m[1] * t.m[2]))) : 0; }
 
 void ring(HWND over, POINT client, float radius) {

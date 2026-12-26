@@ -7,6 +7,7 @@ void* doc();                                            // the canvas being work
 HWND window();                                          // the window it is shown in, or null
 bool to_canvas(POINT client, float* x, float* y);       // in canvas pixels, whatever the zoom, turn and flip
 bool to_client(float x, float y, POINT* client);
+bool matrix(double* m);                                 // canvas steps of one screen pixel to the right, and of one down
 float zoom();                                           // screen pixels per canvas pixel; 0: no canvas
 int modifiers();                                        // as SAI2 sees them: 1 shift, 2 ctrl, 4 alt, 8 space
 

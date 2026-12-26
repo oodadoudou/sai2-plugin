@@ -11,6 +11,7 @@ struct ToolSettings {
     int groups = 1 | 4;         // sliders shown: 1 HSV, 2 RGB, 4 LCH
     int gray_how = 0;           // color::Gray
     bool diary_strip = true;    // the drawing diary in the status bar
+    bool tip_cursor = true;     // the brush picture under the mouse
     RECT picker{}, gray{}, diary{};     // last place and size, empty: not opened yet
 };
 

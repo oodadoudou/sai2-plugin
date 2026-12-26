@@ -140,6 +140,7 @@ ToolSettings load_tools() {
     s.gray_button = line_value(text, "gray_button") != "0";
     s.filter_button = line_value(text, "filter_button") != "0";
     s.diary_strip = line_value(text, "diary_strip") != "0";
+    s.tip_cursor = line_value(text, "tip_cursor") != "0";
     number("wheel", &s.wheel, 0, 2);
     number("groups", &s.groups, 0, 7);
     number("gray", &s.gray_how, 0, 1);
@@ -152,8 +153,8 @@ ToolSettings load_tools() {
 bool save_tools(const ToolSettings& s) {
     if (folder().empty()) return false;
     char b[600];
-    snprintf(b, sizeof b, "picker_button=%d\ngray_button=%d\nfilter_button=%d\nwheel=%d\ngroups=%d\ngray=%d\npicker_place=%ld,%ld,%ld,%ld\ngray_place=%ld,%ld,%ld,%ld\ndiary_strip=%d\ndiary_place=%ld,%ld,%ld,%ld\n", s.picker_button, s.gray_button, s.filter_button, s.wheel, s.groups, s.gray_how,
-             s.picker.left, s.picker.top, s.picker.right, s.picker.bottom, s.gray.left, s.gray.top, s.gray.right, s.gray.bottom, s.diary_strip, s.diary.left, s.diary.top, s.diary.right, s.diary.bottom);
+    snprintf(b, sizeof b, "picker_button=%d\ngray_button=%d\nfilter_button=%d\nwheel=%d\ngroups=%d\ngray=%d\npicker_place=%ld,%ld,%ld,%ld\ngray_place=%ld,%ld,%ld,%ld\ndiary_strip=%d\ntip_cursor=%d\ndiary_place=%ld,%ld,%ld,%ld\n", s.picker_button, s.gray_button, s.filter_button, s.wheel, s.groups, s.gray_how,
+             s.picker.left, s.picker.top, s.picker.right, s.picker.bottom, s.gray.left, s.gray.top, s.gray.right, s.gray.bottom, s.diary_strip, s.tip_cursor, s.diary.left, s.diary.top, s.diary.right, s.diary.bottom);
     return write_file(folder() + L"\\tools.ini", b);
 }
 
