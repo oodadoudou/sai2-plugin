@@ -488,6 +488,7 @@ void command(int id, int code) {
             AppendMenuW(m, MF_STRING | (host.tools->picker_button ? MF_CHECKED : 0), 4, L"启用取色窗口");
             AppendMenuW(m, MF_STRING | (host.tools->gray_button ? MF_CHECKED : 0), 5, L"启用灰度预览");
             AppendMenuW(m, MF_STRING | (host.tools->filter_button ? MF_CHECKED : 0), 6, L"启用滤镜");
+            AppendMenuW(m, MF_STRING | (host.tools->more_button ? MF_CHECKED : 0), 14, L"启用工具菜单");
             AppendMenuW(m, MF_STRING | (host.tools->diary_strip ? MF_CHECKED : 0), 7, L"底部显示绘画记录");
             AppendMenuW(m, MF_STRING | (host.tools->tip_cursor ? MF_CHECKED : 0), 8, L"光标处显示笔刷形状");
             AppendMenuW(m, MF_STRING | (host.tools->big_thumb ? MF_CHECKED : 0), 9, L"停在图层上时显示大图");
@@ -509,6 +510,7 @@ void command(int id, int code) {
         if (c == 4) host.tools->picker_button = !host.tools->picker_button;
         if (c == 5) host.tools->gray_button = !host.tools->gray_button;
         if (c == 6) host.tools->filter_button = !host.tools->filter_button;
+        if (c == 14) host.tools->more_button = !host.tools->more_button;
         if (c == 7) host.tools->diary_strip = !host.tools->diary_strip;
         if (c == 8) host.tools->tip_cursor = !host.tools->tip_cursor;
         if (c == 9) host.tools->big_thumb = !host.tools->big_thumb;

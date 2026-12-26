@@ -6,7 +6,7 @@
 #include <functional>
 
 struct ToolSettings {
-    bool picker_button = true, gray_button = true, filter_button = true;  // what the menu row offers
+    bool picker_button = true, gray_button = true, filter_button = true, more_button = true;  // what the menu row offers
     int wheel = 2;              // 0 square, 1 triangle, 2 constant lightness
     int groups = 1 | 4;         // sliders shown: 1 HSV, 2 RGB, 4 LCH
     int gray_how = 0;           // color::Gray
@@ -17,7 +17,7 @@ struct ToolSettings {
     bool pick_unlocked = false; // merged colour without locked layers
     bool erase_locked = false;  // rub out although transparency is locked
     bool turn_frame = true;     // ` while dragging in a free transform
-    RECT picker{}, gray{}, diary{};     // last place and size, empty: not opened yet
+    RECT picker{}, gray{}, diary{}, actions{};     // last place and size, empty: not opened yet
 };
 
 namespace tools {

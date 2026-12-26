@@ -306,20 +306,35 @@ void rename(void* layer, const Filter& f, const int* v) {
 
 bool is_live() { const Filter* f; int v[ALL]; return ready_ && chosen(&f, v); }
 
-bool add(int filter_) {
+bool add(int filter_, const int* values) {
     if (!ready_ || !edits::ready() || !tag::can(filter(filter_))) return false;
     const Filter& f = filter(filter_);
     int v[ALL] = {};
     for (int i = 0; i < f.count; ++i) v[i] = f.slider[i].start;
     for (int i = 0; i < 2; ++i) v[SLIDERS + i] = int(sai::at<uint32_t>(sai::host->draw_color + 4 * i) & 0xffffff);
     for (int c = 0; c < CHANNELS; ++c) curve_reset(v + VALUES + c * (1 + KNOTS));
+    if (values) memcpy(v, values, sizeof v);
     std::wstring name = f.menu;
     fresh = tag::write(name.substr(0, name.find_first_of(L"（ ")), f, v);
     made = nullptr;
     joins = f.color != nullptr;
     call<int(void (*)(void*), void*, void*)>(sai::host->edits.run)(make, doc_now(), nullptr);
     look();
-    return made && edit();
+    return made && (values || edit());
+}
+
+bool now(int* filter_, int* v) {
+    const Filter* f;
+    if (!ready_ || !chosen(&f, v)) return false;
+    *filter_ = find(f->id);
+    return true;
+}
+bool set(int filter_, const int* v) {
+    int had, old_[ALL];
+    if (!edits::ready() || !now(&had, old_) || had != filter_) return false;
+    rename(in<void*>(doc_now(), 0x230), filter(filter_), v);
+    look();
+    return true;
 }
 
 bool edit() {

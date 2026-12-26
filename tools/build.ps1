@@ -21,7 +21,8 @@ switch ($What) {
         & $zig c++ @common -o "$root\build\tag_test.exe" "$root\tests\tag_test.cpp" "$root\src\core\tag.cpp" "$root\src\core\area.cpp" "$root\src\core\filters.cpp" "$root\src\core\lut.cpp" "$root\src\core\liquify.cpp"; if ($LASTEXITCODE) { exit 1 }
         & $zig c++ @common -o "$root\build\patch_test.exe" "$root\tests\patch_test.cpp" "$root\src\patch.cpp"; if ($LASTEXITCODE) { exit 1 }
         & $zig c++ @common -o "$root\build\lut_test.exe" "$root\tests\lut_test.cpp" "$root\src\core\lut.cpp"; if ($LASTEXITCODE) { exit 1 }
-        $bad = 0; foreach ($t in 'core_test', 'color_test', 'filter_test', 'area_test', 'liquify_test', 'frame_test', 'diary_test', 'box_test', 'lut_test', 'tag_test', 'patch_test') { & "$root\build\$t.exe"; $bad += $LASTEXITCODE }; exit $bad
+        & $zig c++ @common -o "$root\build\action_test.exe" "$root\tests\action_test.cpp" "$root\src\core\action.cpp" "$root\src\core\area.cpp" "$root\src\core\filters.cpp" "$root\src\core\lut.cpp" "$root\src\core\liquify.cpp"; if ($LASTEXITCODE) { exit 1 }
+        $bad = 0; foreach ($t in 'core_test', 'color_test', 'filter_test', 'area_test', 'liquify_test', 'frame_test', 'diary_test', 'box_test', 'lut_test', 'tag_test', 'patch_test', 'action_test') { & "$root\build\$t.exe"; $bad += $LASTEXITCODE }; exit $bad
     }
     'dev' { if (-not $Out) { $Out = "$root\build\dev.dll" }; & $zig c++ @common -DPLUGIN_DEV -shared -o $Out @src @libs }
     'demo' { & $zig c++ @common -DPANEL_DEMO -municode -o "$root\build\panel_demo.exe" "$root\tests\panel_demo.cpp" "$root\src\panel.cpp" "$root\src\store.cpp" "$root\src\core\theme.cpp" @libs }

@@ -6,8 +6,10 @@
 namespace live {
 void start();
 void stop();                                        // SAI2's UI thread, before patch::undo_all
-bool add(int filter);                               // UI thread: makes the layer and opens its dialog
+bool add(int filter, const int* values = nullptr);  // UI thread: makes the layer; without values it opens its dialog
 bool edit();                                        // UI thread: the dialog of the layer that is chosen
+bool set(int filter, const int* values);            // UI thread: other settings for the layer that is chosen, if it is of that kind
+bool now(int* filter, int* values);                 // UI thread: those it has
 bool is_live();                                     // any thread: that layer is one of ours
 void recolor();                                     // UI thread: the layer takes the drawing colours of now
 // For its dialog:

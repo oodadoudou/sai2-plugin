@@ -64,6 +64,15 @@ struct Live {                           // how the picture is put together from 
     uintptr_t set_name, note_name, rename;  // int(layer, const wchar_t*, int number); void(doc, layer, 1, 0x18 before or 0x19 after); work for edits.run: with an undo step
 };
 
+struct Act {                            // recorded actions
+    uintptr_t dispatch_sites[27], dispatch; // int64(int command, void* from): what menus and keys do
+    uintptr_t close_site;                   // OK and Cancel of a filter dialog jump to filters.close here
+    uintptr_t set_property;                 // work for edits.run, arg {0, 0, which, value}: opacity, mode, locks of the chosen layers
+    uintptr_t quiet_run, go_to;             // like edits.run without an undo step; its work, arg {layer id, 0}: chooses that layer
+    uintptr_t text;                         // const wchar_t*(int id)
+    uintptr_t mode_names;                   // text id of each blend mode
+};
+
 struct Host {
     const char* name;
     uint64_t text_fnv;                  // FNV-1a 64 of .text in the sai2.exe file
@@ -87,6 +96,7 @@ struct Host {
     Deep deep;
     Box box;
     Live live;
+    Act act;
 };
 extern const Host* host;                // null: unknown build, the plugin does nothing
 extern uintptr_t base;

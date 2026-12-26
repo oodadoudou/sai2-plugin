@@ -3,6 +3,8 @@
 #include <windows.h>
 #include <string.h>
 #include <atomic>
+#include "actions.h"
+#include "actions_ui.h"
 #include "bridge.h"
 #include "core/area.h"
 #include "core/tag.h"
@@ -11,6 +13,7 @@
 #include "edits.h"
 #include "engine.h"
 #include "filters.h"
+#include "form.h"
 #include "frame.h"
 #include "library.h"
 #include "live.h"
@@ -32,10 +35,10 @@ bool beside;                    // development build next to an installed plugin
 ToolSettings tool_settings;
 bool paused;                    // SAI2 did not close normally last time: colours wait for the user
 std::atomic<HWND> main_window{nullptr};
-struct Button { const wchar_t* text; int width; HWND h; } buttons[] = {{L"主题配色", 64, nullptr}, {L"取色", 40, nullptr}, {L"灰度", 40, nullptr}, {L"滤镜", 40, nullptr}};     // from the right
-enum { THEME, PICKER, GRAY, FILTER, BUTTONS };
+struct Button { const wchar_t* text; int width; HWND h; } buttons[] = {{L"主题配色", 64, nullptr}, {L"取色", 40, nullptr}, {L"灰度", 40, nullptr}, {L"滤镜", 40, nullptr}, {L"工具", 40, nullptr}};     // from the right
+enum { THEME, PICKER, GRAY, FILTER, MORE, BUTTONS };
 HWND hovered;
-bool offered(int i) { return i == THEME || (i == PICKER ? tool_settings.picker_button : i == GRAY ? tool_settings.gray_button : tool_settings.filter_button); }
+bool offered(int i) { return i == THEME || (i == PICKER ? tool_settings.picker_button : i == GRAY ? tool_settings.gray_button : i == FILTER ? tool_settings.filter_button : tool_settings.more_button); }
 bool pressed(int i) { return i == PICKER ? tools::picker_open() : i == GRAY && (tools::gray_open() || tools::overlay_open()); }
 void redraw_buttons() { for (Button& b : buttons) if (b.h) InvalidateRect(b.h, nullptr, TRUE); }
 
@@ -68,6 +71,7 @@ void apply(const Settings& s) {
     redraw_buttons();
     tools::look_changed();
     stats::look_changed();
+    actions_ui::look_changed();
 }
 
 void place_button();
@@ -116,6 +120,20 @@ void gray_menu(HWND from) {
     SetForegroundWindow(main_window);
 }
 
+// The plugin's own commands, on SAI2's thread; an action that is being recorded takes them in.
+bool stamp() { action::Step s; s.kind = action::Step::STAMP; return actions::run(s); }
+bool add_live(int f) { action::Step s; s.kind = action::Step::LIVE; s.filter = filters::filter(f).id; return actions::run(s); }
+void recolor() {
+    action::Step s;
+    int f;
+    s.kind = action::Step::RELIVE;
+    s.value.resize(size_t(filters::ALL));
+    if (!live::now(&f, s.value.data())) return;
+    s.filter = filters::filter(f).id;
+    for (int i = 0; i < 2; ++i) s.value[size_t(filters::SLIDERS + i)] = int(sai::at<uint32_t>(sai::host->draw_color + 4 * uintptr_t(i)) & 0xffffff);
+    actions::run(s);
+}
+
 constexpr int STAMP = 1000, FRAME = 1001, LUT = 1002, EDIT = 1003, RECOLOR = 1004, LIVE = 2000, GRADIENTS = 3000;
 void filter_menu(HWND from) {
     HMENU m = CreatePopupMenu();
@@ -150,14 +168,26 @@ void filter_menu(HWND from) {
     const int c = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTALIGN, r.right, r.bottom, 0, from, nullptr);
     DestroyMenu(m);
     SetForegroundWindow(main_window);
-    if (c == STAMP) bridge::post([] { edits::stamp_visible(); });
+    if (c == STAMP) bridge::post([] { stamp(); });
     else if (c == FRAME) bridge::post([] { frame::start(); });
     else if (c == LUT) library::open_lut(main_window);
     else if (c == EDIT) bridge::post([] { live::edit(); });
-    else if (c == RECOLOR) bridge::post([] { live::recolor(); });
-    else if (c >= LIVE && c < GRADIENTS) bridge::post([c] { live::add(c - LIVE); });
+    else if (c == RECOLOR) bridge::post(recolor);
+    else if (c >= LIVE && c < GRADIENTS) bridge::post([c] { add_live(c - LIVE); });
     else if (c >= GRADIENTS) library::gradient_chosen(main_window, c - GRADIENTS);
     else if (c) bridge::post([c] { filter_host::open(c - 1); });     // SAI2 itself says why when a layer is locked
+}
+
+void more_menu(HWND from) {
+    HMENU m = CreatePopupMenu();
+    AppendMenuW(m, MF_STRING | (actions_ui::open() ? MF_CHECKED : 0) | (actions::ready() ? 0 : MF_GRAYED), 1, L"动作（录下操作，一键重做）");
+    RECT r;
+    GetWindowRect(from, &r);
+    SetForegroundWindow(from);
+    const int c = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTALIGN, r.right, r.bottom, 0, from, nullptr);
+    DestroyMenu(m);
+    SetForegroundWindow(main_window);
+    if (c == 1) actions_ui::toggle();
 }
 
 // The way in: small buttons on the empty part of SAI2's menu row.
@@ -194,6 +224,7 @@ LRESULT CALLBACK button_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (me == PICKER) tools::toggle_picker();
         else if (me == GRAY) gray_menu(h);
         else if (me == FILTER) filter_menu(h);
+        else if (me == MORE) more_menu(h);
         else open_panel();
         redraw_buttons();
         return 0;
@@ -263,8 +294,9 @@ LRESULT CALLBACK dev_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     if (c->dwData == 11 && c->cbData == 4) {      // edits by number
         const int what = *static_cast<const int*>(c->lpData);
+        if (what == 50) { actions_ui::toggle(); return 1; }       // windows belong to this thread
         bool ok = false;
-        return bridge::run([&] { if (what == 0) ok = edits::stamp_visible(); if (what == 1) ok = frame::start(); if (what == 3) ok = cursor::show(POINT{700, 400}); if (what == 4) cursor::enable(false); if (what >= 20 && what < 28) { tool_settings.snap_turn = (what - 20) & 1; tool_settings.pick_unlocked = (what - 20) & 2; tool_settings.erase_locked = (what - 20) & 4; } if (what >= 1000 && what < 2000) ok = thumb::test(what - 1000); if (what == 40) ok = live::edit(); if (what == 41) live::recolor(); if (what >= 2000) ok = live::add(what - 2000); }) && ok;
+        return bridge::run([&] { if (what == 0) ok = stamp(); if (what == 1) ok = frame::start(); if (what == 3) ok = cursor::show(POINT{700, 400}); if (what == 4) cursor::enable(false); if (what >= 20 && what < 28) { tool_settings.snap_turn = (what - 20) & 1; tool_settings.pick_unlocked = (what - 20) & 2; tool_settings.erase_locked = (what - 20) & 4; } if (what >= 1000 && what < 2000) ok = thumb::test(what - 1000); if (what == 51) actions::undo_last(); if (what == 52) actions::halt(); if (what >= 59 && what < 80) actions::record(what - 60); if (what >= 80 && what < 100) actions::play(what - 80); if (what == 40) ok = live::edit(); if (what == 41) recolor(); if (what >= 2000) ok = add_live(what - 2000); }) && ok;
     }
     if (c->dwData == 10 && c->cbData == 16) return bridge::run([&] { engine::fake_keys(static_cast<const int*>(c->lpData)); });
     if (c->dwData == 6 && c->cbData == 4) {       // 1 colour window, 2 grey window, 3 grey canvas
@@ -311,6 +343,7 @@ DWORD WINAPI worker(void*) {
     thumb::enable(tool_settings.big_thumb);
     thumb::start();
     deep::start(&tool_settings);
+    actions::start(actions_ui::refresh);
     HWINEVENTHOOK follow = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, nullptr, moved, GetCurrentProcessId(), GetWindowThreadProcessId(h, nullptr), WINEVENT_OUTOFCONTEXT);
 #ifdef PLUGIN_DEV
     WNDCLASSW d{};
@@ -331,6 +364,9 @@ DWORD WINAPI worker(void*) {
     stats::stop(false);
     cursor::stop();
     thumb::stop();
+    actions_ui::close();
+    form::close();
+    bridge::run(actions::stop);
     deep::stop();
     for (Button& b : buttons) if (b.h) DestroyWindow(b.h);
     bridge::run([] { filter_host::stop(); view::close(); frame::close(); });

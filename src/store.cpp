@@ -139,6 +139,7 @@ ToolSettings load_tools() {
     s.picker_button = line_value(text, "picker_button") != "0";
     s.gray_button = line_value(text, "gray_button") != "0";
     s.filter_button = line_value(text, "filter_button") != "0";
+    s.more_button = line_value(text, "more_button") != "0";
     s.diary_strip = line_value(text, "diary_strip") != "0";
     s.tip_cursor = line_value(text, "tip_cursor") != "0";
     s.big_thumb = line_value(text, "big_thumb") != "0";
@@ -152,6 +153,7 @@ ToolSettings load_tools() {
     rect("picker_place", &s.picker);
     rect("gray_place", &s.gray);
     rect("diary_place", &s.diary);
+    rect("actions_place", &s.actions);
     return s;
 }
 
@@ -160,7 +162,11 @@ bool save_tools(const ToolSettings& s) {
     char b[1400];
     snprintf(b, sizeof b, "picker_button=%d\ngray_button=%d\nfilter_button=%d\nwheel=%d\ngroups=%d\ngray=%d\npicker_place=%ld,%ld,%ld,%ld\ngray_place=%ld,%ld,%ld,%ld\ndiary_strip=%d\ntip_cursor=%d\nbig_thumb=%d\nsnap_turn=%d\npick_unlocked=%d\nerase_locked=%d\nturn_frame=%d\ndiary_place=%ld,%ld,%ld,%ld\n", s.picker_button, s.gray_button, s.filter_button, s.wheel, s.groups, s.gray_how,
              s.picker.left, s.picker.top, s.picker.right, s.picker.bottom, s.gray.left, s.gray.top, s.gray.right, s.gray.bottom, s.diary_strip, s.tip_cursor, s.big_thumb, s.snap_turn, s.pick_unlocked, s.erase_locked, s.turn_frame, s.diary.left, s.diary.top, s.diary.right, s.diary.bottom);
-    return write_file(folder() + L"\\tools.ini", b);
+    std::string all = b;
+    auto line = [&](const char* format, auto... v) { snprintf(b, sizeof b, format, v...); all += b; };
+    line("more_button=%d\n", int(s.more_button));
+    line("actions_place=%ld,%ld,%ld,%ld\n", s.actions.left, s.actions.top, s.actions.right, s.actions.bottom);
+    return write_file(folder() + L"\\tools.ini", all);
 }
 
 std::vector<theme::Theme> presets() {
