@@ -34,6 +34,16 @@ struct Edits {                          // the steps SAI2's layer commands are m
     uintptr_t reshape;                  // void(doc, Change*): UI thread; canvas size, image size, crop, turn
 };
 
+struct Deep {                           // places inside SAI2's own tools
+    uintptr_t turn_slot, turn, set_angle; int angle;    // void(view): the mouse moved while turning; void(view, 1/65536 turns)
+    uintptr_t turn_keys[2];                 // in SAI2's tables of what a click does: turning (5), and beside it the same with Shift (0: nothing)
+    // Sites are the 4 bytes that say where SAI2 calls to, or takes the address of.
+    uintptr_t pick_site, pick;              // bool(doc, x, y, uint16_t out[4]): the merged colour
+    uintptr_t begin_sites[2], stroke_begin; // int(job)
+    uintptr_t end_sites[6], stroke_end;     // void(stroke): it was given up
+    uintptr_t keep_sites[2], stroke_keep;   // void(job): it is finished
+};
+
 struct Host {
     const char* name;
     uint64_t text_fnv;                  // FNV-1a 64 of .text in the sai2.exe file
@@ -54,6 +64,7 @@ struct Host {
     uintptr_t modifiers;                // int: 1 shift, 2 ctrl, 4 alt, 8 space
     Filters filters;
     Edits edits;
+    Deep deep;
 };
 extern const Host* host;                // null: unknown build, the plugin does nothing
 extern uintptr_t base;

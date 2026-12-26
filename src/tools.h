@@ -13,6 +13,9 @@ struct ToolSettings {
     bool diary_strip = true;    // the drawing diary in the status bar
     bool tip_cursor = true;     // the brush picture under the mouse
     bool big_thumb = true;      // a large picture of the layer the mouse rests on
+    bool snap_turn = true;      // Shift while turning the view
+    bool pick_unlocked = false; // merged colour without locked layers
+    bool erase_locked = false;  // rub out although transparency is locked
     RECT picker{}, gray{}, diary{};     // last place and size, empty: not opened yet
 };
 

@@ -491,6 +491,11 @@ void command(int id, int code) {
             AppendMenuW(m, MF_STRING | (host.tools->diary_strip ? MF_CHECKED : 0), 7, L"底部显示绘画记录");
             AppendMenuW(m, MF_STRING | (host.tools->tip_cursor ? MF_CHECKED : 0), 8, L"光标处显示笔刷形状");
             AppendMenuW(m, MF_STRING | (host.tools->big_thumb ? MF_CHECKED : 0), 9, L"停在图层上时显示大图");
+            HMENU habits = CreatePopupMenu();
+            AppendMenuW(habits, MF_STRING | (host.tools->snap_turn ? MF_CHECKED : 0), 10, L"旋转画布时按 Shift，每 22.5° 停一下");
+            AppendMenuW(habits, MF_STRING | (host.tools->pick_unlocked ? MF_CHECKED : 0), 11, L"取色时跳过锁定的图层");
+            AppendMenuW(habits, MF_STRING | (host.tools->erase_locked ? MF_CHECKED : 0), 12, L"锁定透明度时，橡皮和透明色也能擦掉");
+            AppendMenuW(m, MF_POPUP, UINT_PTR(habits), L"画画习惯");
         }
         AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(m, MF_STRING, 3, L"打开配色和日志所在的文件夹");
@@ -506,6 +511,9 @@ void command(int id, int code) {
         if (c == 7) host.tools->diary_strip = !host.tools->diary_strip;
         if (c == 8) host.tools->tip_cursor = !host.tools->tip_cursor;
         if (c == 9) host.tools->big_thumb = !host.tools->big_thumb;
+        if (c == 10) host.tools->snap_turn = !host.tools->snap_turn;
+        if (c == 11) host.tools->pick_unlocked = !host.tools->pick_unlocked;
+        if (c == 12) host.tools->erase_locked = !host.tools->erase_locked;
         if (c >= 4) host.tools_changed();     // at once, not with 确定: no colours involved
         if (c == 3) ShellExecuteW(self, L"open", store::folder().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         break;

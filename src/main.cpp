@@ -6,6 +6,7 @@
 #include "bridge.h"
 #include "core/area.h"
 #include "cursor.h"
+#include "deep.h"
 #include "edits.h"
 #include "engine.h"
 #include "filters.h"
@@ -241,7 +242,7 @@ LRESULT CALLBACK dev_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (c->dwData == 11 && c->cbData == 4) {      // edits by number
         const int what = *static_cast<const int*>(c->lpData);
         bool ok = false;
-        return bridge::run([&] { if (what == 0) ok = edits::stamp_visible(); if (what == 1) ok = frame::start(); if (what == 3) ok = cursor::show(POINT{700, 400}); if (what == 4) cursor::enable(false); if (what >= 1000) ok = thumb::test(what - 1000); }) && ok;
+        return bridge::run([&] { if (what == 0) ok = edits::stamp_visible(); if (what == 1) ok = frame::start(); if (what == 3) ok = cursor::show(POINT{700, 400}); if (what == 4) cursor::enable(false); if (what >= 20 && what < 28) { tool_settings.snap_turn = (what - 20) & 1; tool_settings.pick_unlocked = (what - 20) & 2; tool_settings.erase_locked = (what - 20) & 4; } if (what >= 1000) ok = thumb::test(what - 1000); }) && ok;
     }
     if (c->dwData == 10 && c->cbData == 16) return bridge::run([&] { engine::fake_keys(static_cast<const int*>(c->lpData)); });
     if (c->dwData == 6 && c->cbData == 4) {       // 1 colour window, 2 grey window, 3 grey canvas
@@ -287,6 +288,7 @@ DWORD WINAPI worker(void*) {
     cursor::start();
     thumb::enable(tool_settings.big_thumb);
     thumb::start();
+    deep::start(&tool_settings);
     HWINEVENTHOOK follow = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, nullptr, moved, GetCurrentProcessId(), GetWindowThreadProcessId(h, nullptr), WINEVENT_OUTOFCONTEXT);
 #ifdef PLUGIN_DEV
     WNDCLASSW d{};
@@ -307,6 +309,7 @@ DWORD WINAPI worker(void*) {
     stats::stop(false);
     cursor::stop();
     thumb::stop();
+    deep::stop();
     for (Button& b : buttons) if (b.h) DestroyWindow(b.h);
     bridge::run([] { filter_host::stop(); view::close(); frame::close(); });
     DestroyWindow(dev);
