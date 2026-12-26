@@ -7,6 +7,7 @@
 #include "core/area.h"
 #include "curve.h"
 #include "sai.h"
+#include "warp.h"
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;
 
@@ -36,7 +37,7 @@ struct Desc {
 };
 static_assert(offsetof(Desc, pixels) == 0x50 && offsetof(Desc, title) == 0x74 && offsetof(Desc, size) == 0x84 && offsetof(Desc, name) == 0x8b && sizeof(Desc) == 0xb0, "layout");
 
-struct Taken { char* layer; Source source; };           // a layer as it was when the filter opened
+struct Taken { char* layer; Source source, cut; };      // a layer as it was when the filter opened; cut: only the selection
 struct Params {
     Work work;
     int value[ALL];
@@ -46,8 +47,8 @@ struct Params {
     std::vector<std::unique_ptr<Taken>> taken;
 };
 constexpr int MOST = 48, STEP = 32;
-constexpr int CURVE_ROWS = 10;      // empty rows of SAI2's dialog that make room for the graph
-int rows_of(const Filter& f) { return f.curves ? CURVE_ROWS : f.count; }
+// Empty rows of SAI2's dialog, below the sliders, make room for the curve graph and the liquify buttons.
+int rows_of(const Filter& f) { return f.count + (f.panel == Filter::CURVE ? 10 : f.panel == Filter::LIQUIFY ? 6 : 0); }
 Params params[MOST];
 
 // SAI2's own structures, as far as they are needed.
@@ -84,7 +85,7 @@ LRESULT slid(void*, int id, unsigned what, void*, void* control, void*, void* di
     const int n = (id - 0x10001) % STEP / 2 - 1;
     if (n < 0 || n >= p->filter->count) return 0;     // the rows under the curve graph too
     p->value[n] = *reinterpret_cast<int*>(static_cast<char*>(control) + 0xc8);
-    call<void()>(at().changed[what - 0x544])();
+    if (p->filter->panel != Filter::LIQUIFY) call<void()>(at().changed[what - 0x544])();      // there the sliders are the next stroke's
     return 0;
 }
 
@@ -99,13 +100,13 @@ void build(void* self, HWND dialog, void* box, void*) {
     call<void(void*, int, int)>(at().column)(grid, 2, 0);
     static const Slider empty = {L"", 0, 0, 1};
     for (int i = 0; i < rows_of(*p->filter); ++i) {
-        const Slider& s = p->filter->curves ? empty : p->filter->slider[i];
+        const Slider& s = i < p->filter->count ? p->filter->slider[i] : empty;
         if (i) call<void(void*, int, int)>(at().gap)(rows, 0, 1);
         void* row = call<void*(void*, void*, int, int)>(at().row)(rows, grid, 0, 0);
         call<void*(void*, int, int, int)>(at().label)(row, 1, 0, id_of(me, 1 + 2 * i));
         call<void*(void*, int, int, int, decltype(&slid), int, int, int, int, void*, int, int, int)>(at().slider)(row, 2, 0, id_of(me, 2 + 2 * i), slid, 0, 0, 0x169, 0, nullptr, s.min, s.min < 0 ? 0 : s.min, s.max);     // counted from 0, or from the left end
     }
-    if (p->filter->curves) for (int c = 0; c < CHANNELS; ++c) curve_reset(p->value + VALUES + c * (1 + KNOTS));
+    if (p->filter->panel == Filter::CURVE) for (int c = 0; c < CHANNELS; ++c) curve_reset(p->value + VALUES + c * (1 + KNOTS));
     for (int i = 0; i < p->filter->count; ++i) {
         p->slider[i] = GetDlgItem(dialog, id_of(me, 2 + 2 * i));
         p->value[i] = p->filter->slider[i].start;
@@ -195,6 +196,36 @@ bool copy_layer(char* layer, const RECT& canvas, Source& s) {
 
 void put_in(Params* p) { for (auto& t : p->taken) if (in<int>(t->layer, 0x49c)) in<int>(t->layer, 0x49c) = 1; }    // 1: empty tiles are asked for too
 
+// The layer without what lies outside the selection.
+void cut_out(void* doc, Taken& t) {
+    void* image = in<void*>(in<void*>(doc, 0x2e0), 0xf0);
+    if (!image) return;
+    const RECT m = {in<int>(image, 0x20), in<int>(image, 0x24), in<int>(image, 0x28), in<int>(image, 0x2c)};
+    auto** states = in<const uint8_t**>(image, 0);
+    auto** cells = in<const uint64_t**>(image, 8);
+    const Level& from = t.source.level[0];
+    Source& s = t.cut;
+    s.width = t.source.width; s.height = t.source.height;
+    Level& v = s.level[0];
+    v.x0 = from.x0; v.y0 = from.y0; v.x1 = from.x1; v.y1 = from.y1; v.left = from.left; v.top = from.top; v.right = from.right; v.bottom = from.bottom;
+    size_t i = 0;
+    for (int y = v.y0; y < v.y1; ++y) for (int x = v.x0; x < v.x1; ++x, ++i) {
+        const bool there = PtInRect(&m, POINT{x, y});
+        const uint8_t state = there ? states[y][x] : 0;
+        const uint16_t even = state & 2 ? uint16_t(cells[y][x]) : 0;
+        if (!(state & 1) && even >= 0x4000) { v.tile.push_back(from.tile[i]); v.flat.push_back(from.flat[i]); continue; }
+        if (!(state & 1) && !even) { v.tile.push_back(nullptr); v.flat.push_back(0); continue; }
+        const auto* mask = reinterpret_cast<const uint16_t*>(cells[y][x]);
+        std::unique_ptr<uint16_t[]> px(new uint16_t[4096]);
+        for (int k = 0; k < 4096; ++k) px[size_t(k)] = uint16_t((from.tile[i] ? from.tile[i][k] : reinterpret_cast<const uint16_t*>(&from.flat[i])[k & 3]) * uint32_t(state & 1 ? std::min<uint16_t>(mask[k / 4], 0x4000) : even) >> 14);
+        v.tile.push_back(px.get());
+        v.flat.push_back(0);
+        v.own.push_back(std::move(px));
+    }
+    for (int l = 1; l < Source::LEVELS; ++l) s.smaller(l);
+    t.source.cut = &s;
+}
+
 bool area_begin(void* self, void* doc, void* layers, const void* settings) {
     auto* p = static_cast<Params*>(self);
     p->taken.clear();
@@ -206,8 +237,10 @@ bool area_begin(void* self, void* doc, void* layers, const void* settings) {
             t->layer = layer;
             if (!copy_layer(layer, canvas_of(doc), t->source)) return;
             in<void*>(layer, 0x3e0) = reinterpret_cast<void*>(&tile);
+            if (p->filter->panel == Filter::LIQUIFY && in<uint8_t>(doc, 0x294)) cut_out(doc, *t);
             p->taken.push_back(std::move(t));
         });
+        if (p->filter->panel == Filter::LIQUIFY) { const RECT c = canvas_of(doc); warp::field().start(c.right - c.left, c.bottom - c.top); p->work.field = &warp::field(); }
     } catch (const std::bad_alloc&) { good = false; }
     call<void(void*, int, void*)>(at().fill_in)(doc, 1, layers);
     take(self, settings);
@@ -217,24 +250,27 @@ bool area_begin(void* self, void* doc, void* layers, const void* settings) {
 void area_end(void* self) { static_cast<Params*>(self)->taken.clear(); }
 
 // SAI2 hands over the painted part; colours may move out of it, up to the canvas and the selection.
-void widen(Params* p, RECT* area) {
+void widen(Params* p, RECT* area, bool keep) {
     void* doc = sai::at<void*>(at().doc);
     if (!doc || !area) return;
     RECT most = canvas_of(doc);
+    if (p->filter->panel == Filter::LIQUIFY) { const liquify::Box b = keep ? warp::field().all() : warp::take_pending(); if (b.empty()) return; most = {b.left, b.top, b.right, b.bottom}; }
     if (in<uint8_t>(doc, 0x294) && in<uint8_t>(p->object, 0x180)) { RECT r; if (IntersectRect(&r, &most, &in<RECT>(p->object, 0x160))) most = r; else return; }
     RECT both;
-    if (UnionRect(&both, &most, area)) *area = both;
+    if (p->filter->panel == Filter::LIQUIFY) *area = most;      // just the part that moved
+    else if (UnionRect(&both, &most, area)) *area = both;
 }
-bool area_preview(void* self, bool, const void* s, RECT* area) {
+bool redo(void* self, const void* s, RECT* area, bool keep) {
     auto* p = static_cast<Params*>(self);
     take(self, s);
     put_in(p);
-    widen(p, area);
+    widen(p, area, keep);
     // On its own SAI2 only redraws the tiles that already had paint.
     if (void* doc = sai::at<void*>(at().doc)) if (area) call<void(void*, const RECT*, int, int)>(at().stale)(doc, area, 0, 0xe0);
     return true;
 }
-bool area_commit(void* self, const void* s, RECT* area) { return area_preview(self, true, s, area); }
+bool area_preview(void* self, bool, const void* s, RECT* area) { return redo(self, s, area, false); }
+bool area_commit(void* self, const void* s, RECT* area) { return redo(self, s, area, true); }
 
 // ---- the curve graph
 bool count_colours(void*, void*, void* layers, const void*) {      // how often each value occurs, from a sample
@@ -256,11 +292,11 @@ bool count_colours(void*, void*, void* layers, const void*) {      // how often 
     return true;
 }
 
-void put_graph(Params& p, int index) {
+void put_panel(Params& p, int index) {
     struct Find { int id; HWND found; };
     RECT all{};
     HWND dialog = nullptr;
-    for (int i = 0; i < CURVE_ROWS; ++i) for (int part = 1; part <= 2; ++part) {
+    for (int i = p.filter->count; i < rows_of(*p.filter); ++i) for (int part = 1; part <= 2; ++part) {
         Find f{id_of(index, part + 2 * i), nullptr};
         EnumThreadWindows(GetCurrentThreadId(), [](HWND w, LPARAM l) -> BOOL { auto* f = reinterpret_cast<Find*>(l); f->found = GetDlgItem(w, f->id); return !f->found; }, LPARAM(&f));
         if (!f.found) continue;
@@ -272,6 +308,12 @@ void put_graph(Params& p, int index) {
     }
     if (!dialog) return;
     MapWindowPoints(nullptr, dialog, reinterpret_cast<POINT*>(&all), 2);
+    if (p.filter->panel == Filter::LIQUIFY) {
+        warp::open(dialog, all, {p.value, p.value + 1, p.value + 2,
+            [&p](int size) { const Slider& s = p.filter->slider[0]; p.value[0] = std::min(std::max(size, s.min), s.max); call<void(HWND, int, bool)>(at().set_slider)(p.slider[0], p.value[0], false); },
+            [](int what) { call<void()>(at().changed[what])(); }});
+        return;
+    }
     curve::open(dialog, all, reinterpret_cast<HINSTANCE>(&__ImageBase), {p.value + VALUES, [](int what) { call<void()>(at().changed[what])(); }});
 }
 
@@ -286,7 +328,7 @@ Result open(int index) {
     *reinterpret_cast<uint32_t*>(&texts[0].text) = sizeof texts / sizeof *texts;
     for (int f = 0; f < total(); ++f) {
         texts[id_of(f, 0) & 0xffff].text = filter(f).title;
-        for (int i = 0; i < rows_of(filter(f)); ++i) texts[id_of(f, 1 + 2 * i) & 0xffff].text = filter(f).curves ? L"" : filter(f).slider[i].label;
+        for (int i = 0; i < rows_of(filter(f)); ++i) texts[id_of(f, 1 + 2 * i) & 0xffff].text = i < filter(f).count ? filter(f).slider[i].label : L"";
     }
     put_all(texts);
     Params& p = params[index];
@@ -296,7 +338,7 @@ Result open(int index) {
         d.destroy = [](void*) {};
         d.settings = settings;
         d.build = build;
-        d.begin = p.filter->curves ? count_colours : [](void*, void*, void*, const void*) { return true; };
+        d.begin = p.filter->panel == Filter::CURVE ? count_colours : [](void*, void*, void*, const void*) { return true; };
         d.end = [](void*) {};
         d.preview = [](void* self, bool, const void* s, RECT*) { take(self, s); return true; };
         d.commit = [](void* self, const void* s, RECT*) { take(self, s); return true; };
@@ -312,9 +354,9 @@ Result open(int index) {
         if (!p.object) return FAILED;
     }
     for (int i = 0; i < 2; ++i) p.value[SLIDERS + i] = int(sai::at<uint32_t>(sai::host->draw_color + 4 * i) & 0xffffff);     // the background colour lies right behind
-    if (p.filter->curves) curve::histogram(nullptr);
+    if (p.filter->panel == Filter::CURVE) curve::histogram(nullptr);
     if (call<int(void*)>(at().show)(p.object)) return FAILED;
-    if (p.filter->curves) put_graph(p, index);
+    if (p.filter->panel) put_panel(p, index);
     return OPENED;
 }
 
@@ -322,6 +364,7 @@ void stop() {
     void* now = sai::at<void*>(at().current);
     for (Params& p : params) if (now && p.object == now) call<void(void*, int)>(at().close)(now, 0);    // cancel
     curve::close();
+    warp::close();
     put_all(nullptr);
 }
 

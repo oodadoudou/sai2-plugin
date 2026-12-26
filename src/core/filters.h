@@ -10,6 +10,9 @@ constexpr int CHANNELS = 4, KNOTS = 10, CURVES = CHANNELS * (1 + KNOTS), ALL = V
 struct Slider { const wchar_t* label; int min, start, max; };
 
 struct Source;
+}
+namespace liquify { class Field; }
+namespace filters {
 typedef float F4 __attribute__((vector_size(16)));
 struct Work {                       // what one setting of the sliders works out to
     int v[ALL];
@@ -17,6 +20,7 @@ struct Work {                       // what one setting of the sliders works out
     float f[12];
     float curve[4097];
     float tone[3][1025];
+    const liquify::Field* field;        // for the one filter that is worked with the brush
 };
 
 struct Filter {
@@ -28,7 +32,7 @@ struct Filter {
     void (*color)(const Work& w, float* rgb);       // one colour, 0..1 in and out, alpha is left alone
     void (*area)(const Work& w, const Source& s, int level, int x, int y, F4* out) = nullptr;     // or: a tile from its surroundings
     int group = 0;                  // which part of the menu
-    bool curves = false;            // has the curve graph instead of sliders
+    enum Panel { NONE, CURVE, LIQUIFY } panel = NONE;       // a window of our own above the sliders
 };
 extern const Filter LIST[];     // the pixel by pixel ones; area.h has the others
 extern const int COUNT;

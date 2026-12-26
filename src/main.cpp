@@ -12,6 +12,7 @@
 #include "sai.h"
 #include "store.h"
 #include "tools.h"
+#include "view.h"
 
 HMODULE g_module;
 extern "C" __declspec(dllexport) void sai2_theme_plugin() {}
@@ -117,6 +118,7 @@ void filter_menu(HWND from) {
         AppendMenuW(m, MF_POPUP, UINT_PTR(part), GROUPS[g]);
     }
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    for (int i = 0; i < filters::total(); ++i) if (filters::filter(i).group == 4) AppendMenuW(m, MF_STRING | (ready ? 0 : MF_GRAYED), UINT_PTR(i + 1), filters::filter(i).menu);
     AppendMenuW(m, MF_STRING | (ready ? 0 : MF_GRAYED), STAMP, L"盖印可见图层");
     RECT r;
     GetWindowRect(from, &r);
@@ -291,7 +293,7 @@ DWORD WINAPI worker(void*) {
     if (panel::window()) DestroyWindow(panel::window());
     tools::close_all();
     for (Button& b : buttons) if (b.h) DestroyWindow(b.h);
-    bridge::run([] { filter_host::stop(); });
+    bridge::run([] { filter_host::stop(); view::close(); });
     DestroyWindow(dev);
     UnregisterClassW(c.lpszClassName, g_module);
     UnregisterClassW(d.lpszClassName, g_module);

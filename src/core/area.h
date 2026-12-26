@@ -24,8 +24,10 @@ struct Source {
     Level level[LEVELS];
     float full = 16384;                                 // the 16-bit value of an opaque alpha
     int width = 0, height = 0;                          // of the canvas
+    const Source* cut = nullptr;                        // the same without what lies outside the selection
     F4 at(int l, int x, int y) const;                   // beyond the canvas edge: the edge
     F4 smooth(int l, float x, float y) const;           // between pixels; x, y in level l
+    F4 sharp(float x, float y) const;                   // the same for level 0, crisper
     void smaller(int l);                                // makes level l from l - 1
 };
 

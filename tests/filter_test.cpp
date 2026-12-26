@@ -10,7 +10,7 @@ using namespace filters;
 static int failed, checks;
 #define CHECK(x) do { ++checks; if (!(x)) { if (++failed < 20) printf("FAIL line %d: %s\n", __LINE__, #x); } } while (0)
 static void go(const Filter& f, std::vector<int> v, std::vector<uint16_t>& px) {
-    static Work w; w.v[SLIDERS] = 0x402060; w.v[SLIDERS + 1] = 0xffe0a0; if (f.curves && v.empty()) for (int c = 0; c < CHANNELS; ++c) curve_reset(w.v + VALUES + c * (1 + KNOTS)); for (size_t i = 0; i < v.size(); ++i) w.v[i] = v[i];
+    static Work w; w.v[SLIDERS] = 0x402060; w.v[SLIDERS + 1] = 0xffe0a0; if (f.panel == Filter::CURVE && v.empty()) for (int c = 0; c < CHANNELS; ++c) curve_reset(w.v + VALUES + c * (1 + KNOTS)); for (size_t i = 0; i < v.size(); ++i) w.v[i] = v[i];
     prepare(f, w); run(f, w, int(px.size() / 4), px.data(), px.data());
 }
 int main() {
@@ -27,7 +27,7 @@ int main() {
         std::vector<int> start, low, high;
         for (int i = 0; i < LIST[f].count; ++i) { const Slider& s = LIST[f].slider[i]; CHECK(s.min <= s.start && s.start <= s.max); start.push_back(s.start); low.push_back(s.min); high.push_back(s.max); }
         static Work n; for (size_t i = 0; i < start.size(); ++i) n.v[i] = start[i];
-        if (LIST[f].curves) for (int c = 0; c < CHANNELS; ++c) curve_reset(n.v + VALUES + c * (1 + KNOTS));
+        if (LIST[f].panel == Filter::CURVE) for (int c = 0; c < CHANNELS; ++c) curve_reset(n.v + VALUES + c * (1 + KNOTS));
         prepare(LIST[f], n); auto px = all;
         if (f < 5) CHECK(n.same);
         if (n.same) { go(LIST[f], start, px); CHECK(px == all); }               // sliders in the middle: not one bit changes
@@ -64,7 +64,7 @@ int main() {
         curve_table(c, t, 4096); for (int i = 1; i < 4096; ++i) CHECK(fabsf(t[i + 1] - 2 * t[i] + t[i - 1]) < 1e-5f && t[i] >= 0 && t[i] <= 1);
         c[0] = 2; c[1] = 50 << 8 | 10; c[2] = 200 << 8 | 240; curve_table(c, t, 255); CHECK(t[0] == t[50] && fabsf(t[255] - 240 / 255.0f) < 1e-5f);
         for (int n : {0, 1, -5, 99}) { for (int i = 1; i <= KNOTS; ++i) c[i] = i * 7919 % 65536; c[0] = n; curve_table(c, t, 4096); for (int i = 0; i <= 4096; ++i) CHECK(t[i] >= 0 && t[i] <= 1); }
-        static Work w; const Filter& f = LIST[2]; CHECK(f.curves); for (int k = 0; k < CHANNELS; ++k) curve_reset(w.v + VALUES + k * (1 + KNOTS));
+        static Work w; const Filter& f = LIST[2]; CHECK(f.panel == Filter::CURVE); for (int k = 0; k < CHANNELS; ++k) curve_reset(w.v + VALUES + k * (1 + KNOTS));
         w.v[VALUES + 1 + KNOTS + 1] = 255; w.v[VALUES + 1 + KNOTS + 2] = 255 << 8; prepare(f, w); auto p = put(0x402060, A); run(f, w, 1, p.data(), p.data()); CHECK(get(p) == 0xbf2060);       // red turned over, the others as they were
     }
     for (int v = 0; v < 256; ++v) {

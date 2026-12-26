@@ -7,6 +7,7 @@
 #include <thread>
 #include <vector>
 #include "../src/core/area.h"
+#include "../src/core/liquify.h"
 using namespace filters;
 static int failed, checks;
 #define CHECK(x) do { ++checks; if (!(x)) { if (++failed < 30) printf("FAIL line %d (%s): %s\n", __LINE__, now, #x); } } while (0)
@@ -51,6 +52,14 @@ static void render(const Filter& f, Work& w, const Source& s, int l, std::vector
 int main(int argc, char** argv) {
     static Source s, plain; const auto px = picture(); put(s, W, H, px);
     std::vector<uint16_t> one; for (int i = 0; i < 200 * 130; ++i) { one.push_back(8000); one.push_back(16000); one.push_back(24000); one.push_back(32768); } put(plain, 200, 130, one);
+    {   // Liquify: exact between pixels where the picture is smooth, untouched outside the brush, the small view agrees, nothing from outside the selection.
+        now = "liquify"; const Filter& f = AREA[AREAS - 1]; CHECK(f.panel == Filter::LIQUIFY); std::vector<uint16_t> ramp, half; for (int y = 0; y < 256; ++y) for (int x = 0; x < 256; ++x) { for (int c : {x * 100, y * 100, 9000, 32768}) { ramp.push_back(uint16_t(c)); half.push_back(uint16_t(x < 128 ? c : 0)); } }
+        static Source r, cut; put(r, 256, 256, ramp); put(cut, 256, 256, half); static liquify::Field field; field.start(256, 256); Work w = work(f); w.field = &field; std::vector<uint16_t> out, small; render(f, w, r, 0, out, 256, 256); CHECK(out == ramp);
+        for (int i = 0; i < 10; ++i) field.dab(liquify::PUSH, 100 + float(i), 128, 60, 1, {-1.3f, 0.7f}); render(f, w, r, 0, out, 256, 256); float worst = 0; bool still = true;
+        for (int y = 0; y < 256; ++y) for (int x = 0; x < 256; ++x) { const liquify::Vec d = field.at(float(x) + 0.5f, float(y) + 0.5f); const uint16_t* p = &out[size_t(y * 256 + x) * 4]; worst = std::max(worst, std::max(fabsf(p[0] - 100 * (float(x) + d.x)), fabsf(p[1] - 100 * (float(y) + d.y)))); if (hypotf(float(x - 105), float(y - 128)) > 75) still &= !memcmp(p, &ramp[size_t(y * 256 + x) * 4], 8); }
+        CHECK(worst < 6 && still); printf("liquify: off by at most %.1f of 25600\n", worst); render(f, w, r, 1, small, 128, 128); worst = 0; for (int y = 0; y < 128; ++y) for (int x = 0; x < 128; ++x) for (int c = 0; c < 4; ++c) { const size_t i = size_t(2 * y * 256 + 2 * x) * 4 + size_t(c); worst = std::max(worst, fabsf(small[size_t(y * 128 + x) * 4 + size_t(c)] - float(out[i] + out[i + 4] + out[i + 1024] + out[i + 1028]) / 4)); } CHECK(worst < 60);
+        field.clear(); field.dab(liquify::PUSH, 125, 128, 60, 1, {-20, 0}); r.cut = &cut; render(f, w, r, 0, out, 256, 256); CHECK(out[(128 * 256 + 120) * 4 + 3] > 30000); w.v[2] = 1; render(f, w, r, 0, out, 256, 256); CHECK(out[(128 * 256 + 120) * 4 + 3] == 0 && out[(128 * 256 + 90) * 4 + 3] > 30000);
+    }
     // The blur against the plain sum, small and large.
     for (float sigma : {1.0f, 3.0f, 7.0f, 20.0f}) {
         now = "blur"; std::vector<F4> got(32 * 32); blur(s, 0, 190, 90, 32, 32, sigma, got.data()); float worst = 0;

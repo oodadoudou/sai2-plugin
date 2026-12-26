@@ -4,6 +4,7 @@
 #include <string.h>
 #include <algorithm>
 #include "color_math.h"
+#include "liquify.h"
 
 namespace filters {
 namespace {
@@ -36,6 +37,24 @@ F4 Source::smooth(int l, float x, float y) const {
     const F4 a = at(l, ix, iy), b = at(l, ix + 1, iy), c = at(l, ix, iy + 1), d = at(l, ix + 1, iy + 1);
     const F4 t = a + (b - a) * all(u), m = c + (d - c) * all(u);
     return t + (m - t) * all(v);
+}
+
+F4 Source::sharp(float x, float y) const {
+    x -= 0.5f; y -= 0.5f;
+    const float fx = floorf(x), fy = floorf(y), u = x - fx, v = y - fy;
+    const int ix = int(fx), iy = int(fy);
+    if (u == 0 && v == 0) return at(0, ix, iy);
+    // Catmull-Rom: crisper than the straight mean, exact on the pixels.
+    auto weights = [](float t, float* k) { k[0] = t * (t * (2 - t) - 1) / 2; k[1] = (t * t * (3 * t - 5) + 2) / 2; k[2] = t * (t * (4 - 3 * t) + 1) / 2; k[3] = t * t * (t - 1) / 2; };
+    float a[4], b[4];
+    weights(u, a); weights(v, b);
+    F4 sum = ZERO;
+    for (int j = 0; j < 4; ++j) { F4 row = ZERO; for (int i = 0; i < 4; ++i) row += at(0, ix - 1 + i, iy - 1 + j) * all(a[i]); sum += row * all(b[j]); }
+    // It can swing a little too far; colours stay within their alpha.
+    const float alpha = clamp01(sum[3]);
+    for (int c = 0; c < 3; ++c) sum[c] = sum[c] < 0 ? 0 : sum[c] > alpha ? alpha : sum[c];
+    sum[3] = alpha;
+    return sum;
 }
 
 void Source::smaller(int l) {
@@ -564,6 +583,18 @@ void waves(const Work& w, const Source& s, int l, int x, int y, F4* out) {
     each(l, x, y, out, [&](float px, float py, int, int) { const float d = sinf((px * c + py * n) * k) * high; return pick(s, l, px - n * d, py + c * d); });
 }
 
+void moved(const Work& w, const Source& s, int l, int x, int y, F4* out) {
+    const int size = TILE << l;
+    if (!w.field || !w.field->ready() || w.field->still(x * (1 << l), y * (1 << l), x * (1 << l) + size, y * (1 << l) + size)) return as_it_was(s, l, x, y, out);
+    const float k = scale_of(l);
+    const Source& from = w.v[2] && s.cut ? *s.cut : s;
+    each(l, x, y, out, [&](float px, float py, int i, int j) {
+        const liquify::Vec d = w.field->at(px, py);
+        if (d.x == 0 && d.y == 0) return s.at(l, x + i, y + j);
+        return l ? from.smooth(l, (px + d.x) / k, (py + d.y) / k) : from.sharp(px + d.x, py + d.y);
+    });
+}
+
 }  // namespace
 
 const Filter AREA[] = {
@@ -587,6 +618,7 @@ const Filter AREA[] = {
     {L"暗角 ...", L"暗角", "plugin.vignette", 2, {{L"强度 :", -100, 50, 100}, {L"范围 :", 0, 35, 95}}, same_if_zero, nullptr, vignette, 3},
     {L"鱼眼 ...", L"鱼眼", "plugin.fisheye", 2, {{L"强度 :", -100, 50, 100}, {L"大小 :", 10, 100, 140}}, same_if_zero, nullptr, fisheye, 3},
     {L"波浪 ...", L"波浪", "plugin.waves", 3, {{L"高度 :", 0, 10, 200}, {L"波长 :", 4, 100, 1000}, {L"角度 :", 0, 0, 180}}, same_if_zero, nullptr, waves, 3},
+    {L"液化 ...", L"液化", "plugin.liquify", 2, {{L"画笔大小 :", 2, 150, 2000}, {L"力度 :", 1, 60, 100}}, never_same, nullptr, moved, 4, Filter::LIQUIFY},
 };
 const int AREAS = sizeof AREA / sizeof *AREA;
 
