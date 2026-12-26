@@ -6,6 +6,7 @@
 #include "core/diary.h"
 #include "engine.h"
 #include "sai.h"
+#include "view.h"
 #include "store.h"
 #include "tools_ui.h"
 
@@ -73,7 +74,8 @@ void save() {
 
 void CALLBACK on_time(HWND, UINT, UINT_PTR id, DWORD) {
     if (id == save_timer) { save(); return; }
-    if (!waiting.exchange(true)) bridge::post([] { look(); waiting = false; });
+    static int back;                // nothing is drawn behind another program: once a second is enough
+    if ((view::front() || ++back % 10 == 0) && !waiting.exchange(true)) bridge::post([] { look(); waiting = false; });
     const std::wstring now = line();
     if (now == shown) return;
     shown = now;

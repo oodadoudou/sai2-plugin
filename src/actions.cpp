@@ -243,10 +243,13 @@ void go_on() {
 }
 
 void CALLBACK on_time(HWND, UINT, UINT_PTR, DWORD) {
+    if (!now.playing && !now.recording) { KillTimer(nullptr, timer); timer = 0; return; }
     if (inside) return;
     if (now.playing) { inside = true; go_on(); inside = false; }
     else look();
 }
+
+void clock() { if (!timer) timer = SetTimer(nullptr, 0, 40, on_time); }     // only while there is something to do
 
 void begin_play(int which, int from = 0) {
     if (now.playing || now.recording || inside) return;
@@ -257,6 +260,7 @@ void begin_play(int which, int from = 0) {
         playing = list[size_t(which)];
         now = {false, true, false, which, -1, L""};
     }
+    clock();
     step_at = size_t(from);
     half = pressed = false;
     played_doc = doc_now();
@@ -293,7 +297,6 @@ void start(std::function<void()> changed) {
     bridge::run([] {
         ready_ = patch::redirect(at().dispatch_sites, 27, at().dispatch, &command) && patch::redirect(&at().close_site, 1, how().close, &closing);
         if (!ready_) store::log(L"动作：SAI2 里的位置对不上，录制和播放没有启用");
-        timer = SetTimer(nullptr, 0, 40, on_time);
     });
     if (ready_) key_hook = SetWindowsHookExW(WH_KEYBOARD, on_key, g_module, tid);
 }
@@ -301,7 +304,8 @@ void stop() {
     if (now.playing) finish(L"");
     if (key_hook) UnhookWindowsHookEx(key_hook);
     key_hook = nullptr;
-    KillTimer(nullptr, timer);
+    if (timer) KillTimer(nullptr, timer);
+    timer = 0;
     now.recording = false;
 }
 
@@ -347,6 +351,7 @@ void record(int which) {
             kept = list[size_t(which)].steps.size();
             now = {true, false, false, which, -1, L"正在录：去 SAI2 里照常操作。画笔笔画不录"};
         }
+        clock();
         taken.clear();
         undone.clear();
         have_before = watching = false;

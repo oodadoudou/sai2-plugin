@@ -168,6 +168,7 @@ void CALLBACK tick(HWND, UINT, UINT_PTR, DWORD) {
         if (!d) { job.c = nullptr; open_.erase(open_.begin() + ptrdiff_t(i--)); }
     }
     void* doc = sai::at<void*>(sai::host->filters.doc);
+    if (!on && open_.empty()) { KillTimer(nullptr, timer); timer = 0; return; }      // SAI2 is not woken for nothing
     if (!on || !idle(doc)) return;
     if (job.c) { if (job.c->doc == doc) go_on(); else { job.c->all = true; job.c = nullptr; } return; }
     void* list = in<void*>(doc, 0x2c0);
@@ -212,6 +213,7 @@ void set(bool yes, int seconds) {
         for (Canvas& c : open_) c.all = true;           // whatever happened in between is one step
         for (Canvas& c : open_) c.last = 0xffffffff;
         on = yes;
+        if (on && !timer) timer = SetTimer(nullptr, 0, TICK, tick);
     });
     std::lock_guard<std::mutex> h(lock);
     now_.on = yes;
@@ -221,11 +223,11 @@ State state() { std::lock_guard<std::mutex> h(lock); return now_; }
 
 void start(bool yes, int seconds) {
     worker = std::thread(work);
-    bridge::post([] { timer = SetTimer(nullptr, 0, TICK, tick); });
     set(yes, seconds);
 }
 void stop() {
-    KillTimer(nullptr, timer);
+    if (timer) KillTimer(nullptr, timer);
+    timer = 0;
     on = false;
     job.c = nullptr;
     open_.clear();

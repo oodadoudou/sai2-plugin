@@ -55,6 +55,28 @@ bool resting(HWND target, POINT* p) {
 #endif
     return GetForegroundWindow() == GetAncestor(target, GA_ROOT) && GetCursorPos(p) && WindowFromPoint(*p) == target && GetAsyncKeyState(VK_LBUTTON) >= 0;
 }
+bool front() {
+#ifdef PLUGIN_DEV
+    POINT p;
+    if (engine::fake_at(&p)) return true;
+#endif
+    DWORD pid = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+    return pid == GetCurrentProcessId();
+}
+bool Pulse::due(int nth) {
+    if (!front()) { const bool last = quiet >= 0; quiet = -1; return last; }
+    POINT p;
+    GetCursorPos(&p);
+    const bool now = GetAsyncKeyState(VK_LBUTTON) < 0;
+#ifdef PLUGIN_DEV
+    POINT q;
+    if (engine::fake_at(&q)) p = q;
+#endif
+    if (quiet >= 0 && p.x == was.x && p.y == was.y && now == down && ++quiet < nth) return false;
+    was = p; down = now; quiet = 0;
+    return true;
+}
 float zoom() { Map t; return map(&t) ? float(1 / sqrt(fabs(t.m[0] * t.m[3] - t.m[1] * t.m[2]))) : 0; }
 
 void ring(HWND over, POINT client, float radius) {

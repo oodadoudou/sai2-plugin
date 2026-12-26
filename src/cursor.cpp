@@ -123,7 +123,8 @@ void look() {           // on SAI2's thread
     if (!show(p)) hide();
 }
 
-void CALLBACK tick(HWND, UINT, UINT_PTR, DWORD) { if (on && !waiting.exchange(true)) bridge::post([] { look(); waiting = false; }); }
+view::Pulse pulse{};
+void CALLBACK tick(HWND, UINT, UINT_PTR, DWORD) { if (on && pulse.due(6) && !waiting.exchange(true)) bridge::post([] { look(); waiting = false; }); }
 }  // namespace
 
 bool show(POINT client) {

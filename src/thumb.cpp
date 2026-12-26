@@ -140,7 +140,8 @@ void look() {           // on SAI2's thread
     SetWindowPos(popup, HWND_TOP, x, y, shot.w, shot.h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     InvalidateRect(popup, nullptr, FALSE);
 }
-void CALLBACK tick(HWND, UINT, UINT_PTR, DWORD) { if (on && !waiting.exchange(true)) bridge::post([] { look(); waiting = false; }); }
+view::Pulse pulse{};
+void CALLBACK tick(HWND, UINT, UINT_PTR, DWORD) { if (on && pulse.due(2) && !waiting.exchange(true)) bridge::post([] { look(); waiting = false; }); }
 }  // namespace
 
 void start() { timer = SetTimer(nullptr, 0, 60, tick); }
