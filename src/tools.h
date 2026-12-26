@@ -10,7 +10,8 @@ struct ToolSettings {
     int wheel = 2;              // 0 square, 1 triangle, 2 constant lightness
     int groups = 1 | 4;         // sliders shown: 1 HSV, 2 RGB, 4 LCH
     int gray_how = 0;           // color::Gray
-    RECT picker{}, gray{};      // last place and size, empty: not opened yet
+    bool diary_strip = true;    // the drawing diary in the status bar
+    RECT picker{}, gray{}, diary{};     // last place and size, empty: not opened yet
 };
 
 namespace tools {

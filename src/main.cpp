@@ -11,6 +11,7 @@
 #include "frame.h"
 #include "panel.h"
 #include "sai.h"
+#include "stats.h"
 #include "store.h"
 #include "tools.h"
 #include "view.h"
@@ -60,6 +61,7 @@ void apply(const Settings& s) {
     paused = false;
     redraw_buttons();
     tools::look_changed();
+    stats::look_changed();
 }
 
 void place_button();
@@ -71,7 +73,7 @@ void open_panel() {
     h.scheme = engine::scheme;
     h.official = engine::official;
     h.tools = &tool_settings;
-    h.tools_changed = [] { store::save_tools(tool_settings); if (!tool_settings.picker_button && tools::picker_open()) tools::toggle_picker(); if (!tool_settings.gray_button) { if (tools::gray_open()) tools::toggle_gray(); if (tools::overlay_open()) tools::toggle_overlay(); } place_button(); };
+    h.tools_changed = [] { store::save_tools(tool_settings); if (!tool_settings.picker_button && tools::picker_open()) tools::toggle_picker(); if (!tool_settings.gray_button) { if (tools::gray_open()) tools::toggle_gray(); if (tools::overlay_open()) tools::toggle_overlay(); } place_button(); stats::place(); };
     panel::open(main_window, g_module, h, &settings);
 }
 
@@ -155,7 +157,7 @@ void place_button() {
 }
 
 void CALLBACK moved(HWINEVENTHOOK, DWORD, HWND h, LONG object, LONG, DWORD, DWORD) {
-    if (object == OBJID_WINDOW && h == main_window) place_button();
+    if (object == OBJID_WINDOW && h == main_window) { place_button(); stats::place(); }
 }
 
 LRESULT CALLBACK button_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
@@ -180,7 +182,7 @@ LRESULT CALLBACK button_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     case WM_MOUSELEAVE: if (hovered == h) hovered = nullptr; InvalidateRect(h, nullptr, TRUE); return 0;
     case WM_ERASEBKGND: return 1;
-    case WM_ENDSESSION: if (w) store::mark_stopped(); return 0;
+    case WM_ENDSESSION: if (w) { store::mark_stopped(); stats::stop(true); } return 0;
     case WM_PAINT: {
         PAINTSTRUCT ps;
         HDC dc = BeginPaint(h, &ps);
@@ -215,7 +217,7 @@ LRESULT CALLBACK dev_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         int result = -1;
         return bridge::run([&] { result = filter_host::open(what); }) ? result + 1 : 0;
     }
-    if (beside && c->dwData != 5 && c->dwData != 7 && c->dwData != 9 && c->dwData < 10) return 0;
+    if (beside && !(c->dwData == 6 && *static_cast<const int*>(c->lpData) == 4) && c->dwData != 5 && c->dwData != 7 && c->dwData != 9 && c->dwData < 10) return 0;
     if (c->dwData == 1 && c->cbData == sizeof(engine::Table)) {     // raw colours into the table in use
         engine::Table t;
         memcpy(t, c->lpData, sizeof t);
@@ -242,7 +244,7 @@ LRESULT CALLBACK dev_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (c->dwData == 10 && c->cbData == 16) return bridge::run([&] { engine::fake_keys(static_cast<const int*>(c->lpData)); });
     if (c->dwData == 6 && c->cbData == 4) {       // 1 colour window, 2 grey window, 3 grey canvas
         const int what = *static_cast<const int*>(c->lpData);
-        what == 1 ? tools::toggle_picker() : what == 2 ? tools::toggle_gray() : tools::toggle_overlay();
+        what == 1 ? tools::toggle_picker() : what == 2 ? tools::toggle_gray() : what == 3 ? tools::toggle_overlay() : stats::toggle();
         redraw_buttons();
         return 1;
     }
@@ -278,6 +280,7 @@ DWORD WINAPI worker(void*) {
 #endif
     if (!beside) for (Button& b : buttons) b.h = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, c.lpszClassName, L"", WS_POPUP, 0, 0, 10, 10, h, nullptr, g_module, nullptr);
     place_button();
+    stats::start();
     HWINEVENTHOOK follow = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, nullptr, moved, GetCurrentProcessId(), GetWindowThreadProcessId(h, nullptr), WINEVENT_OUTOFCONTEXT);
 #ifdef PLUGIN_DEV
     WNDCLASSW d{};
@@ -295,6 +298,7 @@ DWORD WINAPI worker(void*) {
     // Only development builds ever leave a running SAI2: put everything back first.
     if (panel::window()) DestroyWindow(panel::window());
     tools::close_all();
+    stats::stop(false);
     for (Button& b : buttons) if (b.h) DestroyWindow(b.h);
     bridge::run([] { filter_host::stop(); view::close(); frame::close(); });
     DestroyWindow(dev);
