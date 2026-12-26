@@ -8,6 +8,7 @@ namespace filter_host {
 enum Result { OPENED, NO_CANVAS, BUSY, FAILED };
 bool ready();                   // a canvas is open and nothing modal is going on; any thread
 Result open(int index);         // index for filters::filter()
+Result open_live(int index, const int* values);     // the dialog of a live layer (live.h), with these settings
 void stop();                    // development builds: leave nothing of ours behind
 
 }  // namespace filter_host

@@ -55,6 +55,15 @@ struct Box {
     uintptr_t restore_site, restore;    // int(step, frame): back to such a step
 };
 
+struct Live {                           // how the picture is put together from the layers
+    uintptr_t mix_sites[9], set_mix;        // void(layer, plain, masked): picks the function that mixes a layer in
+    uintptr_t stale_sites[9];               // calls of filters.stale
+    uintptr_t spread_sites[10], spread;     // void(doc, RECT*): the part that changed, on to the smaller pictures
+    uintptr_t open_pile;                    // void(layer, pile): the tile that is being put together gets its memory
+    uintptr_t add_above;                    // Layer*(doc, layer below it, layer to copy the name from, const RECT*, int kind, int how): 1 = also its clipping
+    uintptr_t set_name, note_name, rename;  // int(layer, const wchar_t*, int number); void(doc, layer, 1, 0x18 before or 0x19 after); work for edits.run: with an undo step
+};
+
 struct Host {
     const char* name;
     uint64_t text_fnv;                  // FNV-1a 64 of .text in the sai2.exe file
@@ -77,6 +86,7 @@ struct Host {
     Edits edits;
     Deep deep;
     Box box;
+    Live live;
 };
 extern const Host* host;                // null: unknown build, the plugin does nothing
 extern uintptr_t base;

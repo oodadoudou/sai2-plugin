@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <atomic>
 #include "box.h"
+#include "live.h"
 #include "bridge.h"
 #include "patch.h"
 #include "sai.h"
@@ -108,6 +109,7 @@ void start(const ToolSettings* settings) {
         if (patch::redirect(d.end_sites, 6, d.stroke_end, &end) && patch::redirect(d.keep_sites, 2, d.stroke_keep, &keep)) patch::redirect(d.begin_sites, 2, d.stroke_begin, &begin);
         box::start(on);
     });
+    live::start();
 }
 
 void stop() {
@@ -115,6 +117,7 @@ void stop() {
     bridge::run([] {
         const uint8_t none = 0;
         for (uint8_t* p : shift_turns) if (p) patch::write(p, &none, 1);
+        live::stop();
         patch::undo_all();
         lock_again();
     });

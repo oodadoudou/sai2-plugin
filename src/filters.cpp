@@ -6,6 +6,7 @@
 #include <vector>
 #include "core/area.h"
 #include "curve.h"
+#include "live.h"
 #include "sai.h"
 #include "warp.h"
 
@@ -16,6 +17,7 @@ namespace {
 
 using namespace filters;
 
+struct Answer;
 // What SAI2 wants to know about a filter; it copies this to the start of its own object.
 struct Desc {
     void (*destroy)(void*);
@@ -25,7 +27,8 @@ struct Desc {
     void (*end)(void*);
     bool (*preview)(void*, bool on, const void* settings, RECT* area);
     bool (*commit)(void*, const void* settings, RECT* area);
-    void* unused[3];
+    bool (*tiles)(void*, void*, int, int, uint16_t*, void*, Answer*);    // kind 2: one tile after another
+    void* unused[2];
     void (*pixels)(void*, int count, uint16_t* dst, const uint16_t* src);
     void *mask[2], *saved;
     int progress, title;                                            // text ids
@@ -46,10 +49,11 @@ struct Params {
     void* object;
     std::vector<std::unique_ptr<Taken>> taken;
 };
-constexpr int MOST = 48, STEP = 32;
+constexpr int FILTERS = 48, MOST = 2 * FILTERS, STEP = 32;       // the second half: the same filters for live layers
 // Empty rows of SAI2's dialog, below the sliders, make room for the curve graph and the liquify buttons.
 int rows_of(const Filter& f) { return f.count + (f.panel == Filter::CURVE ? 10 : f.panel == Filter::LIQUIFY ? 6 : 0); }
 Params params[MOST];
+const int* starts;               // settings the next dialog begins with, or null
 
 // SAI2's own structures, as far as they are needed.
 template <class T> T& in(void* p, int offset) { return *reinterpret_cast<T*>(static_cast<char*>(p) + offset); }
@@ -106,10 +110,11 @@ void build(void* self, HWND dialog, void* box, void*) {
         call<void*(void*, int, int, int)>(at().label)(row, 1, 0, id_of(me, 1 + 2 * i));
         call<void*(void*, int, int, int, decltype(&slid), int, int, int, int, void*, int, int, int)>(at().slider)(row, 2, 0, id_of(me, 2 + 2 * i), slid, 0, 0, 0x169, 0, nullptr, s.min, s.min < 0 ? 0 : s.min, s.max);     // counted from 0, or from the left end
     }
-    if (p->filter->panel == Filter::CURVE) for (int c = 0; c < CHANNELS; ++c) curve_reset(p->value + VALUES + c * (1 + KNOTS));
+    if (starts) memcpy(p->value, starts, sizeof p->value);
+    else if (p->filter->panel == Filter::CURVE) for (int c = 0; c < CHANNELS; ++c) curve_reset(p->value + VALUES + c * (1 + KNOTS));
     for (int i = 0; i < p->filter->count; ++i) {
         p->slider[i] = GetDlgItem(dialog, id_of(me, 2 + 2 * i));
-        p->value[i] = p->filter->slider[i].start;
+        if (!starts) p->value[i] = p->filter->slider[i].start;
         call<void(HWND, int, bool)>(at().set_slider)(p->slider[i], p->value[i], false);
     }
 }
@@ -132,6 +137,11 @@ struct Answer {
     uint64_t strength;          // 0x4000: all of it
     uint8_t was, kind, even;    // kind 1: 1024 pixels; even 2: one strength for all of them
 };
+bool no_tile(void*, void*, int, int, uint16_t* room, void*, Answer* a) {     // live layers stay empty themselves
+    memset(room, 0, 8192);
+    a->pixels = room; a->strength = 0x4000; a->kind = 1; a->even = 2;
+    return false;
+}
 bool tile(void* self, void* layer, int tx, int ty, uint16_t* room, void* view, Answer* a) {
     auto* p = static_cast<Params*>(self);
     const int level = in<int>(view, 4);
@@ -321,19 +331,22 @@ void put_panel(Params& p, int index) {
 
 bool ready() { return sai::at<void*>(at().app) && sai::at<void*>(at().doc) && !sai::at<int>(at().busy) && !sai::at<void*>(at().current); }
 
-Result open(int index) {
-    if (index < 0 || index >= total() || total() > MOST) return FAILED;
+namespace {
+Result show(int index, bool on_live) {
+    if (index < 0 || index >= total() || total() > FILTERS) return FAILED;
     if (!sai::at<void*>(at().app) || !sai::at<void*>(at().doc)) return NO_CANVAS;
     if (sai::at<int>(at().busy) || sai::at<void*>(at().current)) return BUSY;
     *reinterpret_cast<uint32_t*>(&texts[0].text) = sizeof texts / sizeof *texts;
-    for (int f = 0; f < total(); ++f) {
-        texts[id_of(f, 0) & 0xffff].text = filter(f).title;
-        for (int i = 0; i < rows_of(filter(f)); ++i) texts[id_of(f, 1 + 2 * i) & 0xffff].text = i < filter(f).count ? filter(f).slider[i].label : L"";
+    for (int f = 0; f < total(); ++f) for (int half = 0; half < MOST; half += FILTERS) {
+        texts[id_of(f + half, 0) & 0xffff].text = filter(f).title;
+        for (int i = 0; i < rows_of(filter(f)); ++i) texts[id_of(f + half, 1 + 2 * i) & 0xffff].text = i < filter(f).count ? filter(f).slider[i].label : L"";
     }
     put_all(texts);
+    const Filter& which = filter(index);
+    if (on_live) index += FILTERS;
     Params& p = params[index];
     if (!p.object) {
-        p.filter = &filter(index);
+        p.filter = &which;
         Desc d{};
         d.destroy = [](void*) {};
         d.settings = settings;
@@ -344,21 +357,32 @@ Result open(int index) {
         d.commit = [](void* self, const void* s, RECT*) { take(self, s); return true; };
         d.pixels = pixels;
         if (p.filter->area) { d.begin = area_begin; d.end = area_end; d.preview = area_preview; d.commit = area_commit; }
+        if (on_live) {
+            d.begin = [](void*, void*, void*, const void*) { return true; };
+            d.preview = [](void* self, bool shown, const void* s, RECT*) { live::preview(*static_cast<Params*>(self)->filter, shown ? static_cast<const int*>(s) : nullptr); return true; };
+            d.commit = [](void* self, const void* s, RECT*) { live::keep(*static_cast<Params*>(self)->filter, static_cast<const int*>(s)); return false; };
+            d.tiles = no_tile;
+        }
         d.title = id_of(index, 0);
-        d.kind = 3;
+        d.kind = on_live ? 2 : 3;   // 2: the layer may be empty
         d.layers = 0x40000010;      // pixel layers and folders, like SAI2's colour adjustments
         d.formats = 3;
         d.size = sizeof p.value;
-        strncpy(d.name, p.filter->id, sizeof d.name - 1);
+        strncpy(d.name, p.filter->id, sizeof d.name - 3);
+        if (on_live) strcat(d.name, ".l");
         p.object = call<void*(const Desc*, void*)>(at().create)(&d, &p);
         if (!p.object) return FAILED;
     }
-    for (int i = 0; i < 2; ++i) p.value[SLIDERS + i] = int(sai::at<uint32_t>(sai::host->draw_color + 4 * i) & 0xffffff);     // the background colour lies right behind
+    if (!starts) for (int i = 0; i < 2; ++i) p.value[SLIDERS + i] = int(sai::at<uint32_t>(sai::host->draw_color + 4 * i) & 0xffffff);     // the background colour lies right behind
     if (p.filter->panel == Filter::CURVE) curve::histogram(nullptr);
     if (call<int(void*)>(at().show)(p.object)) return FAILED;
     if (p.filter->panel) put_panel(p, index);
     return OPENED;
 }
+}  // namespace
+
+Result open(int index) { return show(index, false); }
+Result open_live(int index, const int* values) { starts = values; const Result r = show(index, true); starts = nullptr; return r; }
 
 void stop() {
     void* now = sai::at<void*>(at().current);
