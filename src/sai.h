@@ -31,6 +31,7 @@ struct Edits {                          // the steps SAI2's layer commands are m
     uintptr_t flatten;                  // void(doc, Layer*, Change*, RECT*): writes what the canvas shows into the layer
     uintptr_t changed;                  // void(Change*, doc, Layer*)
     uintptr_t finish[5];                // void(doc), in this order: rebuild lists and redraw
+    uintptr_t reshape;                  // void(doc, Change*): UI thread; canvas size, image size, crop, turn
 };
 
 struct Host {

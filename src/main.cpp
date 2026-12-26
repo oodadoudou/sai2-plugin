@@ -8,6 +8,7 @@
 #include "edits.h"
 #include "engine.h"
 #include "filters.h"
+#include "frame.h"
 #include "panel.h"
 #include "sai.h"
 #include "store.h"
@@ -107,7 +108,7 @@ void gray_menu(HWND from) {
     SetForegroundWindow(main_window);
 }
 
-constexpr int STAMP = 1000;
+constexpr int STAMP = 1000, FRAME = 1001;
 void filter_menu(HWND from) {
     HMENU m = CreatePopupMenu();
     const bool ready = filter_host::ready() && IsWindowEnabled(main_window);
@@ -120,6 +121,7 @@ void filter_menu(HWND from) {
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     for (int i = 0; i < filters::total(); ++i) if (filters::filter(i).group == 4) AppendMenuW(m, MF_STRING | (ready ? 0 : MF_GRAYED), UINT_PTR(i + 1), filters::filter(i).menu);
     AppendMenuW(m, MF_STRING | (ready ? 0 : MF_GRAYED), STAMP, L"盖印可见图层");
+    AppendMenuW(m, MF_STRING | (ready ? 0 : MF_GRAYED), FRAME, L"拖动改画布大小 ...");
     RECT r;
     GetWindowRect(from, &r);
     SetForegroundWindow(from);
@@ -127,6 +129,7 @@ void filter_menu(HWND from) {
     DestroyMenu(m);
     SetForegroundWindow(main_window);
     if (c == STAMP) bridge::post([] { edits::stamp_visible(); });
+    else if (c == FRAME) bridge::post([] { frame::start(); });
     else if (c) bridge::post([c] { filter_host::open(c - 1); });     // SAI2 itself says why when a layer is locked
 }
 
@@ -234,7 +237,7 @@ LRESULT CALLBACK dev_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (c->dwData == 11 && c->cbData == 4) {      // edits by number
         const int what = *static_cast<const int*>(c->lpData);
         bool ok = false;
-        return bridge::run([&] { if (what == 0) ok = edits::stamp_visible(); }) && ok;
+        return bridge::run([&] { if (what == 0) ok = edits::stamp_visible(); if (what == 1) ok = frame::start(); }) && ok;
     }
     if (c->dwData == 10 && c->cbData == 16) return bridge::run([&] { engine::fake_keys(static_cast<const int*>(c->lpData)); });
     if (c->dwData == 6 && c->cbData == 4) {       // 1 colour window, 2 grey window, 3 grey canvas
@@ -293,7 +296,7 @@ DWORD WINAPI worker(void*) {
     if (panel::window()) DestroyWindow(panel::window());
     tools::close_all();
     for (Button& b : buttons) if (b.h) DestroyWindow(b.h);
-    bridge::run([] { filter_host::stop(); view::close(); });
+    bridge::run([] { filter_host::stop(); view::close(); frame::close(); });
     DestroyWindow(dev);
     UnregisterClassW(c.lpszClassName, g_module);
     UnregisterClassW(d.lpszClassName, g_module);

@@ -40,4 +40,31 @@ bool stamp_visible() {
     return true;
 }
 
+// SAI2's own "canvas size" with the numbers already filled in.
+struct Change { int head[4] = {}, a[2] = {}, kind = 8, x = 0, y = 0, b[3] = {}; };
+static_assert(sizeof(Change) == 0x30, "layout");
+
+bool canvas_size(int* w, int* h) {
+    void* doc = sai::at<void*>(sai::host->filters.doc);
+    if (!doc) return false;
+    *w = in<int>(doc, 0xd94);
+    *h = in<int>(doc, 0xd98);
+    return *w > 0 && *h > 0;
+}
+
+bool resize_canvas(int x, int y, int w, int h) {
+    int old_w, old_h;
+    if (!ready() || w < 1 || h < 1 || !canvas_size(&old_w, &old_h)) return false;
+    void* doc = sai::at<void*>(sai::host->filters.doc);
+    Change c;
+    c.head[0] = in<int>(doc, 0x8c0);
+    c.head[1] = w;
+    c.head[2] = h;
+    c.head[3] = in<int>(doc, 0x8cc);
+    c.x = -x;
+    c.y = -y;
+    call<void(void*, Change*)>(at().reshape)(doc, &c);
+    return true;
+}
+
 }  // namespace edits

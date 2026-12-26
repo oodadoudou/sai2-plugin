@@ -15,7 +15,8 @@ switch ($What) {
         & $zig c++ @common -o "$root\build\filter_test.exe" "$root\tests\filter_test.cpp" "$root\src\core\filters.cpp" "$root\src\core\color.cpp"; if ($LASTEXITCODE) { exit 1 }
         & $zig c++ @common -o "$root\build\area_test.exe" "$root\tests\area_test.cpp" "$root\src\core\area.cpp" "$root\src\core\filters.cpp" "$root\src\core\liquify.cpp"; if ($LASTEXITCODE) { exit 1 }
         & $zig c++ @common -o "$root\build\liquify_test.exe" "$root\tests\liquify_test.cpp" "$root\src\core\liquify.cpp"; if ($LASTEXITCODE) { exit 1 }
-        $bad = 0; foreach ($t in 'core_test', 'color_test', 'filter_test', 'area_test', 'liquify_test') { & "$root\build\$t.exe"; $bad += $LASTEXITCODE }; exit $bad
+        & $zig c++ @common -o "$root\build\frame_test.exe" "$root\tests\frame_test.cpp"; if ($LASTEXITCODE) { exit 1 }
+        $bad = 0; foreach ($t in 'core_test', 'color_test', 'filter_test', 'area_test', 'liquify_test', 'frame_test') { & "$root\build\$t.exe"; $bad += $LASTEXITCODE }; exit $bad
     }
     'dev' { if (-not $Out) { $Out = "$root\build\dev.dll" }; & $zig c++ @common -DPLUGIN_DEV -shared -o $Out @src @libs }
     'demo' { & $zig c++ @common -DPANEL_DEMO -municode -o "$root\build\panel_demo.exe" "$root\tests\panel_demo.cpp" "$root\src\panel.cpp" "$root\src\store.cpp" "$root\src\core\theme.cpp" @libs }
