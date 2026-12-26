@@ -1,4 +1,6 @@
 #include "edits.h"
+#include <string.h>
+#include <algorithm>
 #include "sai.h"
 
 namespace edits {
@@ -27,6 +29,52 @@ void stamp(void* task) {
     }
     for (uintptr_t f : at().finish) call<void(void*)>(f)(doc);
 }
+
+const wchar_t* fresh_name;
+const uint16_t* fresh;
+int fresh_w, fresh_h;
+bool written;
+// The same steps, but the pixels are the plugin's: tile by tile, as SAI2's own merging writes them.
+void put(void* task) {
+    void* doc = in<void*>(task, 0x60);
+    call<void(void*)>(at().settle)(doc);
+    call<void(void*, int, bool)>(at().step)(doc, 0x1a, true);
+    call<void(void*, const wchar_t*)>(at().step_name)(doc, fresh_name);
+    NewLayer n;
+    n.area = in<RECT>(doc, 0x20);
+    RECT area = n.area;
+    if (void* layer = call<void*(void*, NewLayer*)>(at().add_layer)(doc, &n)) {
+        const sai::Live& l = sai::host->live;
+        call<void(void*, void*, int, int)>(l.note_name)(doc, layer, 1, 0x18);
+        call<int(void*, const wchar_t*, int)>(l.set_name)(layer, fresh_name, 0);
+        call<void(void*, void*, int, int)>(l.note_name)(doc, layer, 1, 0x19);
+        call<void(void*, void*)>(at().make_current)(doc, layer);
+        void* change = call<void*(void*, void*, int)>(at().change)(doc, layer, 2);
+        void* image = in<void*>(layer, 0xf0);
+        void* pool = in<void*>(image, 0x80);
+        const int x0 = in<int>(image, 0x20), y0 = in<int>(image, 0x24), x1 = std::min(in<int>(image, 0x28), (fresh_w + 31) / 32), y1 = std::min(in<int>(image, 0x2c), (fresh_h + 31) / 32);
+        for (int ty = std::max(0, y0); ty < y1; ++ty) for (int tx = std::max(0, x0); tx < x1; ++tx) {
+            const int w = std::min(32, fresh_w - tx * 32), h = std::min(32, fresh_h - ty * 32);
+            const uint16_t* from = fresh + (size_t(ty) * 32 * size_t(fresh_w) + size_t(tx) * 32) * 4;
+            bool any = false;
+            for (int y = 0; y < h && !any; ++y) for (int x = 0; x < w; ++x) if (from[(size_t(y) * size_t(fresh_w) + size_t(x)) * 4 + 3]) { any = true; break; }
+            if (!any) continue;                 // stays empty
+            uint8_t* state = in<uint8_t**>(image, 0)[ty] + tx;
+            void** tile = in<void***>(image, 8)[ty] + tx;
+            *state = call<uint8_t(void**, uint64_t*, uint8_t, bool, uint64_t, void*, int)>(at().open_tile)(tile, in<uint64_t**>(image, 0x60)[ty] + tx, *state, true, 0, pool, 0);
+            auto* to = static_cast<uint16_t*>(*tile);
+            if (!to || !(*state & 1)) continue;
+            memset(to, 0, 8192);
+            for (int y = 0; y < h; ++y) memcpy(to + y * 128, from + size_t(y) * size_t(fresh_w) * 4, size_t(w) * 8);
+            *state = call<uint8_t(int, void*, uint8_t, void**)>(at().close_tile)(0, pool, *state, tile);
+        }
+        call<void(void*, void*, void*, RECT*)>(at().mark)(change, doc, layer, &area);
+        call<void(void*)>(at().finish[2])(doc);
+        call<void(void*, void*, void*)>(at().changed)(change, doc, layer);
+        written = true;
+    }
+    for (uintptr_t f : at().finish) call<void(void*)>(f)(doc);
+}
 }  // namespace
 
 bool ready() {
@@ -38,6 +86,16 @@ bool stamp_visible() {
     if (!ready()) return false;
     call<int(void (*)(void*), void*, void*)>(at().run)(stamp, sai::at<void*>(sai::host->filters.doc), nullptr);
     return true;
+}
+
+bool new_layer(const wchar_t* name, const std::vector<uint16_t>& px, int w, int h) {
+    int cw, ch;
+    if (!ready() || !canvas_size(&cw, &ch) || cw != w || ch != h || px.size() != size_t(w) * size_t(h) * 4) return false;
+    fresh_name = name; fresh = px.data(); fresh_w = w; fresh_h = h;
+    written = false;
+    call<int(void (*)(void*), void*, void*)>(at().run)(put, sai::at<void*>(sai::host->filters.doc), nullptr);
+    fresh = nullptr;
+    return written;
 }
 
 // SAI2's own "canvas size" with the numbers already filled in.

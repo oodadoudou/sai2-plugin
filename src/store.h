@@ -15,7 +15,7 @@ struct Settings {
 
 namespace store {
 std::wstring folder();                                   // created on first use; empty: not possible
-bool read_file(const std::wstring& path, std::string* out);
+bool read_file(const std::wstring& path, std::string* out, long long most = 1 << 20);        // bytes; larger ones are refused
 bool write_file(const std::wstring& path, const std::string& data);
 Settings load();
 bool save(const Settings& s);

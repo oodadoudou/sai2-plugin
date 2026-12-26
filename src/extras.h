@@ -10,5 +10,7 @@ win::Window& slice();           // the picture cut into pieces
 win::Window& mock();            // printed on a cup, a cushion ...
 win::Window& cards();           // in a ready-made setting: film, record, ticket ...
 win::Window& flipbook();        // layers as frames, with onion skin
+win::Window& sculpt();          // clay in three dimensions
+void sculpt_unload();
 void before_unload();           // development builds: threads and helpers end
 }  // namespace extras

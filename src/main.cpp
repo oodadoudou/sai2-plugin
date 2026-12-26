@@ -197,9 +197,9 @@ void more_menu(HWND from) {
     AppendMenuW(m, MF_STRING | (timelapse_ui::open() ? MF_CHECKED : 0), 2, tool_settings.reel_on ? L"缩时录像（正在录）" : L"缩时录像");
     AppendMenuW(m, MF_STRING | (brushes_ui::open() ? MF_CHECKED : 0), 3, L"笔刷管理（改名、分组、导入导出）");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    win::Window* const windows[] = {&extras::refs(), &extras::palette(), &extras::flipbook(), &extras::slice(), &extras::mock(), &extras::cards()};
-    static const wchar_t* const NAMES[] = {L"参考图", L"色卡（从图里取一套颜色）", L"动画和洋葱皮", L"切图导出", L"周边打样", L"展示图模板（胶片、唱片、车票）"};
-    for (int i = 0; i < 6; ++i) AppendMenuW(m, MF_STRING | (windows[i]->is_open() ? MF_CHECKED : 0), UINT_PTR(10 + i), NAMES[i]);
+    win::Window* const windows[] = {&extras::refs(), &extras::palette(), &extras::flipbook(), &extras::slice(), &extras::mock(), &extras::cards(), &extras::sculpt()};
+    static const wchar_t* const NAMES[] = {L"参考图", L"色卡（从图里取一套颜色）", L"动画和洋葱皮", L"切图导出", L"周边打样", L"展示图模板（胶片、唱片、车票）", L"3D（捏个大形，放进画布）"};
+    for (int i = 0; i < 7; ++i) AppendMenuW(m, MF_STRING | (windows[i]->is_open() ? MF_CHECKED : 0), UINT_PTR(10 + i), NAMES[i]);
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     HMENU pen = CreatePopupMenu();
     AppendMenuW(pen, MF_STRING | (tool_settings.pen_sound ? 0 : MF_CHECKED), 20, L"关");
@@ -219,7 +219,7 @@ void more_menu(HWND from) {
     if (c == 1) actions_ui::toggle();
     if (c == 2) timelapse_ui::toggle();
     if (c == 3) brushes_ui::toggle();
-    if (c >= 10 && c < 16) windows[c - 10]->toggle();
+    if (c >= 10 && c < 17) windows[c - 10]->toggle();
     if (c >= 20 && c < 33) {
         if (c == 20) tool_settings.pen_sound = false; else if (c < 30) { tool_settings.pen_sound = true; tool_settings.pen_kind = c - 21; } else tool_settings.pen_volume = loud[c - 30];
         store::save_tools(tool_settings);
@@ -341,7 +341,7 @@ LRESULT CALLBACK dev_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         const int what = *static_cast<const int*>(c->lpData);
         if (what == 50) { actions_ui::toggle(); return 1; }
         if (what == 48) { brushes_ui::toggle(); return 1; }
-        if (what >= 41000 && what < 41007) { win::Window* const w[] = {&extras::refs(), &extras::palette(), &extras::wall(), &extras::slice(), &extras::mock(), &extras::flipbook(), &extras::cards()}; w[what - 41000]->toggle(); return 1; }
+        if (what >= 41000 && what < 41008) { win::Window* const w[] = {&extras::refs(), &extras::palette(), &extras::wall(), &extras::slice(), &extras::mock(), &extras::flipbook(), &extras::cards(), &extras::sculpt()}; w[what - 41000]->toggle(); return 1; }
         if (what >= 41020 && what < 41030) { sound::set(what > 41020, what - 41021, 25); return 1; }
         if (what == 41030 || what == 41031) { PostMessageW(h, WM_APP + 77, WPARAM(what - 41030), 0); return 1; }
         if (what == 49) { timelapse_ui::toggle(); return 1; }       // windows belong to this thread
@@ -422,6 +422,7 @@ DWORD WINAPI worker(void*) {
     brushes_ui::close();
     win::Window::close_all();
     extras::before_unload();
+    extras::sculpt_unload();
     sound::stop();
     bridge::run(timelapse::stop);
     form::close();

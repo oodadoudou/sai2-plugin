@@ -61,11 +61,11 @@ std::wstring folder() {
     return f;
 }
 
-bool read_file(const std::wstring& path, std::string* out) {
+bool read_file(const std::wstring& path, std::string* out, long long most) {
     HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
     if (h == INVALID_HANDLE_VALUE) return false;
     LARGE_INTEGER n;
-    bool ok = GetFileSizeEx(h, &n) && n.QuadPart <= 1 << 20;
+    bool ok = GetFileSizeEx(h, &n) && n.QuadPart <= most;
     DWORD got = 0;
     if (ok) {
         out->resize(size_t(n.QuadPart));

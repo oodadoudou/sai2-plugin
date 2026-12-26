@@ -31,6 +31,8 @@ struct Edits {                          // the steps SAI2's layer commands are m
     uintptr_t flatten;                  // void(doc, Layer*, Change*, RECT*): writes what the canvas shows into the layer
     uintptr_t changed;                  // void(Change*, doc, Layer*)
     uintptr_t finish[5];                // void(doc), in this order: rebuild lists and redraw
+    uintptr_t open_tile, close_tile;    // uint8(void** tile, uint64_t* flat, uint8 state, bool write, uint64, pool, int level): room of its own for one tile; uint8(int level, pool, uint8 state, void** tile): done with it
+    uintptr_t mark;                     // void(Change*, doc, Layer*, const RECT*): this part of the layer was written
     uintptr_t reshape;                  // void(doc, Change*): UI thread; canvas size, image size, crop, turn
 };
 

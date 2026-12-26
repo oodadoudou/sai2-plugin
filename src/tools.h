@@ -20,7 +20,7 @@ struct ToolSettings {
     bool solo = true;           // only the layer the mouse is held on
     bool turn_frame = true;     // ` while dragging in a free transform
     RECT picker{}, gray{}, diary{}, actions{}, reels{}, brushes{};      // last place and size, empty: not opened yet
-    enum { REFS, PALETTE, WALL, SLICE, MOCK, FRAMES_, CARDS, SLOTS };
+    enum { REFS, PALETTE, WALL, SLICE, MOCK, FRAMES_, CARDS, SCULPT, SLOTS };
     RECT place[SLOTS]{};        // of the windows built on win.h
     bool pen_sound = false;     // a pencil on paper
     int pen_volume = 40, pen_kind = 0;

@@ -1,0 +1,675 @@
+#include "stage.h"
+#include <d3d11.h>
+#include <d3dcompiler.h>
+#include <dxgi1_3.h>
+#include <string.h>
+#include <algorithm>
+#include <mutex>
+#include <string>
+#include "store.h"
+
+namespace stage {
+using clay::V;
+
+// ---- the eye
+Camera::Camera(const clay::Look& l) {
+    const float x = l.turn[0], y = l.turn[1], z = l.turn[2], w = l.turn[3];
+    const float m[9] = {1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y), 2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x), 2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)};
+    memcpy(r, m, sizeof r);
+    half = 12 / std::max(12.0f, std::min(300.0f, l.lens));       // a film 24 high behind a lens so long
+    distance = std::max(1.35f / half + 0.6f, 1.75f);
+    half = half / std::max(0.05f, l.zoom);
+    this->x = l.x; this->y = l.y;
+}
+void Camera::ray(float u, float v, V* from, V* way) const {
+    *from = from_eye({0, 0, distance});
+    *way = clay::unit(from_eye({(u - x) * half, (v - y) * half, -1}));
+}
+static void times(const float* a, const float* b, float* out) {         // first b, then a
+    const float q[4] = {a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0], a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]};
+    const float l = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+    for (int i = 0; i < 4; ++i) out[i] = q[i] / l;
+}
+void turn(clay::Look* l, float dx, float dy) {          // dx turns it about its own upright line, dy tips it towards the eye
+    const float a[4] = {0, sinf(dx / 2), 0, cosf(dx / 2)}, b[4] = {sinf(dy / 2), 0, 0, cosf(dy / 2)};
+    float q[4];
+    times(l->turn, a, q);
+    times(b, q, l->turn);
+}
+void side(clay::Look* l, float yaw, float pitch) { l->turn[0] = l->turn[1] = l->turn[2] = 0; l->turn[3] = 1; turn(l, yaw, pitch); }
+
+// ---- the card
+namespace {
+const char SHADER[] = R"(
+cbuffer C : register(b0) {
+    float4x4 eye, clip, lamp;       // clay to eye, eye to screen, clay to the lamp's picture
+    float4 light;                   // towards it, from the eye
+    float4 back, ink;
+    float4 size;                    // of the target in samples, samples per pixel, how wide a line is in samples
+    float4 depth;                   // near, far, 1: with background, style
+};
+struct Vin { float3 p : P; float3 n : N; float4 c : C; };
+struct Mid { float4 at : SV_Position; float3 n : N; float3 e : E; float3 l : L; float3 c : C; };
+Mid vs(Vin i) {
+    Mid o;
+    float4 e = mul(eye, float4(i.p, 1));
+    o.at = mul(clip, e); o.n = mul((float3x3)eye, i.n); o.e = e.xyz; o.c = i.c.rgb;
+    float4 l = mul(lamp, float4(i.p + i.n * 0.006, 1));
+    o.l = l.xyz;
+    return o;
+}
+float4 vs_lamp(float3 p : P) : SV_Position { return mul(lamp, float4(p, 1)); }
+struct Out { float4 c : SV_Target0; float4 n : SV_Target1; };
+Texture2D shade : register(t0);
+SamplerComparisonState cmp : register(s0);
+Out ps(Mid i) {
+    Out o;
+    float3 n = normalize(i.n);
+    float2 uv = i.l.xy * float2(0.5, -0.5) + 0.5;
+    float lit = 0;
+    [unroll] for (int y = -2; y <= 2; ++y) [unroll] for (int x = -2; x <= 2; ++x) lit += shade.SampleCmpLevelZero(cmp, uv + float2(x, y) * (1.1 / 2048), i.l.z - 0.002);
+    o.c = float4(i.c, lit / 25);
+    o.n = float4(n, -i.e.z);
+    return o;
+}
+float4 vs_all(uint i : SV_VertexID) : SV_Position { return float4(i == 1 ? 3 : -1, i == 2 ? -3 : 1, 0, 1); }
+Texture2D<float4> paint : register(t1);
+Texture2D<float4> form : register(t2);
+float3 lin(float3 c) { return pow(max(c, 0), 2.2); }
+float4 look(int2 p) { return form.Load(int3(clamp(p, 0, (int2)size.xy - 1), 0)); }
+// How much more it turns on one side of p than on the other. Bends less than r wide are 0 in their middle.
+float bend(int2 p, int2 r, float d) {
+    const float4 a = look(p - r), m = look(p), b = look(p + r);
+    if (a.w <= 0 || m.w <= 0 || b.w <= 0 || abs(a.w + b.w - 2 * m.w) > d) return 9;
+    return acos(clamp(dot(a.xyz, m.xyz), -1, 1)) - acos(clamp(dot(b.xyz, m.xyz), -1, 1));
+}
+// 1 where the shape ends, lies before something, or bends sharply.
+float edge(int2 p, float4 m) {
+    const int w = max(1, (int)(size.w + 0.5));
+    const int2 D[2] = {int2(1, 0), int2(0, 1)};
+    const int r = max(3, (int)(ink.w / m.w));       // as wide on the clay wherever it is
+    float e = 0;
+    [unroll] for (int j = 0; j < 2; ++j) {
+        // Only the side that is in front draws, so that a line has one width; and only where the depth jumps, not where a slope is seen from low.
+        float4 a = look(p + D[j] * w), b = look(p - D[j] * w);
+        if (a.w <= 0) a.w = 1e6;
+        if (b.w <= 0) b.w = 1e6;
+        if (max(a.w, b.w) - m.w - max(m.w - min(a.w, b.w), 0) * 1.5 > 0.035) e = 1;
+        const float4 u = look(p - D[j] * r), v = look(p + D[j] * r);
+        if (u.w <= 0 || v.w <= 0 || dot(u.xyz, v.xyz) > 0.6) continue;
+        const float open = j ? u.y - v.y : v.x - u.x;       // a ridge, not a valley (down the picture y goes the other way)
+        if (open < 0.5) continue;
+        const int2 h = D[j] * max(1, r / 2);
+        const float f0 = bend(p - h, D[j] * r, 0.06), f = bend(p, D[j] * r, 0.06), f1 = bend(p + h, D[j] * r, 0.06);
+        if (f0 > 8 || f1 > 8 || f > 8 || f0 * f1 >= 0 || abs(f0 - f1) < 0.45) continue;
+        if (abs(f) <= abs(f0 - f1) / (2 * (r / 2)) * w * 0.5) e = 1;
+    }
+    // Valleys: the narrower the darker, like a pen pressed into them.
+    const int q = max(w, (int)(r * 0.3));
+    const float4 a = look(p - int2(q, 0)), b = look(p + int2(q, 0)), c = look(p - int2(0, q)), d = look(p + int2(0, q));
+    if (a.w > 0 && b.w > 0 && c.w > 0 && d.w > 0 && max(abs(a.w - b.w), abs(c.w - d.w)) < 0.05) e = max(e, smoothstep(0.48, 0.72, a.x - b.x + d.y - c.y));
+    return e;
+}
+float4 one(int2 p) {
+    const float4 c = paint.Load(int3(p, 0)), m = form.Load(int3(p, 0));
+    const int style = (int)(depth.w + 0.5);
+    float4 o = float4(0, 0, 0, 0);
+    if (m.w > 0) {
+        const float3 n = m.xyz, l = light.xyz;
+        const float up = dot(n, l);
+        const float key = saturate(up) * c.a;
+        const float3 base = style == 0 ? float3(0.60, 0.585, 0.565) : lin(c.rgb);
+        const float sky = 0.5 + 0.5 * n.y;
+        float3 k = base * (key * float3(1.05, 1.00, 0.94) * 0.95 + lerp(float3(0.13, 0.125, 0.13), float3(0.26, 0.28, 0.32), sky));
+        const float rim = pow(1 - saturate(n.z), 3);
+        k += rim * 0.10 * float3(0.8, 0.9, 1.0) * (0.4 + 0.6 * sky);
+        const float3 h = normalize(l + float3(0, 0, 1));
+        k += pow(saturate(dot(n, h)), 28) * 0.10 * c.a * step(0, up);
+        o = float4(pow(saturate(k), 1 / 2.2), 1);
+        if (style == 1) { const float e = edge(p, m); o = float4(ink.rgb * e, e); }
+    }
+    if (depth.z > 0.5) o = float4(o.rgb + (style == 1 ? (m.w > 0 ? float3(0.965, 0.96, 0.95) : back.rgb) : back.rgb) * (1 - o.a), 1);
+    return o;
+}
+float4 ps_all(float4 at : SV_Position) : SV_Target {
+    const int s = (int)size.z;
+    const int2 p = (int2)at.xy * s;
+    float4 o = 0;
+    [loop] for (int y = 0; y < s; ++y) [loop] for (int x = 0; x < s; ++x) o += one(p + int2(x, y));
+    return o / (s * s);
+}
+struct Lin { float2 p : P; float4 c : C; };
+struct Lmid { float4 at : SV_Position; float4 c : C; };
+Lmid vs_line(Lin i) { Lmid o; o.at = float4(i.p, 0, 1); o.c = i.c; return o; }
+float4 ps_line(Lmid i) : SV_Target { return i.c; }
+)";
+struct Consts { float eye[16], clip[16], lamp[16], light[4], back[4], ink[4], size[4], depth[4]; };
+struct Vertex { V p, n; uint32_t c; };
+template <class T> void drop(T*& p) { if (p) p->Release(); p = nullptr; }
+constexpr int SHADE = 2048;
+}  // namespace
+
+struct Stage::Inner {
+    HWND window = nullptr;
+    std::mutex lock;
+    HANDLE wake = CreateEventW(nullptr, FALSE, FALSE, nullptr), ready = CreateEventW(nullptr, TRUE, FALSE, nullptr), taken = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    bool good = false, dead = false, quit = false;
+    wchar_t name[128] = {};
+    // left by the window
+    bool want = false;
+    View view;
+    int w = 0, h = 0;
+    bool whole = false;
+    std::vector<Vertex> all;
+    std::vector<uint32_t> tri;
+    struct Part { uint32_t from; std::vector<Vertex> v; };
+    std::vector<Part> parts;
+    struct Shot { View view; int w, h, pw, ph; RECT part; std::vector<uint16_t> px; bool done = false, ok = false; } *shot = nullptr;
+
+    // the thread's own
+    ID3D11Device* dev = nullptr;
+    ID3D11DeviceContext* c = nullptr;
+    IDXGISwapChain1* chain = nullptr;
+    ID3D11RenderTargetView* screen = nullptr;
+    int cw = 0, ch = 0;
+    ID3D11Buffer *points = nullptr, *faces = nullptr, *consts = nullptr, *lines = nullptr;
+    UINT corners = 0, count = 0;
+    ID3D11VertexShader *vs = nullptr, *vs_lamp = nullptr, *vs_all = nullptr, *vs_line = nullptr;
+    ID3D11PixelShader *ps = nullptr, *ps_all = nullptr, *ps_line = nullptr;
+    ID3D11InputLayout *layout = nullptr, *line_layout = nullptr;
+    ID3D11Texture2D *shade = nullptr, *paint = nullptr, *form = nullptr, *deep = nullptr;
+    ID3D11DepthStencilView *shade_d = nullptr, *deep_d = nullptr;
+    ID3D11ShaderResourceView *shade_r = nullptr, *paint_r = nullptr, *form_r = nullptr;
+    ID3D11RenderTargetView *paint_t = nullptr, *form_t = nullptr;
+    int gw = 0, gh = 0;
+    ID3D11SamplerState* cmp = nullptr;
+    ID3D11RasterizerState *solid = nullptr, *both = nullptr;
+    ID3D11DepthStencilState *test = nullptr, *none = nullptr;
+    ID3D11BlendState* over = nullptr;
+    int fine = 2;                   // samples per pixel and direction
+    float reach = 1.3f;             // how far the clay goes from the middle: the lamp's picture must hold it
+
+    ~Inner() { CloseHandle(wake); CloseHandle(ready); CloseHandle(taken); }
+    bool begin();
+    void finish();
+    bool targets(int w, int h);
+    bool resize(int w, int h);
+    void take();
+    void consts_for(const View& v, int w, int h, const RECT& part, int pw, int ph, int samples, bool back, const RECT& tile, Consts* k);
+    void draw(const Consts& k, ID3D11RenderTargetView* to, int w, int h);
+    void overlay(const View& v, int w, int h);
+    bool shoot(Shot& s);
+    void run();
+    static DWORD WINAPI start(void* p) { static_cast<Inner*>(p)->run(); return 0; }
+};
+
+bool Stage::Inner::begin() {
+    HMODULE d3d = LoadLibraryExW(L"d3d11.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32), comp = LoadLibraryExW(L"d3dcompiler_47.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    const auto create = d3d ? reinterpret_cast<PFN_D3D11_CREATE_DEVICE>(reinterpret_cast<void*>(GetProcAddress(d3d, "D3D11CreateDevice"))) : nullptr;
+    const auto compile = comp ? reinterpret_cast<pD3DCompile>(reinterpret_cast<void*>(GetProcAddress(comp, "D3DCompile"))) : nullptr;
+    if (!create || !compile) return false;
+    const D3D_FEATURE_LEVEL level[] = {D3D_FEATURE_LEVEL_11_0};
+    wchar_t slow[8];
+    const bool only_slow = GetEnvironmentVariableW(L"SAI2_PLUGIN_WARP", slow, 8) > 0;      // for the tests
+    HRESULT r = only_slow ? E_FAIL : create(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, level, 1, D3D11_SDK_VERSION, &dev, nullptr, &c);
+    if (FAILED(r)) { r = create(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, level, 1, D3D11_SDK_VERSION, &dev, nullptr, &c); fine = 1; }
+    if (FAILED(r)) return false;
+    IDXGIDevice* gi = nullptr;
+    IDXGIAdapter* card = nullptr;
+    if (SUCCEEDED(dev->QueryInterface(IID_PPV_ARGS(&gi))) && SUCCEEDED(gi->GetAdapter(&card))) {
+        DXGI_ADAPTER_DESC d;
+        if (SUCCEEDED(card->GetDesc(&d))) wcsncpy(name, d.Description, 127);
+        IDXGIFactory2* f = nullptr;
+        if (window && SUCCEEDED(card->GetParent(IID_PPV_ARGS(&f)))) {
+            DXGI_SWAP_CHAIN_DESC1 s{};
+            s.Width = s.Height = 8;
+            s.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+            s.SampleDesc.Count = 1;
+            s.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+            s.BufferCount = 2;
+            s.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+            s.Scaling = DXGI_SCALING_NONE;
+            if (SUCCEEDED(f->CreateSwapChainForHwnd(dev, window, &s, nullptr, nullptr, &chain))) f->MakeWindowAssociation(window, DXGI_MWA_NO_WINDOW_CHANGES | DXGI_MWA_NO_ALT_ENTER);
+            f->Release();
+        }
+    }
+    drop(card); drop(gi);
+    if (window && !chain) return false;
+
+    auto build = [&](const char* entry, const char* model) {
+        ID3DBlob *b = nullptr, *bad = nullptr;
+        if (FAILED(compile(SHADER, sizeof SHADER - 1, nullptr, nullptr, nullptr, entry, model, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &b, &bad)) && bad) store::log(L"3D: %hs", static_cast<const char*>(bad->GetBufferPointer()));
+        drop(bad);
+        return b;
+    };
+    bool ok = true;
+    auto vertex = [&](const char* e, ID3D11VertexShader** s, const D3D11_INPUT_ELEMENT_DESC* d, UINT n, ID3D11InputLayout** l) {
+        ID3DBlob* b = build(e, "vs_5_0");
+        ok = ok && b && SUCCEEDED(dev->CreateVertexShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, s)) && (!l || SUCCEEDED(dev->CreateInputLayout(d, n, b->GetBufferPointer(), b->GetBufferSize(), l)));
+        drop(b);
+    };
+    auto pixel = [&](const char* e, ID3D11PixelShader** s) { ID3DBlob* b = build(e, "ps_5_0"); ok = ok && b && SUCCEEDED(dev->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, s)); drop(b); };
+    const D3D11_INPUT_ELEMENT_DESC v[] = {{"P", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0}, {"N", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0}, {"C", 0, DXGI_FORMAT_B8G8R8A8_UNORM, 0, 24, D3D11_INPUT_PER_VERTEX_DATA, 0}};
+    const D3D11_INPUT_ELEMENT_DESC q[] = {{"P", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0}, {"C", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 8, D3D11_INPUT_PER_VERTEX_DATA, 0}};
+    vertex("vs", &vs, v, 3, &layout);
+    vertex("vs_lamp", &vs_lamp, nullptr, 0, nullptr);
+    vertex("vs_all", &vs_all, nullptr, 0, nullptr);
+    vertex("vs_line", &vs_line, q, 2, &line_layout);
+    pixel("ps", &ps); pixel("ps_all", &ps_all); pixel("ps_line", &ps_line);
+
+    D3D11_BUFFER_DESC b{};
+    b.ByteWidth = sizeof(Consts); b.Usage = D3D11_USAGE_DEFAULT; b.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    ok = ok && SUCCEEDED(dev->CreateBuffer(&b, nullptr, &consts));
+    b.ByteWidth = 24 * 4096; b.Usage = D3D11_USAGE_DYNAMIC; b.BindFlags = D3D11_BIND_VERTEX_BUFFER; b.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    ok = ok && SUCCEEDED(dev->CreateBuffer(&b, nullptr, &lines));
+    D3D11_TEXTURE2D_DESC t{};
+    t.Width = t.Height = SHADE; t.MipLevels = t.ArraySize = 1; t.Format = DXGI_FORMAT_R32_TYPELESS; t.SampleDesc.Count = 1; t.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
+    ok = ok && SUCCEEDED(dev->CreateTexture2D(&t, nullptr, &shade));
+    D3D11_DEPTH_STENCIL_VIEW_DESC dv{};
+    dv.Format = DXGI_FORMAT_D32_FLOAT; dv.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+    D3D11_SHADER_RESOURCE_VIEW_DESC sv{};
+    sv.Format = DXGI_FORMAT_R32_FLOAT; sv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; sv.Texture2D.MipLevels = 1;
+    ok = ok && SUCCEEDED(dev->CreateDepthStencilView(shade, &dv, &shade_d)) && SUCCEEDED(dev->CreateShaderResourceView(shade, &sv, &shade_r));
+    D3D11_SAMPLER_DESC sd{};
+    sd.Filter = D3D11_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT; sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_BORDER; sd.ComparisonFunc = D3D11_COMPARISON_LESS_EQUAL;
+    for (float& e : sd.BorderColor) e = 1;
+    ok = ok && SUCCEEDED(dev->CreateSamplerState(&sd, &cmp));
+    D3D11_RASTERIZER_DESC rd{};
+    rd.FillMode = D3D11_FILL_SOLID; rd.CullMode = D3D11_CULL_NONE; rd.DepthClipEnable = TRUE; rd.FrontCounterClockwise = TRUE;
+    ok = ok && SUCCEEDED(dev->CreateRasterizerState(&rd, &both));
+    rd.CullMode = D3D11_CULL_BACK;
+    ok = ok && SUCCEEDED(dev->CreateRasterizerState(&rd, &solid));
+    D3D11_DEPTH_STENCIL_DESC dd{};
+    dd.DepthEnable = TRUE; dd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL; dd.DepthFunc = D3D11_COMPARISON_LESS;
+    ok = ok && SUCCEEDED(dev->CreateDepthStencilState(&dd, &test));
+    dd.DepthEnable = FALSE; dd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
+    ok = ok && SUCCEEDED(dev->CreateDepthStencilState(&dd, &none));
+    D3D11_BLEND_DESC bd{};
+    bd.RenderTarget[0] = {TRUE, D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_OP_ADD, D3D11_BLEND_ZERO, D3D11_BLEND_ONE, D3D11_BLEND_OP_ADD, D3D11_COLOR_WRITE_ENABLE_ALL};
+    ok = ok && SUCCEEDED(dev->CreateBlendState(&bd, &over));
+    return ok;
+}
+
+void Stage::Inner::finish() {
+    if (c) { c->ClearState(); c->Flush(); }
+    drop(screen); drop(chain);
+    drop(points); drop(faces); drop(consts); drop(lines);
+    drop(vs); drop(vs_lamp); drop(vs_all); drop(vs_line); drop(ps); drop(ps_all); drop(ps_line); drop(layout); drop(line_layout);
+    drop(shade_d); drop(deep_d); drop(shade_r); drop(paint_r); drop(form_r); drop(paint_t); drop(form_t);
+    drop(shade); drop(paint); drop(form); drop(deep);
+    drop(cmp); drop(solid); drop(both); drop(test); drop(none); drop(over);
+    if (c) { c->ClearState(); c->Flush(); }
+    drop(c); drop(dev);
+    // The system's libraries stay loaded: drivers do not like to be put out.
+}
+
+bool Stage::Inner::targets(int w, int h) {
+    if (w <= gw && h <= gh && deep_d) return true;
+    w = std::max(w, gw); h = std::max(h, gh);
+    drop(paint_t); drop(form_t); drop(paint_r); drop(form_r); drop(deep_d); drop(paint); drop(form); drop(deep);
+    gw = gh = 0;
+    D3D11_TEXTURE2D_DESC t{};
+    t.Width = UINT(w); t.Height = UINT(h); t.MipLevels = t.ArraySize = 1; t.SampleDesc.Count = 1; t.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    t.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    if (FAILED(dev->CreateTexture2D(&t, nullptr, &paint)) || FAILED(dev->CreateRenderTargetView(paint, nullptr, &paint_t)) || FAILED(dev->CreateShaderResourceView(paint, nullptr, &paint_r))) return false;
+    t.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+    if (FAILED(dev->CreateTexture2D(&t, nullptr, &form)) || FAILED(dev->CreateRenderTargetView(form, nullptr, &form_t)) || FAILED(dev->CreateShaderResourceView(form, nullptr, &form_r))) return false;
+    t.Format = DXGI_FORMAT_D32_FLOAT; t.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+    if (FAILED(dev->CreateTexture2D(&t, nullptr, &deep)) || FAILED(dev->CreateDepthStencilView(deep, nullptr, &deep_d))) return false;
+    gw = w; gh = h;
+    return true;
+}
+bool Stage::Inner::resize(int w, int h) {
+    if (w == cw && h == ch && screen) return true;
+    c->OMSetRenderTargets(0, nullptr, nullptr);
+    drop(screen);
+    c->Flush();
+    if (FAILED(chain->ResizeBuffers(0, UINT(w), UINT(h), DXGI_FORMAT_UNKNOWN, 0))) return false;
+    ID3D11Texture2D* t = nullptr;
+    if (FAILED(chain->GetBuffer(0, IID_PPV_ARGS(&t)))) return false;
+    const bool ok = SUCCEEDED(dev->CreateRenderTargetView(t, nullptr, &screen));
+    t->Release();
+    cw = w; ch = h;
+    return ok;
+}
+
+void Stage::Inner::take() {         // the lock is held
+    if (whole) {
+        whole = false;
+        parts.clear();
+        drop(points); drop(faces);
+        corners = count = 0;
+        D3D11_BUFFER_DESC b{};
+        D3D11_SUBRESOURCE_DATA d{};
+        b.ByteWidth = UINT(all.size() * sizeof(Vertex)); b.Usage = D3D11_USAGE_DEFAULT; b.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+        d.pSysMem = all.data();
+        if (b.ByteWidth && SUCCEEDED(dev->CreateBuffer(&b, &d, &points))) {
+            b.ByteWidth = UINT(tri.size() * 4); b.BindFlags = D3D11_BIND_INDEX_BUFFER;
+            d.pSysMem = tri.data();
+            if (SUCCEEDED(dev->CreateBuffer(&b, &d, &faces))) { corners = UINT(tri.size()); count = UINT(all.size()); }
+        }
+        reach = 0.5f;
+        for (const Vertex& v : all) reach = std::max(reach, clay::dot(v.p, v.p));
+        reach = sqrtf(reach) + 0.05f;
+        std::vector<Vertex>().swap(all);
+        std::vector<uint32_t>().swap(tri);
+    }
+    for (const Part& p : parts) {
+        if (!points || p.from + p.v.size() > count) continue;
+        for (const Vertex& v : p.v) if (clay::dot(v.p, v.p) > reach * reach) reach = clay::length(v.p) + 0.1f;
+        const D3D11_BOX box{UINT(p.from * sizeof(Vertex)), 0, 0, UINT((p.from + p.v.size()) * sizeof(Vertex)), 1, 1};
+        c->UpdateSubresource(points, 0, &box, p.v.data(), 0, 0);
+    }
+    parts.clear();
+}
+
+// w x h is the window the view was made for, `part` of it fills pw x ph, and `tile` of that is drawn now.
+void Stage::Inner::consts_for(const View& v, int w, int h, const RECT& part, int pw, int ph, int samples, bool back, const RECT& tile, Consts* k) {
+    memset(k, 0, sizeof *k);
+    const Camera e(v.look);
+    auto put = [](float* m, int row, int col, float f) { m[col * 4 + row] = f; };       // the card reads column after column
+    for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j) put(k->eye, i, j, e.r[i * 3 + j]);
+    put(k->eye, 2, 3, -e.distance);
+    put(k->eye, 3, 3, 1);
+    const float near_ = std::max(0.05f, e.distance - reach), far_ = e.distance + reach;
+    // Where a point of the eye's picture lies in the window, in pixels: middle + u * h / 2. Then into the tile, -1 .. 1.
+    const float s = float(pw) / float(part.right - part.left), scale = s * float(h) / 2 / e.half;
+    const float mx = (float(w) / 2 + e.x * float(h) / 2 - float(part.left)) * s - float(tile.left), my = (float(h) / 2 - e.y * float(h) / 2 - float(part.top)) * s - float(tile.top);
+    const float tw = float(tile.right - tile.left), th = float(tile.bottom - tile.top);
+    (void)ph;
+    put(k->clip, 0, 0, 2 * scale / tw);
+    put(k->clip, 0, 2, -(2 * mx / tw - 1));
+    put(k->clip, 1, 1, 2 * scale / th);
+    put(k->clip, 1, 2, -(1 - 2 * my / th));
+    put(k->clip, 2, 2, -far_ / (far_ - near_));
+    put(k->clip, 2, 3, -far_ * near_ / (far_ - near_));
+    put(k->clip, 3, 2, -1);
+    const V l = clay::unit({v.look.light[0], v.look.light[1], v.look.light[2]});
+    const V z = e.from_eye(l), x = clay::unit(clay::cross(fabsf(z.y) < 0.9f ? V{0, 1, 0} : V{1, 0, 0}, z)), y = clay::cross(z, x);
+    const V rows[2] = {x, y};
+    for (int i = 0; i < 2; ++i) { put(k->lamp, i, 0, rows[i].x / reach); put(k->lamp, i, 1, rows[i].y / reach); put(k->lamp, i, 2, rows[i].z / reach); }
+    put(k->lamp, 2, 0, -z.x / (2 * reach)); put(k->lamp, 2, 1, -z.y / (2 * reach)); put(k->lamp, 2, 2, -z.z / (2 * reach)); put(k->lamp, 2, 3, 0.5f);
+    put(k->lamp, 3, 3, 1);
+    k->light[0] = l.x; k->light[1] = l.y; k->light[2] = l.z;
+    for (int i = 0; i < 3; ++i) { k->back[i] = float(v.back >> (16 - 8 * i) & 255) / 255; k->ink[i] = float(v.line >> (16 - 8 * i) & 255) / 255; }
+    k->ink[3] = 0.045f * scale * float(samples);
+    k->size[0] = tw * float(samples); k->size[1] = th * float(samples); k->size[2] = float(samples);
+    k->size[3] = std::max(1.0f, float(ph) / 900.0f * 1.3f) * float(samples) / 1.0f;
+    k->depth[0] = near_; k->depth[1] = far_; k->depth[2] = back; k->depth[3] = float(v.style);
+}
+
+void Stage::Inner::draw(const Consts& k, ID3D11RenderTargetView* to, int w, int h) {
+    const int sw = int(k.size[0]), sh = int(k.size[1]);
+    if (!targets(sw, sh)) return;
+    c->UpdateSubresource(consts, 0, nullptr, &k, 0, 0);
+    c->VSSetConstantBuffers(0, 1, &consts);
+    c->PSSetConstantBuffers(0, 1, &consts);
+    ID3D11ShaderResourceView* off[3] = {};
+    c->PSSetShaderResources(0, 3, off);
+    const UINT stride = sizeof(Vertex), at = 0;
+    if (points && faces) { c->IASetVertexBuffers(0, 1, &points, &stride, &at); c->IASetIndexBuffer(faces, DXGI_FORMAT_R32_UINT, 0); }
+    c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    c->IASetInputLayout(layout);
+    c->OMSetBlendState(nullptr, nullptr, 0xffffffff);
+    c->OMSetDepthStencilState(test, 0);
+    // What the lamp sees.
+    D3D11_VIEWPORT port{0, 0, SHADE, SHADE, 0, 1};
+    c->RSSetViewports(1, &port);
+    c->RSSetState(both);
+    c->OMSetRenderTargets(0, nullptr, shade_d);
+    c->ClearDepthStencilView(shade_d, D3D11_CLEAR_DEPTH, 1, 0);
+    c->VSSetShader(vs_lamp, nullptr, 0);
+    c->PSSetShader(nullptr, nullptr, 0);
+    if (corners) c->DrawIndexed(corners, 0, 0);
+    // What the eye sees.
+    port = {0, 0, float(sw), float(sh), 0, 1};
+    c->RSSetViewports(1, &port);
+    c->RSSetState(solid);
+    ID3D11RenderTargetView* two[2] = {paint_t, form_t};
+    c->OMSetRenderTargets(2, two, deep_d);
+    const float zero[4] = {};
+    c->ClearRenderTargetView(paint_t, zero);
+    c->ClearRenderTargetView(form_t, zero);
+    c->ClearDepthStencilView(deep_d, D3D11_CLEAR_DEPTH, 1, 0);
+    c->VSSetShader(vs, nullptr, 0);
+    c->PSSetShader(ps, nullptr, 0);
+    c->PSSetShaderResources(0, 1, &shade_r);
+    c->PSSetSamplers(0, 1, &cmp);
+    if (corners) c->DrawIndexed(corners, 0, 0);
+    // Light and lines, several samples to a pixel.
+    port = {0, 0, float(w), float(h), 0, 1};
+    c->RSSetViewports(1, &port);
+    c->RSSetState(both);
+    c->OMSetRenderTargets(1, &to, nullptr);
+    c->OMSetDepthStencilState(none, 0);
+    c->IASetInputLayout(nullptr);
+    c->VSSetShader(vs_all, nullptr, 0);
+    c->PSSetShader(ps_all, nullptr, 0);
+    ID3D11ShaderResourceView* in[3] = {nullptr, paint_r, form_r};
+    c->PSSetShaderResources(0, 3, in);
+    c->Draw(3, 0);
+    c->PSSetShaderResources(0, 3, off);
+}
+
+void Stage::Inner::overlay(const View& v, int w, int h) {
+    struct P { float x, y, c[4]; };
+    std::vector<P> p;
+    const float W = float(w), H = float(h);
+    const Camera e(v.look);
+    auto where = [&](V q, float* x, float* y) { const V o = e.to_eye(q); const float d = e.distance - o.z; *x = W / 2 + (o.x / d / e.half + e.x) * H / 2; *y = H / 2 - (o.y / d / e.half + e.y) * H / 2; return d > 0.05f; };
+    auto line = [&](float x0, float y0, float x1, float y1, float wide, uint32_t col, float a) {
+        const float dx = x1 - x0, dy = y1 - y0, l = sqrtf(dx * dx + dy * dy);
+        if (l < 1e-3f || p.size() > 4000) return;
+        const float nx = -dy / l * wide / 2, ny = dx / l * wide / 2;
+        const float q[6][2] = {{x0 + nx, y0 + ny}, {x1 + nx, y1 + ny}, {x1 - nx, y1 - ny}, {x0 + nx, y0 + ny}, {x1 - nx, y1 - ny}, {x0 - nx, y0 - ny}};
+        for (const auto& o : q) p.push_back({o[0] / W * 2 - 1, 1 - o[1] / H * 2, {float(col >> 16 & 255) / 255, float(col >> 8 & 255) / 255, float(col & 255) / 255, a}});
+    };
+    if (v.frame.right > v.frame.left) {         // outside the canvas it is darker
+        const float l = float(v.frame.left), t = float(v.frame.top), r = float(v.frame.right), b = float(v.frame.bottom);
+        const bool light = (v.back >> 8 & 255) > 128;
+        const uint32_t veil = v.back, rim = light ? 0x000000 : 0xffffff;
+        line(0, t / 2, W, t / 2, t, veil, 0.6f); line(0, (b + H) / 2, W, (b + H) / 2, H - b, veil, 0.6f);
+        line(l / 2, t, l / 2, b, l, veil, 0.6f); line((r + W) / 2, t, (r + W) / 2, b, W - r, veil, 0.6f);
+        line(l, t, r, t, 1, rim, 0.45f); line(l, b, r, b, 1, rim, 0.45f); line(l, t, l, b, 1, rim, 0.45f); line(r, t, r, b, 1, rim, 0.45f);
+    }
+    if (v.ring) for (int o = 0; o <= int(v.mirror); ++o) {
+        V at = v.at, n = v.normal;
+        if (o) { at.x = -at.x; n.x = -n.x; }
+        const V a = clay::unit(clay::cross(fabsf(n.y) < 0.9f ? V{0, 1, 0} : V{1, 0, 0}, n)), b = clay::cross(n, a);
+        float px = 0, py = 0;
+        bool had = false;
+        const int N = 56;
+        for (int i = 0; i <= N; ++i) {
+            const float t = float(i) * 6.2831853f / N;
+            float x, y;
+            const bool ok = where(at + (a * cosf(t) + b * sinf(t)) * v.radius, &x, &y);
+            if (ok && had) { line(px, py, x, y, 3.2f, 0x000000, o ? 0.18f : 0.4f); line(px, py, x, y, 1.4f, 0xffffff, o ? 0.4f : 0.95f); }
+            px = x; py = y; had = ok;
+        }
+    }
+    if (v.lamp) {           // a small ball in the corner of the frame that shows the light
+        const bool framed = v.frame.right > v.frame.left;
+        const float r = std::max(26.0f, H / 18), cx = (framed ? float(v.frame.right) : W) - r - 14, cy = (framed ? float(v.frame.top) : 0) + r + 14;
+        const V l = clay::unit({v.look.light[0], v.look.light[1], v.look.light[2]});
+        for (int i = 0; i < 40; ++i) { const float a = float(i) * 0.15708f, b = a + 0.15708f; line(cx + r * cosf(a), cy + r * sinf(a), cx + r * cosf(b), cy + r * sinf(b), 2, 0xffc850, 0.9f); }
+        const float x = cx + l.x * r, y = cy - l.y * r;
+        line(cx, cy, x, y, 2, 0xffc850, l.z >= 0 ? 0.9f : 0.35f);
+        line(x - 5, y, x + 5, y, 10, 0xffc850, l.z >= 0 ? 1.0f : 0.45f);
+    }
+    if (p.empty()) return;
+    D3D11_MAPPED_SUBRESOURCE m;
+    if (FAILED(c->Map(lines, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
+    memcpy(m.pData, p.data(), std::min<size_t>(p.size(), 4096) * sizeof(P));
+    c->Unmap(lines, 0);
+    const UINT stride = sizeof(P), at = 0;
+    c->IASetVertexBuffers(0, 1, &lines, &stride, &at);
+    c->IASetInputLayout(line_layout);
+    c->VSSetShader(vs_line, nullptr, 0);
+    c->PSSetShader(ps_line, nullptr, 0);
+    c->OMSetBlendState(over, nullptr, 0xffffffff);
+    c->Draw(UINT(std::min<size_t>(p.size(), 4096)), 0);
+}
+
+bool Stage::Inner::shoot(Shot& s) {
+    const int TILE = 512, RIM = 128, samples = 4;       // lines look a few pixels around themselves
+    ID3D11Texture2D *t = nullptr, *back = nullptr;
+    ID3D11RenderTargetView* v = nullptr;
+    D3D11_TEXTURE2D_DESC d{};
+    d.Width = d.Height = TILE + 2 * RIM; d.MipLevels = d.ArraySize = 1; d.SampleDesc.Count = 1; d.Format = DXGI_FORMAT_R16G16B16A16_UNORM; d.BindFlags = D3D11_BIND_RENDER_TARGET;
+    bool ok = SUCCEEDED(dev->CreateTexture2D(&d, nullptr, &t)) && SUCCEEDED(dev->CreateRenderTargetView(t, nullptr, &v));
+    d.BindFlags = 0; d.Usage = D3D11_USAGE_STAGING; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    ok = ok && SUCCEEDED(dev->CreateTexture2D(&d, nullptr, &back));
+    if (ok) s.px.assign(size_t(s.pw) * size_t(s.ph) * 4, 0);
+    for (int y = 0; ok && y < s.ph; y += TILE) for (int x = 0; ok && x < s.pw; x += TILE) {
+        const RECT tile{x - RIM, y - RIM, x + TILE + RIM, y + TILE + RIM};
+        Consts k;
+        consts_for(s.view, s.w, s.h, s.part, s.pw, s.ph, samples, false, tile, &k);
+        draw(k, v, TILE + 2 * RIM, TILE + 2 * RIM);
+        c->OMSetRenderTargets(0, nullptr, nullptr);
+        c->CopyResource(back, t);
+        D3D11_MAPPED_SUBRESOURCE m;
+        if (FAILED(c->Map(back, 0, D3D11_MAP_READ, 0, &m))) { ok = false; break; }
+        const int w = std::min(TILE, s.pw - x), h = std::min(TILE, s.ph - y);
+        for (int r = 0; r < h; ++r) {
+            const auto* from = reinterpret_cast<const uint16_t*>(static_cast<const char*>(m.pData) + size_t(r + RIM) * m.RowPitch) + RIM * 4;
+            uint16_t* to = &s.px[(size_t(y + r) * size_t(s.pw) + size_t(x)) * 4];
+            for (int i = 0; i < w; ++i, from += 4, to += 4) {
+                const uint32_t a = (uint32_t(from[3]) * 16384 + 32767) / 65535;
+                to[3] = uint16_t(a);
+                for (int q = 0; q < 3; ++q) to[q] = uint16_t(std::min(a, (uint32_t(from[2 - q]) * 16384 + 32767) / 65535));
+            }
+        }
+        c->Unmap(back, 0);
+    }
+    drop(v); drop(t); drop(back);
+    // The large targets are only for this.
+    drop(paint_t); drop(form_t); drop(paint_r); drop(form_r); drop(deep_d); drop(paint); drop(form); drop(deep);
+    gw = gh = 0;
+    return ok;
+}
+
+void Stage::Inner::run() {
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    good = begin();
+    SetEvent(ready);
+    while (good) {
+        WaitForSingleObject(wake, INFINITE);
+        View v;
+        int w_ = 0, h_ = 0;
+        bool go = false;
+        Shot* s;
+        {
+            std::lock_guard<std::mutex> hold(lock);
+            if (quit) break;
+            take();
+            s = shot;
+            shot = nullptr;
+            if (want) { go = true; want = false; v = view; w_ = w; h_ = h; }
+        }
+        if (s) { s->ok = shoot(*s); s->done = true; SetEvent(taken); }
+        if (go && chain && w_ > 0 && h_ > 0 && resize(w_, h_)) {
+            Consts k;
+            const RECT all_{0, 0, w_, h_};
+            consts_for(v, w_, h_, all_, w_, h_, fine, true, all_, &k);
+            draw(k, screen, w_, h_);
+            overlay(v, w_, h_);
+            chain->Present(1, 0);
+        }
+        if (FAILED(dev->GetDeviceRemovedReason())) { std::lock_guard<std::mutex> hold(lock); dead = true; break; }
+    }
+    {
+        std::lock_guard<std::mutex> hold(lock);
+        if (shot) { shot->done = true; shot = nullptr; }
+        if (!quit) dead = true;
+    }
+    SetEvent(taken);
+    finish();
+    CoUninitialize();
+}
+
+bool Stage::open(HWND window) {
+    if (thread) return true;
+    in = new Inner;
+    in->window = window;
+    thread = CreateThread(nullptr, 0, Inner::start, in, 0, nullptr);
+    if (thread) while (MsgWaitForMultipleObjects(1, &in->ready, FALSE, 15000, QS_SENDMESSAGE) == WAIT_OBJECT_0 + 1) { MSG m; PeekMessageW(&m, nullptr, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE); }
+    if (!thread || !in->good) { close(); return false; }
+    wcscpy(name, in->name);
+    return true;
+}
+void Stage::close() {
+    if (!in) return;
+    { std::lock_guard<std::mutex> hold(in->lock); in->quit = true; }
+    SetEvent(in->wake);
+    // The card may need a message of the window answered; one that hangs is left behind with what it holds.
+    bool over_ = !thread;
+    for (const ULONGLONG t = GetTickCount64(); !over_ && GetTickCount64() - t < 5000;) {
+        const DWORD r = MsgWaitForMultipleObjects(1, &thread, FALSE, 200, QS_SENDMESSAGE);
+        if (r == WAIT_OBJECT_0) over_ = true;
+        else { MSG m; PeekMessageW(&m, nullptr, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE); }
+    }
+    if (thread) CloseHandle(thread);
+    if (over_) delete in; else store::log(L"3D: the graphics card does not answer");
+    thread = nullptr;
+    in = nullptr;
+}
+bool Stage::lost() { if (!in) return false; std::lock_guard<std::mutex> hold(in->lock); return in->dead; }
+void Stage::show(const View& v, int w, int h) {
+    if (!in) return;
+    { std::lock_guard<std::mutex> hold(in->lock); in->view = v; in->w = w; in->h = h; in->want = true; }
+    SetEvent(in->wake);
+}
+void Stage::update(clay::Work& w) {
+    if (!in) return;
+    const clay::Mesh& m = w.m;
+    auto one = [&](size_t i) { return Vertex{m.p[i], m.n[i], m.color[i] | 0xff000000}; };
+    std::vector<Vertex> v;
+    if (w.all_stale) {
+        v.resize(m.p.size());
+        for (size_t i = 0; i < v.size(); ++i) v[i] = one(i);
+        std::lock_guard<std::mutex> hold(in->lock);
+        in->all.swap(v);
+        in->tri = m.tri;
+        in->parts.clear();
+        in->whole = true;
+    } else {
+        std::vector<Inner::Part> parts;
+        for (size_t g = 0; g < w.stale.size(); ++g) {
+            if (!w.stale[g]) continue;
+            size_t e = g;
+            while (e + 1 < w.stale.size() && w.stale[e + 1]) ++e;
+            Inner::Part p;
+            p.from = uint32_t(g * clay::Mesh::GROUP);
+            const size_t end = std::min(m.p.size(), (e + 1) * clay::Mesh::GROUP);
+            p.v.reserve(end - p.from);
+            for (size_t i = p.from; i < end; ++i) p.v.push_back(one(i));
+            parts.push_back(std::move(p));
+            g = e;
+        }
+        if (parts.empty()) return;
+        std::lock_guard<std::mutex> hold(in->lock);
+        if (in->whole) for (const auto& p : parts) std::copy(p.v.begin(), p.v.end(), in->all.begin() + p.from);     // not taken yet
+        else for (auto& p : parts) in->parts.push_back(std::move(p));
+    }
+    w.all_stale = false;
+    std::fill(w.stale.begin(), w.stale.end(), uint8_t(0));
+    if (w.stale.size() != m.near_.size()) w.stale.assign(m.near_.size(), 0);
+}
+bool Stage::picture(const View& v, int w, int h, const RECT& part, int pw, int ph, std::vector<uint16_t>* px) {
+    if (!in || pw < 1 || ph < 1 || part.right <= part.left) return false;
+    Inner::Shot s{v, w, h, pw, ph, part, {}};
+    { std::lock_guard<std::mutex> hold(in->lock); if (in->dead) return false; in->shot = &s; }
+    ResetEvent(in->taken);
+    SetEvent(in->wake);
+    for (;;) {
+        const HANDLE both[2] = {in->taken, thread};
+        const DWORD r = MsgWaitForMultipleObjects(2, both, FALSE, INFINITE, QS_SENDMESSAGE);
+        if (r == WAIT_OBJECT_0 + 2) { MSG m; PeekMessageW(&m, nullptr, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE); continue; }
+        std::lock_guard<std::mutex> hold(in->lock);
+        if (s.done || r == WAIT_OBJECT_0 + 1) { in->shot = nullptr; break; }
+    }
+    if (!s.ok) return false;
+    *px = std::move(s.px);
+    return true;
+}
+}  // namespace stage
