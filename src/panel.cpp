@@ -495,6 +495,7 @@ void command(int id, int code) {
             AppendMenuW(habits, MF_STRING | (host.tools->snap_turn ? MF_CHECKED : 0), 10, L"旋转画布时按 Shift，每 22.5° 停一下");
             AppendMenuW(habits, MF_STRING | (host.tools->pick_unlocked ? MF_CHECKED : 0), 11, L"取色时跳过锁定的图层");
             AppendMenuW(habits, MF_STRING | (host.tools->erase_locked ? MF_CHECKED : 0), 12, L"锁定透明度时，橡皮和透明色也能擦掉");
+            AppendMenuW(habits, MF_STRING | (host.tools->turn_frame ? MF_CHECKED : 0), 13, L"自由变换时按住 ~ 拖动，只转选框");
             AppendMenuW(m, MF_POPUP, UINT_PTR(habits), L"画画习惯");
         }
         AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
@@ -514,6 +515,7 @@ void command(int id, int code) {
         if (c == 10) host.tools->snap_turn = !host.tools->snap_turn;
         if (c == 11) host.tools->pick_unlocked = !host.tools->pick_unlocked;
         if (c == 12) host.tools->erase_locked = !host.tools->erase_locked;
+        if (c == 13) host.tools->turn_frame = !host.tools->turn_frame;
         if (c >= 4) host.tools_changed();     // at once, not with 确定: no colours involved
         if (c == 3) ShellExecuteW(self, L"open", store::folder().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         break;

@@ -5,6 +5,7 @@
 #include <vector>
 #include "bridge.h"
 #include "sai.h"
+#include "tiles.h"
 #include "tools_ui.h"
 #include "view.h"
 
@@ -34,45 +35,18 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     return DefWindowProcW(h, m, w, l);
 }
 
-struct Tiles {
-    void* image;
-    const uint8_t** state;
-    const uint64_t** cell;
-    int x0, y0, x1, y1;
-    void (*unpack)(void*, const void*, int);
-};
-bool tiles_of(void* layer, Tiles* t) {
-    t->image = in<void*>(layer, 0xf0);
-    if (!t->image || in<int>(layer, 0x204) != 4) return false;
-    t->state = in<const uint8_t**>(t->image, 0);
-    t->cell = in<const uint64_t**>(t->image, 8);
-    t->x0 = in<int>(t->image, 0x20); t->y0 = in<int>(t->image, 0x24); t->x1 = in<int>(t->image, 0x28); t->y1 = in<int>(t->image, 0x2c);
-    t->unpack = in<uint8_t>(layer, 0x208) == 1 ? reinterpret_cast<void (*)(void*, const void*, int)>(in<uintptr_t>(in<void*>(layer, 0x18), 0x338)) : nullptr;
-    return in<uint8_t>(layer, 0x208) <= 1;
-}
-// One tile as b, g, r, alpha; false: empty.
-bool tile(const Tiles& t, int x, int y, uint16_t* out) {
-    const uint8_t s = t.state[y][x];
-    if (s & 1) { if (t.unpack) t.unpack(out, reinterpret_cast<const void*>(t.cell[y][x]), 1024); else memcpy(out, reinterpret_cast<const void*>(t.cell[y][x]), 8192); return true; }
-    if (!(s & 2) || !t.cell[y][x]) return false;
-    alignas(16) uint64_t flat[2] = {t.cell[y][x], 0}, px[2] = {};
-    if (t.unpack) t.unpack(px, flat, 1); else px[0] = flat[0];
-    for (int i = 0; i < 1024; ++i) memcpy(out + i * 4, px, 8);
-    return px[0] != 0;
-}
-
 // The painted part of the layer, shrunk to fit; false: nothing painted.
 bool make(void* layer, int most) {
-    Tiles t;
+    tiles::Image t;
     void* doc = view::doc();
-    if (!doc || !tiles_of(layer, &t)) return false;
+    if (!doc || !tiles::of(layer, &t)) return false;
     const RECT canvas = in<RECT>(doc, 0x20);
     alignas(16) uint16_t px[4096];
     RECT r = {LONG_MAX, LONG_MAX, LONG_MIN, LONG_MIN};
     for (int y = t.y0; y < t.y1; ++y) for (int x = t.x0; x < t.x1; ++x) {
         const RECT whole = {x * 32, y * 32, x * 32 + 32, y * 32 + 32};
         if (whole.left >= r.left && whole.top >= r.top && whole.right <= r.right && whole.bottom <= r.bottom) continue;     // cannot make it larger
-        if (!tile(t, x, y, px)) continue;
+        if (!tiles::read(t, x, y, px)) continue;
         for (int i = 0; i < 1024; ++i) if (px[i * 4 + 3] > 100) {
             const LONG a = whole.left + i % 32, b = whole.top + i / 32;
             r.left = min(r.left, a); r.top = min(r.top, b); r.right = max(r.right, a + 1); r.bottom = max(r.bottom, b + 1);
@@ -90,7 +64,7 @@ bool make(void* layer, int most) {
     for (int i = 0; i < w0; ++i) col[size_t(i)] = min(w - 1, int((i + 0.5) * k));
     for (int i = 0; i < h0; ++i) row[size_t(i)] = min(h - 1, int((i + 0.5) * k));
     for (int y = r.top >> 5; y <= (r.bottom - 1) >> 5; ++y) for (int x = r.left >> 5; x <= (r.right - 1) >> 5; ++x) {
-        if (x < t.x0 || y < t.y0 || x >= t.x1 || y >= t.y1 || !tile(t, x, y, px)) memset(px, 0, sizeof px);
+        if (x < t.x0 || y < t.y0 || x >= t.x1 || y >= t.y1 || !tiles::read(t, x, y, px)) memset(px, 0, sizeof px);
         for (int i = 0; i < 1024; ++i) {
             const int a = x * 32 + i % 32 - r.left, b = y * 32 + i / 32 - r.top;
             if (a < 0 || b < 0 || a >= w0 || b >= h0) continue;

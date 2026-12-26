@@ -44,6 +44,17 @@ struct Deep {                           // places inside SAI2's own tools
     uintptr_t keep_sites[2], stroke_keep;   // void(job): it is finished
 };
 
+// Free transform: the frame, and what SAI2 does with it.
+struct Box {
+    uintptr_t tool;                     // Tool*: the one that holds the transform; the brush in use while it is open
+    uintptr_t begin_slot, begin;        // void(view): a drag on the canvas begins
+    uintptr_t move_slot, move;          // void(view)
+    uintptr_t settle[3];                // void(shape) twice, void(copy, shape): after its corners changed
+    uintptr_t queue, redraw;            // void*; int(queue, view, tool, 0): paints it if something changed
+    uintptr_t push_site, push;          // void(list, step): one more step for undo inside the transform
+    uintptr_t restore_site, restore;    // int(step, frame): back to such a step
+};
+
 struct Host {
     const char* name;
     uint64_t text_fnv;                  // FNV-1a 64 of .text in the sai2.exe file
@@ -65,6 +76,7 @@ struct Host {
     Filters filters;
     Edits edits;
     Deep deep;
+    Box box;
 };
 extern const Host* host;                // null: unknown build, the plugin does nothing
 extern uintptr_t base;

@@ -156,6 +156,9 @@ void fake_keys(const int* four) {
     memcpy(fake_down, four, sizeof fake_down);
     if (fake_down[0]) fake(); else if (!fake_window) unfake();
 }
+bool key_down(int vk) { return fake_async(vk) < 0; }
+#else
+bool key_down(int vk) { return GetAsyncKeyState(vk) < 0; }
 #endif
 
 uint32_t draw_color() { return sai::at<volatile uint32_t>(sai::host->draw_color) & 0xffffff; }

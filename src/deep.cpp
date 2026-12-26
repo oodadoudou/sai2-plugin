@@ -1,7 +1,9 @@
 #include "deep.h"
 #include <windows.h>
 #include <atomic>
+#include "box.h"
 #include "bridge.h"
+#include "patch.h"
 #include "sai.h"
 #include "view.h"
 
@@ -12,50 +14,7 @@ const sai::Deep& at() { return sai::host->deep; }
 template <class F> F* call(uintptr_t rva) { return reinterpret_cast<F*>(sai::base + rva); }
 template <class T> T& in(void* p, int offset) { return *reinterpret_cast<T*>(static_cast<char*>(p) + offset); }
 
-// ---- putting ours in front of SAI2's ----
-char* island;           // jumps to our functions, near enough to SAI2 for its own short calls
-int jumps;
-struct Site { char* at; int32_t was; } sites[24];
-int used;
-void** slot;
 uint8_t* shift_turns[2];
-void* slot_was;
-
-bool write(void* to, const void* from, size_t n) {
-    DWORD old;
-    if (!VirtualProtect(to, n, PAGE_EXECUTE_READWRITE, &old)) return false;
-    if (n == 4) InterlockedExchange(static_cast<volatile LONG*>(to), *static_cast<const LONG*>(from)); else memcpy(to, from, n);
-    VirtualProtect(to, n, old, &old);
-    FlushInstructionCache(GetCurrentProcess(), to, n);
-    return true;
-}
-
-char* jump_to(void* ours) {
-    if (!island) {
-        for (uintptr_t a = (sai::base + 0x1000000) & ~uintptr_t(0xffff); !island && a < sai::base + 0x70000000; a += 0x10000)
-            island = static_cast<char*>(VirtualAlloc(reinterpret_cast<void*>(a), 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
-        if (!island) return nullptr;
-    }
-    char* j = island + 16 * jumps++;
-    const unsigned char code[6] = {0xff, 0x25, 0, 0, 0, 0};         // jmp [next 8 bytes]
-    memcpy(j, code, 6);
-    memcpy(j + 6, &ours, 8);
-    return j;
-}
-
-// Every one of these places must still call what it is known to call, or nothing is changed.
-bool redirect(const uintptr_t* places, int n, uintptr_t known, void* ours) {
-    for (int i = 0; i < n; ++i)
-        if (places[i] + 4 + uintptr_t(intptr_t(*reinterpret_cast<const int32_t*>(sai::base + places[i]))) != known) return false;
-    char* j = jump_to(ours);
-    if (!j) return false;
-    for (int i = 0; i < n; ++i) {
-        char* p = reinterpret_cast<char*>(sai::base + places[i]);
-        const int32_t was = *reinterpret_cast<int32_t*>(p), now = int32_t(j - (p + 4));
-        if (write(p, &now, 4)) sites[used++] = {p, was};
-    }
-    return true;
-}
 
 // ---- Shift while turning the view: steps of 22.5 degrees ----
 void turn(void* v) {
@@ -139,16 +98,15 @@ void start(const ToolSettings* settings) {
     timer = SetTimer(nullptr, 0, 250, watch);
     bridge::run([] {
         const sai::Deep& d = at();
-        slot = reinterpret_cast<void**>(sai::base + d.turn_slot);
-        if (*slot == reinterpret_cast<void*>(sai::base + d.turn)) { void* ours = reinterpret_cast<void*>(&turn); slot_was = *slot; write(slot, &ours, 8); } else slot = nullptr;
         // With Shift already down SAI2 would do nothing at all.
         const uint8_t five = 5;
-        for (int i = 0; i < 2 && slot; ++i) {
+        if (patch::slot(d.turn_slot, d.turn, &turn)) for (int i = 0; i < 2; ++i) {
             auto* keys = reinterpret_cast<uint8_t*>(sai::base + d.turn_keys[i]);
-            if (keys[0] == 5 && !keys[1] && write(keys + 1, &five, 1)) shift_turns[i] = keys + 1;
+            if (keys[0] == 5 && !keys[1] && patch::write(keys + 1, &five, 1)) shift_turns[i] = keys + 1;
         }
-        redirect(&d.pick_site, 1, d.pick, reinterpret_cast<void*>(&pick));
-        if (redirect(d.end_sites, 6, d.stroke_end, reinterpret_cast<void*>(&end)) && redirect(d.keep_sites, 2, d.stroke_keep, reinterpret_cast<void*>(&keep))) redirect(d.begin_sites, 2, d.stroke_begin, reinterpret_cast<void*>(&begin));
+        patch::redirect(&d.pick_site, 1, d.pick, &pick);
+        if (patch::redirect(d.end_sites, 6, d.stroke_end, &end) && patch::redirect(d.keep_sites, 2, d.stroke_keep, &keep)) patch::redirect(d.begin_sites, 2, d.stroke_begin, &begin);
+        box::start(on);
     });
 }
 
@@ -156,10 +114,9 @@ void stop() {
     KillTimer(nullptr, timer);
     bridge::run([] {
         const uint8_t none = 0;
-        if (slot) write(slot, &slot_was, 8);
-        for (uint8_t* p : shift_turns) if (p) write(p, &none, 1);
-        for (int i = 0; i < used; ++i) write(sites[i].at, &sites[i].was, 4);
-        lock_again();       // the few jumps stay: something could still be on its way through them
+        for (uint8_t* p : shift_turns) if (p) patch::write(p, &none, 1);
+        patch::undo_all();
+        lock_again();
     });
 }
 }  // namespace deep

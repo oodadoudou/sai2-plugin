@@ -145,6 +145,7 @@ ToolSettings load_tools() {
     s.snap_turn = line_value(text, "snap_turn") != "0";
     s.pick_unlocked = line_value(text, "pick_unlocked") == "1";
     s.erase_locked = line_value(text, "erase_locked") == "1";
+    s.turn_frame = line_value(text, "turn_frame") != "0";
     number("wheel", &s.wheel, 0, 2);
     number("groups", &s.groups, 0, 7);
     number("gray", &s.gray_how, 0, 1);
@@ -157,8 +158,8 @@ ToolSettings load_tools() {
 bool save_tools(const ToolSettings& s) {
     if (folder().empty()) return false;
     char b[1400];
-    snprintf(b, sizeof b, "picker_button=%d\ngray_button=%d\nfilter_button=%d\nwheel=%d\ngroups=%d\ngray=%d\npicker_place=%ld,%ld,%ld,%ld\ngray_place=%ld,%ld,%ld,%ld\ndiary_strip=%d\ntip_cursor=%d\nbig_thumb=%d\nsnap_turn=%d\npick_unlocked=%d\nerase_locked=%d\ndiary_place=%ld,%ld,%ld,%ld\n", s.picker_button, s.gray_button, s.filter_button, s.wheel, s.groups, s.gray_how,
-             s.picker.left, s.picker.top, s.picker.right, s.picker.bottom, s.gray.left, s.gray.top, s.gray.right, s.gray.bottom, s.diary_strip, s.tip_cursor, s.big_thumb, s.snap_turn, s.pick_unlocked, s.erase_locked, s.diary.left, s.diary.top, s.diary.right, s.diary.bottom);
+    snprintf(b, sizeof b, "picker_button=%d\ngray_button=%d\nfilter_button=%d\nwheel=%d\ngroups=%d\ngray=%d\npicker_place=%ld,%ld,%ld,%ld\ngray_place=%ld,%ld,%ld,%ld\ndiary_strip=%d\ntip_cursor=%d\nbig_thumb=%d\nsnap_turn=%d\npick_unlocked=%d\nerase_locked=%d\nturn_frame=%d\ndiary_place=%ld,%ld,%ld,%ld\n", s.picker_button, s.gray_button, s.filter_button, s.wheel, s.groups, s.gray_how,
+             s.picker.left, s.picker.top, s.picker.right, s.picker.bottom, s.gray.left, s.gray.top, s.gray.right, s.gray.bottom, s.diary_strip, s.tip_cursor, s.big_thumb, s.snap_turn, s.pick_unlocked, s.erase_locked, s.turn_frame, s.diary.left, s.diary.top, s.diary.right, s.diary.bottom);
     return write_file(folder() + L"\\tools.ini", b);
 }
 
