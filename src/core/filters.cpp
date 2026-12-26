@@ -2,6 +2,7 @@
 #include <math.h>
 #include <string.h>
 #include <algorithm>
+#include "color_math.h"
 
 namespace filters {
 namespace {
@@ -40,7 +41,7 @@ bool shows(const float* c) {
     return true;
 }
 
-struct Lab { float l, a, b; };
+}  // namespace
 Lab to_lab(const float* rgb) {
     float c[3];
     for (int i = 0; i < 3; ++i) c[i] = look_up(curves.linear, Curves::N, rgb[i]);
@@ -64,6 +65,7 @@ void from_lab(const Lab& v, float* rgb) {
     }
     for (int i = 0; i < 3; ++i) rgb[i] = look_up(curves.srgb, Curves::N, c[i]);
 }
+namespace {
 Lab lab_of(int rgb) {
     const float c[3] = {(rgb >> 16 & 255) / 255.0f, (rgb >> 8 & 255) / 255.0f, (rgb & 255) / 255.0f};
     return to_lab(c);

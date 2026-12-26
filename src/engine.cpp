@@ -135,16 +135,25 @@ HWND WINAPI fake_from(POINT p) { return fake_window ? fake_window : WindowFromPo
 HWND WINAPI fake_front() { return fake_window ? GetAncestor(fake_window, GA_ROOT) : GetForegroundWindow(); }
 HWND WINAPI fake_active() { return fake_window ? GetAncestor(fake_window, GA_ROOT) : GetActiveWindow(); }
 DWORD WINAPI fake_msgpos() { return fake_window ? DWORD(MAKELONG(fake_point.x, fake_point.y)) : GetMessagePos(); }
+int fake_down[4];
+bool faked(int vk) { for (int k : fake_down) if (k && (k == vk || (k == VK_CONTROL && vk == VK_LCONTROL) || (k == VK_SHIFT && vk == VK_LSHIFT) || (k == VK_MENU && vk == VK_LMENU))) return true; return false; }
+SHORT WINAPI fake_key(int vk) { return faked(vk) ? SHORT(0x8000) : GetKeyState(vk); }
+SHORT WINAPI fake_async(int vk) { return faked(vk) ? SHORT(0x8000) : GetAsyncKeyState(vk); }
 struct Fake { const char* name; void* ours; void** slot; void* real; } fakes[] = {
     {"GetCursorPos", reinterpret_cast<void*>(&fake_pos)}, {"WindowFromPoint", reinterpret_cast<void*>(&fake_from)}, {"GetForegroundWindow", reinterpret_cast<void*>(&fake_front)},
-    {"GetActiveWindow", reinterpret_cast<void*>(&fake_active)}, {"GetMessagePos", reinterpret_cast<void*>(&fake_msgpos)}};
+    {"GetActiveWindow", reinterpret_cast<void*>(&fake_active)}, {"GetMessagePos", reinterpret_cast<void*>(&fake_msgpos)},
+    {"GetKeyState", reinterpret_cast<void*>(&fake_key)}, {"GetAsyncKeyState", reinterpret_cast<void*>(&fake_async)}};
+void fake() { for (Fake& f : fakes) if (!f.slot && (f.slot = import_slot("USER32.dll", f.name))) { f.real = *f.slot; put_slot(f.slot, f.ours); } }
 void unfake() { for (Fake& f : fakes) if (f.slot) { put_slot(f.slot, f.real); f.slot = nullptr; } }
 }  // namespace
 void fake_mouse(HWND window, int x, int y) {
     fake_point = {x, y};
     fake_window = window;
-    if (!window) return unfake();
-    for (Fake& f : fakes) if (!f.slot && (f.slot = import_slot("USER32.dll", f.name))) { f.real = *f.slot; put_slot(f.slot, f.ours); }
+    if (window) fake(); else if (!fake_down[0]) unfake();
+}
+void fake_keys(const int* four) {
+    memcpy(fake_down, four, sizeof fake_down);
+    if (fake_down[0]) fake(); else if (!fake_window) unfake();
 }
 #endif
 

@@ -4,7 +4,7 @@
 #include <string.h>
 #include <atomic>
 #include "bridge.h"
-#include "core/filters.h"
+#include "core/area.h"
 #include "engine.h"
 #include "filters.h"
 #include "panel.h"
@@ -108,7 +108,12 @@ void gray_menu(HWND from) {
 void filter_menu(HWND from) {
     HMENU m = CreatePopupMenu();
     const bool ready = filter_host::ready() && IsWindowEnabled(main_window);
-    for (int i = 0; i < filters::COUNT; ++i) AppendMenuW(m, MF_STRING | (ready ? 0 : MF_GRAYED), i + 1, filters::LIST[i].menu);
+    static const wchar_t* const GROUPS[] = {L"调色", L"模糊", L"特效", L"风格"};
+    for (int g = 0; g < 4; ++g) {
+        HMENU part = CreatePopupMenu();
+        for (int i = 0; i < filters::total(); ++i) if (filters::filter(i).group == g) AppendMenuW(part, MF_STRING | (ready ? 0 : MF_GRAYED), UINT_PTR(i + 1), filters::filter(i).menu);
+        AppendMenuW(m, MF_POPUP, UINT_PTR(part), GROUPS[g]);
+    }
     RECT r;
     GetWindowRect(from, &r);
     SetForegroundWindow(from);
@@ -200,7 +205,7 @@ LRESULT CALLBACK dev_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         int result = -1;
         return bridge::run([&] { result = filter_host::open(what); }) ? result + 1 : 0;
     }
-    if (beside && c->dwData != 5 && c->dwData != 7 && c->dwData != 9) return 0;
+    if (beside && c->dwData != 5 && c->dwData != 7 && c->dwData != 9 && c->dwData != 10) return 0;
     if (c->dwData == 1 && c->cbData == sizeof(engine::Table)) {     // raw colours into the table in use
         engine::Table t;
         memcpy(t, c->lpData, sizeof t);
@@ -219,6 +224,7 @@ LRESULT CALLBACK dev_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         memcpy(v, c->lpData, 12);
         return bridge::run([&] { engine::fake_mouse(HWND(INT_PTR(v[0])), v[1], v[2]); });
     }
+    if (c->dwData == 10 && c->cbData == 16) return bridge::run([&] { engine::fake_keys(static_cast<const int*>(c->lpData)); });
     if (c->dwData == 6 && c->cbData == 4) {       // 1 colour window, 2 grey window, 3 grey canvas
         const int what = *static_cast<const int*>(c->lpData);
         what == 1 ? tools::toggle_picker() : what == 2 ? tools::toggle_gray() : tools::toggle_overlay();

@@ -1,7 +1,10 @@
 #include "filters.h"
 #include <stddef.h>
 #include <string.h>
-#include "core/filters.h"
+#include <algorithm>
+#include <memory>
+#include <vector>
+#include "core/area.h"
 #include "sai.h"
 
 namespace filter_host {
@@ -30,9 +33,20 @@ struct Desc {
 };
 static_assert(offsetof(Desc, pixels) == 0x50 && offsetof(Desc, title) == 0x74 && offsetof(Desc, size) == 0x84 && offsetof(Desc, name) == 0x8b && sizeof(Desc) == 0xb0, "layout");
 
-struct Params { Work work; int value[VALUES]; HWND slider[SLIDERS]; const Filter* filter; void* object; };
-constexpr int MOST = 16, STEP = 16;
+struct Taken { char* layer; Source source; };           // a layer as it was when the filter opened
+struct Params {
+    Work work;
+    int value[VALUES];
+    HWND slider[SLIDERS];
+    const Filter* filter;
+    void* object;
+    std::vector<std::unique_ptr<Taken>> taken;
+};
+constexpr int MOST = 48, STEP = 32;
 Params params[MOST];
+
+// SAI2's own structures, as far as they are needed.
+template <class T> T& in(void* p, int offset) { return *reinterpret_cast<T*>(static_cast<char*>(p) + offset); }
 
 // Text ids 0x1xxxx are free in SAI2: a table of our own, its own texts stay as they are.
 struct Text { uint64_t none; const wchar_t* text; uint64_t rest[4]; };
@@ -103,23 +117,135 @@ void pixels(void* self, int count, uint16_t* dst, const uint16_t* src) {
     run(*p->filter, p->work, count, dst, src);
 }
 
+// ---- filters that look around: SAI2 asks for one tile after another, the answer comes from a copy of the layer
+struct Answer {
+    const uint16_t* before;
+    uint16_t* pixels;           // what the tile becomes
+    uint64_t strength;          // 0x4000: all of it
+    uint8_t was, kind, even;    // kind 1: 1024 pixels; even 2: one strength for all of them
+};
+bool tile(void* self, void* layer, int tx, int ty, uint16_t* room, void* view, Answer* a) {
+    auto* p = static_cast<Params*>(self);
+    const int level = in<int>(view, 4);
+    a->pixels = room;
+    a->strength = 0x4000;
+    a->kind = 1;
+    a->even = 2;
+    const Taken* from = nullptr;
+    for (const auto& t : p->taken) if (t->layer == layer) from = t.get();
+    if (from) run_area(*p->filter, p->work, from->source, level, tx * TILE, ty * TILE, room);
+    else memset(room, 0, 8192);
+    if (in<uint8_t>(layer, 0x208) == 1) {       // this layer keeps its pixels in the other format
+        alignas(16) uint16_t t[4096];
+        memcpy(t, room, sizeof t);
+        reinterpret_cast<void (*)(void*, const void*, int)>(in<uintptr_t>(in<void*>(layer, 0x18), 0x340))(room, t, 1024);
+    }
+    return (in<uint32_t>(layer, 0x2a8) & 0x11) != 0;        // alpha is locked
+}
+
+template <class F> void each_layer(void* list, F f) {
+    const int n = in<int>(list, 0x30);
+    for (int i = 0; i < n; ++i) {
+        void** page = i >> 9 == in<int>(list, 0x34) ? in<void**>(list, 0x38) : call<void**(void*, int)>(at().page)(list, i >> 9);
+        if (!page) return;
+        if (void* layer = page[i & 511]) f(static_cast<char*>(layer));
+    }
+}
+
+RECT canvas_of(void* doc) { return {in<int>(doc, 0x20), in<int>(doc, 0x24), in<int>(doc, 0x28), in<int>(doc, 0x2c)}; }
+
+bool copy_layer(char* layer, const RECT& canvas, Source& s) {
+    void* image = in<void*>(layer, 0xf0);
+    if (!image) return false;
+    const auto unpack = in<uint8_t>(layer, 0x208) == 1 ? reinterpret_cast<void (*)(void*, const void*, int)>(in<uintptr_t>(in<void*>(layer, 0x18), 0x338)) : nullptr;
+    auto** states = in<const uint8_t**>(image, 0);
+    auto** cells = in<const uint64_t**>(image, 8);
+    s.width = canvas.right - canvas.left;
+    s.height = canvas.bottom - canvas.top;
+    Level& v = s.level[0];
+    v.x0 = in<int>(image, 0x20); v.y0 = in<int>(image, 0x24); v.x1 = in<int>(image, 0x28); v.y1 = in<int>(image, 0x2c);
+    v.left = canvas.left; v.top = canvas.top; v.right = canvas.right; v.bottom = canvas.bottom;
+    for (int y = v.y0; y < v.y1; ++y) for (int x = v.x0; x < v.x1; ++x) {
+        const uint8_t state = states[y][x];
+        alignas(16) uint64_t flat[2] = {};
+        const uint16_t* px = nullptr;
+        if (state & 1) {
+            std::unique_ptr<uint16_t[]> t(new uint16_t[4096]);
+            const void* from = reinterpret_cast<const void*>(cells[y][x]);
+            if (unpack) { alignas(16) uint16_t room[4096]; unpack(room, from, 1024); memcpy(t.get(), room, sizeof room); } else memcpy(t.get(), from, 8192);
+            px = t.get();
+            v.own.push_back(std::move(t));
+        } else if (state & 2) {
+            flat[0] = cells[y][x];
+            if (unpack) { alignas(16) uint64_t room[2] = {}; unpack(room, flat, 1); flat[0] = room[0]; }
+        }
+        v.tile.push_back(px);
+        v.flat.push_back(flat[0]);
+    }
+    for (int l = 1; l < Source::LEVELS; ++l) s.smaller(l);
+    return true;
+}
+
+void put_in(Params* p) { for (auto& t : p->taken) if (in<int>(t->layer, 0x49c)) in<int>(t->layer, 0x49c) = 1; }    // 1: empty tiles are asked for too
+
+bool area_begin(void* self, void* doc, void* layers, const void* settings) {
+    auto* p = static_cast<Params*>(self);
+    p->taken.clear();
+    bool good = true;
+    try {
+        each_layer(layers, [&](char* layer) {
+            if (in<int>(layer, 0x204) != 4) return;
+            std::unique_ptr<Taken> t(new Taken);
+            t->layer = layer;
+            if (!copy_layer(layer, canvas_of(doc), t->source)) return;
+            in<void*>(layer, 0x3e0) = reinterpret_cast<void*>(&tile);
+            p->taken.push_back(std::move(t));
+        });
+    } catch (const std::bad_alloc&) { good = false; }
+    call<void(void*, int, void*)>(at().fill_in)(doc, 1, layers);
+    take(self, settings);
+    if (!good) p->taken.clear();
+    return good;
+}
+void area_end(void* self) { static_cast<Params*>(self)->taken.clear(); }
+
+// SAI2 hands over the painted part; colours may move out of it, up to the canvas and the selection.
+void widen(Params* p, RECT* area) {
+    void* doc = sai::at<void*>(at().doc);
+    if (!doc || !area) return;
+    RECT most = canvas_of(doc);
+    if (in<uint8_t>(doc, 0x294) && in<uint8_t>(p->object, 0x180)) { RECT r; if (IntersectRect(&r, &most, &in<RECT>(p->object, 0x160))) most = r; else return; }
+    RECT both;
+    if (UnionRect(&both, &most, area)) *area = both;
+}
+bool area_preview(void* self, bool, const void* s, RECT* area) {
+    auto* p = static_cast<Params*>(self);
+    take(self, s);
+    put_in(p);
+    widen(p, area);
+    // On its own SAI2 only redraws the tiles that already had paint.
+    if (void* doc = sai::at<void*>(at().doc)) if (area) call<void(void*, const RECT*, int, int)>(at().stale)(doc, area, 0, 0xe0);
+    return true;
+}
+bool area_commit(void* self, const void* s, RECT* area) { return area_preview(self, true, s, area); }
+
 }  // namespace
 
 bool ready() { return sai::at<void*>(at().app) && sai::at<void*>(at().doc) && !sai::at<int>(at().busy) && !sai::at<void*>(at().current); }
 
 Result open(int index) {
-    if (index < 0 || index >= COUNT || COUNT > MOST) return FAILED;
+    if (index < 0 || index >= total() || total() > MOST) return FAILED;
     if (!sai::at<void*>(at().app) || !sai::at<void*>(at().doc)) return NO_CANVAS;
     if (sai::at<int>(at().busy) || sai::at<void*>(at().current)) return BUSY;
     *reinterpret_cast<uint32_t*>(&texts[0].text) = sizeof texts / sizeof *texts;
-    for (int f = 0; f < COUNT; ++f) {
-        texts[id_of(f, 0) & 0xffff].text = LIST[f].title;
-        for (int i = 0; i < LIST[f].count; ++i) texts[id_of(f, 1 + 2 * i) & 0xffff].text = LIST[f].slider[i].label;
+    for (int f = 0; f < total(); ++f) {
+        texts[id_of(f, 0) & 0xffff].text = filter(f).title;
+        for (int i = 0; i < filter(f).count; ++i) texts[id_of(f, 1 + 2 * i) & 0xffff].text = filter(f).slider[i].label;
     }
     put_all(texts);
     Params& p = params[index];
     if (!p.object) {
-        p.filter = &LIST[index];
+        p.filter = &filter(index);
         Desc d{};
         d.destroy = [](void*) {};
         d.settings = settings;
@@ -129,12 +255,13 @@ Result open(int index) {
         d.preview = [](void* self, bool, const void* s, RECT*) { take(self, s); return true; };
         d.commit = [](void* self, const void* s, RECT*) { take(self, s); return true; };
         d.pixels = pixels;
+        if (p.filter->area) { d.begin = area_begin; d.end = area_end; d.preview = area_preview; d.commit = area_commit; }
         d.title = id_of(index, 0);
         d.kind = 3;
         d.layers = 0x40000010;      // pixel layers and folders, like SAI2's colour adjustments
         d.formats = 3;
         d.size = sizeof p.value;
-        strncpy(d.name, LIST[index].id, sizeof d.name - 1);
+        strncpy(d.name, p.filter->id, sizeof d.name - 1);
         p.object = call<void*(const Desc*, void*)>(at().create)(&d, &p);
         if (!p.object) return FAILED;
     }

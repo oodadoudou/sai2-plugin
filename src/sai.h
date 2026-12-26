@@ -17,6 +17,9 @@ struct Filters {                        // SAI2's own filter machinery, and the 
     uintptr_t rows, grid, column, row, gap, label, slider, set_slider;
     uintptr_t owner;                    // the params a dialog belongs to
     uintptr_t changed[3];               // a slider was pressed, moved, let go
+    uintptr_t page;                     // void**(list, page): 512 entries of a long list
+    uintptr_t fill_in;                  // void(doc, int how, list): 1 = these layers may show paint where they had none
+    uintptr_t stale;                    // void(doc, const RECT*, int level, int bits): 0xe0 = draw these tiles again
 };
 
 struct Host {
