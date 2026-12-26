@@ -31,8 +31,10 @@ void play() {
     GetCursorPos(&last);
     float speed = 0;
     ULONGLONG quiet = GetTickCount64(), t0 = quiet;
+    bool before = false;
     while (on) {
-        const bool drawing = deep::drawing();
+        const bool drawing = deep::drawing(), down = drawing && !before;
+        before = drawing;
         if (!out) {         // nothing is held open while nothing is drawn
             if (!drawing) { Sleep(15); GetCursorPos(&last); t0 = GetTickCount64(); continue; }
             if (waveOutOpen_(&out, WAVE_MAPPER, &f, DWORD_PTR(done), 0, CALLBACK_EVENT)) { out = nullptr; Sleep(2000); continue; }
@@ -42,6 +44,7 @@ void play() {
         POINT p;
         GetCursorPos(&p);
         const ULONGLONG t = GetTickCount64();
+        if (down) { speed = 0; last = p; t0 = t; }        // moving above the paper makes no sound
         if (t - t0 >= 15) { const float v = hypotf(float(p.x - last.x), float(p.y - last.y)) * 1000 / float(t - t0); speed += (v - speed) * 0.5f; last = p; t0 = t; }
         if (drawing) quiet = t;
         bool wrote = false;

@@ -310,6 +310,7 @@ LRESULT CALLBACK button_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
 
 #ifdef PLUGIN_DEV
 LRESULT CALLBACK dev_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_APP + 77) { w ? more_menu(h) : filter_menu(h); return 0; }
     if (m != WM_COPYDATA) return DefWindowProcW(h, m, w, l);
     const auto* c = reinterpret_cast<const COPYDATASTRUCT*>(l);
     if (c->dwData == 8 && c->cbData == 4) {       // open a filter: result + 1
@@ -317,7 +318,7 @@ LRESULT CALLBACK dev_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         int result = -1;
         return bridge::run([&] { result = filter_host::open(what); }) ? result + 1 : 0;
     }
-    if (beside && !(c->dwData == 6 && *static_cast<const int*>(c->lpData) == 4) && c->dwData != 5 && c->dwData != 7 && c->dwData != 9 && c->dwData < 10) return 0;
+    if (beside && !(c->dwData == 6 && *static_cast<const int*>(c->lpData) == 4) && c->dwData != 3 && c->dwData != 5 && c->dwData != 7 && c->dwData != 9 && c->dwData < 10) return 0;
     if (c->dwData == 1 && c->cbData == sizeof(engine::Table)) {     // raw colours into the table in use
         engine::Table t;
         memcpy(t, c->lpData, sizeof t);
@@ -341,6 +342,8 @@ LRESULT CALLBACK dev_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (what == 50) { actions_ui::toggle(); return 1; }
         if (what == 48) { brushes_ui::toggle(); return 1; }
         if (what >= 41000 && what < 41007) { win::Window* const w[] = {&extras::refs(), &extras::palette(), &extras::wall(), &extras::slice(), &extras::mock(), &extras::flipbook(), &extras::cards()}; w[what - 41000]->toggle(); return 1; }
+        if (what >= 41020 && what < 41030) { sound::set(what > 41020, what - 41021, 25); return 1; }
+        if (what == 41030 || what == 41031) { PostMessageW(h, WM_APP + 77, WPARAM(what - 41030), 0); return 1; }
         if (what == 49) { timelapse_ui::toggle(); return 1; }       // windows belong to this thread
         bool ok = false;
         return bridge::run([&] { if (what == 0) ok = stamp(); if (what == 1) ok = frame::start(); if (what == 3) ok = cursor::show(POINT{700, 400}); if (what == 4) cursor::enable(false); if (what >= 20 && what < 28) { tool_settings.snap_turn = (what - 20) & 1; tool_settings.pick_unlocked = (what - 20) & 2; tool_settings.erase_locked = (what - 20) & 4; } if (what >= 1000 && what < 2000) ok = thumb::test(what - 1000); if (what == 40000) solo::test(-1); if (what > 40000 && what < 41000) ok = solo::test(what - 40000); if (what >= 41010 && what < 41012) tool_settings.snap_move = what - 41010; if (what == 51) actions::undo_last(); if (what == 52) actions::halt(); if (what >= 59 && what < 80) actions::record(what - 60); if (what >= 80 && what < 100) actions::play(what - 80); if (what == 40) ok = live::edit(); if (what == 41) recolor(); if (what >= 2000 && what < 40000) ok = add_live(what - 2000); }) && ok;
