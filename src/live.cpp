@@ -1,8 +1,10 @@
 #include "live.h"
 #include <math.h>
 #include <string.h>
+#include <algorithm>
 #include <atomic>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 #include "bridge.h"
@@ -178,10 +180,22 @@ void set_mix(void* layer, Mix* plain, Mix* masked) {
         return;
     }
 }
+struct Touch { void* doc; RECT part; };
+std::vector<Touch> touched;     // per open canvas, since changed_part was last called for it
+std::mutex touched_lock;        // SAI2's worker thread marks too
+void note(void* doc, const RECT* r) {
+    RECT all = in<RECT>(doc, 0x20), part = r ? *r : all;
+    if (!IntersectRect(&part, &part, &all)) return;
+    std::lock_guard<std::mutex> hold(touched_lock);
+    for (Touch& t : touched) if (t.doc == doc) { UnionRect(&t.part, &t.part, &part); return; }
+    touched.push_back({doc, part});
+}
+
 void stale(void* doc, const RECT* r, int level, int bits) {
     RECT more;
     if (const int m = margin) if (r) { more = {r->left - m, r->top - m, r->right + m, r->bottom + m}; r = &more; }
     call<void(void*, const RECT*, int, int)>(sai::host->filters.stale)(doc, r, level, bits);
+    if (!level) note(doc, r);
 }
 // The brush marks its own tiles, then hands over the part that changed: a line reaches further.
 void spread(void* doc, RECT* r) {
@@ -195,6 +209,7 @@ void spread(void* doc, RECT* r) {
             call<void(void*, const RECT*, int, int)>(sai::host->filters.stale)(doc, r, 0, 0xe0);
         }
     }
+    if (place < 0 || place > 0x2000 || place == 0x3e8) note(doc, r);
     call<void(void*, RECT*)>(at().spread)(doc, r);
 }
 void draw_all(void* doc) {
@@ -225,10 +240,17 @@ bool set(void* doc, void* layer, const Filter* f, const int* v, uint64_t name) {
 
 // ---- which layers of the open canvas are live; names change by hand, by undo and by opening files
 bool inside;            // SAI2 answers timers while it works
+bool is_open(void* doc) { for (void* d = sai::at<void*>(sai::host->live.canvases); d; d = in<void*>(d, 0)) if (d == doc) return true; return false; }
+void forget_closed() {          // their memory may become another canvas
+    for (int i = 0; i < MOST; ++i) if (const Slot* s = slots[i]) if (!is_open(s->doc)) put(i, nullptr);
+    std::lock_guard<std::mutex> hold(touched_lock);
+    touched.erase(std::remove_if(touched.begin(), touched.end(), [](const Touch& t) { return !is_open(t.doc); }), touched.end());
+}
 void look() {
     void* doc = doc_now();
     if (inside || !edits::ready()) return;
     struct Hold { Hold() { inside = true; } ~Hold() { inside = false; } } hold;
+    forget_closed();
     bool again = false;
     if (shown) { shown = nullptr; changing = false; again = true; }      // its dialog is gone
     bool changed = again, seen[MOST] = {};
@@ -377,6 +399,13 @@ void recolor() {
     look();
 }
 
+bool changed_part(void* doc, RECT* r) {
+    if (!ready_) { *r = in<RECT>(doc, 0x20); return true; }
+    std::lock_guard<std::mutex> hold(touched_lock);
+    for (Touch& t : touched) if (t.doc == doc) { *r = t.part; t.part = {}; return !IsRectEmpty(r); }
+    return false;
+}
+
 void start() {
     bridge::run([] {
         ready_ = patch::redirect(at().mix_sites, 9, at().set_mix, &set_mix) && patch::redirect(at().stale_sites, 9, sai::host->filters.stale, &stale) && patch::redirect(at().spread_sites, 10, at().spread, &spread);
@@ -386,7 +415,7 @@ void start() {
 void stop() {
     if (timer) KillTimer(nullptr, timer);
     timer = 0;
-    for (int i = 0; i < MOST; ++i) if (const Slot* s = slots[i]) { if (void* d = doc_now()) for (void* l = in<void*>(d, 0x1d0); l; l = in<void*>(l, 0)) if (l == s->layer && in<Mix*>(l, 0x78) == &mix) in<Mix*>(l, 0x78) = s->own; put(i, nullptr); }
+    for (int i = 0; i < MOST; ++i) if (const Slot* s = slots[i]) { if (is_open(s->doc)) for (void* l = in<void*>(s->doc, 0x1d0); l; l = in<void*>(l, 0)) if (l == s->layer && in<Mix*>(l, 0x78) == &mix) in<Mix*>(l, 0x78) = s->own; put(i, nullptr); }
     if (ready_ && edits::ready()) draw_now(doc_now());
     ready_ = false;
 }

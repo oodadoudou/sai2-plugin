@@ -12,6 +12,8 @@ bool set(int filter, const int* values);            // UI thread: other settings
 bool now(int* filter, int* values);                 // UI thread: those it has
 bool is_live();                                     // any thread: that layer is one of ours
 void recolor();                                     // UI thread: the layer takes the drawing colours of now
+// What of the picture changed since this was last asked, in canvas pixels; false: nothing that is known of. UI thread.
+bool changed_part(void* doc, RECT* r);
 // For its dialog:
 void preview(const filters::Filter& f, const int* values);      // null: without it
 void keep(const filters::Filter& f, const int* values);

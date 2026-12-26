@@ -140,6 +140,7 @@ ToolSettings load_tools() {
     s.gray_button = line_value(text, "gray_button") != "0";
     s.filter_button = line_value(text, "filter_button") != "0";
     s.more_button = line_value(text, "more_button") != "0";
+    s.reel_on = line_value(text, "reel_on") == "1";
     s.diary_strip = line_value(text, "diary_strip") != "0";
     s.tip_cursor = line_value(text, "tip_cursor") != "0";
     s.big_thumb = line_value(text, "big_thumb") != "0";
@@ -154,6 +155,8 @@ ToolSettings load_tools() {
     rect("gray_place", &s.gray);
     rect("diary_place", &s.diary);
     rect("actions_place", &s.actions);
+    rect("reels_place", &s.reels);
+    number("reel_every", &s.reel_every, 1, 60);
     return s;
 }
 
@@ -165,6 +168,8 @@ bool save_tools(const ToolSettings& s) {
     std::string all = b;
     auto line = [&](const char* format, auto... v) { snprintf(b, sizeof b, format, v...); all += b; };
     line("more_button=%d\n", int(s.more_button));
+    line("reel_on=%d\nreel_every=%d\n", int(s.reel_on), s.reel_every);
+    line("reels_place=%ld,%ld,%ld,%ld\n", s.reels.left, s.reels.top, s.reels.right, s.reels.bottom);
     line("actions_place=%ld,%ld,%ld,%ld\n", s.actions.left, s.actions.top, s.actions.right, s.actions.bottom);
     return write_file(folder() + L"\\tools.ini", all);
 }

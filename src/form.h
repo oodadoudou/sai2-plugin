@@ -10,6 +10,7 @@ struct Field {
     std::wstring label, value;
     bool number = false;
     int min = 0, max = 0;                       // for a number
+    bool may_be_empty = false;
     std::vector<std::wstring> choice = {};      // instead of typing: value is one of these
     int get() const { return _wtoi(value.c_str()); }
 };

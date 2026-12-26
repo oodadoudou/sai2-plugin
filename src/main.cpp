@@ -21,6 +21,8 @@
 #include "sai.h"
 #include "stats.h"
 #include "thumb.h"
+#include "timelapse.h"
+#include "timelapse_ui.h"
 #include "store.h"
 #include "tools.h"
 #include "view.h"
@@ -72,6 +74,7 @@ void apply(const Settings& s) {
     tools::look_changed();
     stats::look_changed();
     actions_ui::look_changed();
+    timelapse_ui::look_changed();
 }
 
 void place_button();
@@ -181,6 +184,7 @@ void filter_menu(HWND from) {
 void more_menu(HWND from) {
     HMENU m = CreatePopupMenu();
     AppendMenuW(m, MF_STRING | (actions_ui::open() ? MF_CHECKED : 0) | (actions::ready() ? 0 : MF_GRAYED), 1, L"动作（录下操作，一键重做）");
+    AppendMenuW(m, MF_STRING | (timelapse_ui::open() ? MF_CHECKED : 0), 2, tool_settings.reel_on ? L"缩时录像（正在录）" : L"缩时录像");
     RECT r;
     GetWindowRect(from, &r);
     SetForegroundWindow(from);
@@ -188,6 +192,7 @@ void more_menu(HWND from) {
     DestroyMenu(m);
     SetForegroundWindow(main_window);
     if (c == 1) actions_ui::toggle();
+    if (c == 2) timelapse_ui::toggle();
 }
 
 // The way in: small buttons on the empty part of SAI2's menu row.
@@ -257,6 +262,13 @@ LRESULT CALLBACK button_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         DrawTextW(dc, me == THEME && paused ? L"配色已停" : buttons[me].text, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         SelectObject(dc, old);
         DeleteObject(f);
+        if (me == MORE && tool_settings.reel_on) {      // a red dot while a time-lapse is recorded
+            HGDIOBJ b0 = SelectObject(dc, CreateSolidBrush(RGB(224, 60, 60))), p0 = SelectObject(dc, GetStockObject(NULL_PEN));
+            const int d = int(r.bottom) / 3;
+            Ellipse(dc, r.right - d - 2, 2, r.right - 1, d + 3);
+            DeleteObject(SelectObject(dc, b0));
+            SelectObject(dc, p0);
+        }
         EndPaint(h, &ps);
         return 0;
     }
@@ -294,7 +306,8 @@ LRESULT CALLBACK dev_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     if (c->dwData == 11 && c->cbData == 4) {      // edits by number
         const int what = *static_cast<const int*>(c->lpData);
-        if (what == 50) { actions_ui::toggle(); return 1; }       // windows belong to this thread
+        if (what == 50) { actions_ui::toggle(); return 1; }
+        if (what == 49) { timelapse_ui::toggle(); return 1; }       // windows belong to this thread
         bool ok = false;
         return bridge::run([&] { if (what == 0) ok = stamp(); if (what == 1) ok = frame::start(); if (what == 3) ok = cursor::show(POINT{700, 400}); if (what == 4) cursor::enable(false); if (what >= 20 && what < 28) { tool_settings.snap_turn = (what - 20) & 1; tool_settings.pick_unlocked = (what - 20) & 2; tool_settings.erase_locked = (what - 20) & 4; } if (what >= 1000 && what < 2000) ok = thumb::test(what - 1000); if (what == 51) actions::undo_last(); if (what == 52) actions::halt(); if (what >= 59 && what < 80) actions::record(what - 60); if (what >= 80 && what < 100) actions::play(what - 80); if (what == 40) ok = live::edit(); if (what == 41) recolor(); if (what >= 2000) ok = add_live(what - 2000); }) && ok;
     }
@@ -344,6 +357,7 @@ DWORD WINAPI worker(void*) {
     thumb::start();
     deep::start(&tool_settings);
     actions::start(actions_ui::refresh);
+    timelapse::start(tool_settings.reel_on, tool_settings.reel_every);
     HWINEVENTHOOK follow = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, nullptr, moved, GetCurrentProcessId(), GetWindowThreadProcessId(h, nullptr), WINEVENT_OUTOFCONTEXT);
 #ifdef PLUGIN_DEV
     WNDCLASSW d{};
@@ -365,6 +379,8 @@ DWORD WINAPI worker(void*) {
     cursor::stop();
     thumb::stop();
     actions_ui::close();
+    timelapse_ui::close();
+    bridge::run(timelapse::stop);
     form::close();
     bridge::run(actions::stop);
     deep::stop();

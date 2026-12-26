@@ -62,6 +62,8 @@ struct Live {                           // how the picture is put together from 
     uintptr_t open_pile;                    // void(layer, pile): the tile that is being put together gets its memory
     uintptr_t add_above;                    // Layer*(doc, layer below it, layer to copy the name from, const RECT*, int kind, int how): 1 = also its clipping
     uintptr_t set_name, note_name, rename;  // int(layer, const wchar_t*, int number); void(doc, layer, 1, 0x18 before or 0x19 after); work for edits.run: with an undo step
+    uintptr_t desk;                         // where the UI thread puts a picture together: a pointer to its work space
+    uintptr_t canvases;                     // the first open canvas; +0 of one leads to the next
 };
 
 struct Act {                            // recorded actions

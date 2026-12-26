@@ -37,7 +37,7 @@ bool take(State& s, HWND h) {
         while (!v.empty() && iswspace(v.front())) v.erase(0, 1);
         wchar_t* end = nullptr;
         const long n = wcstol(v.c_str(), &end, 10);
-        const bool good = f[i].number ? !v.empty() && !*end && n >= f[i].min && n <= f[i].max : f[i].choice.size() || !v.empty();
+        const bool good = f[i].number ? !v.empty() && !*end && n >= f[i].min && n <= f[i].max : f[i].choice.size() || f[i].may_be_empty || !v.empty();
         if (good) continue;
         if (f[i].number) say(h, L"请改一下", f[i].label + L"：填 " + std::to_wstring(f[i].min) + L" 到 " + std::to_wstring(f[i].max) + L" 之间的整数。");
         else MessageBeep(MB_ICONWARNING);
