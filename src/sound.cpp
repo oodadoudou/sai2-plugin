@@ -11,7 +11,7 @@ namespace sound {
 namespace {
 std::atomic<bool> on{false};
 std::atomic<int> kind{0}, volume{40};
-std::thread player;
+std::thread& player = *new std::thread;     // never destroyed: a running one would abort SAI2 as it closes
 
 void play() {
     // Loaded only when it is wanted.

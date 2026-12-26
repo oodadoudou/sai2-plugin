@@ -311,6 +311,7 @@ LRESULT CALLBACK button_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
 #ifdef PLUGIN_DEV
 LRESULT CALLBACK dev_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_APP + 77) { w ? more_menu(h) : filter_menu(h); return 0; }
+    if (m == WM_CLOSE) return 0;                  // only number 9 unloads: closing this window alone would leave the plugin running
     if (m != WM_COPYDATA) return DefWindowProcW(h, m, w, l);
     const auto* c = reinterpret_cast<const COPYDATASTRUCT*>(l);
     if (c->dwData == 8 && c->cbData == 4) {       // open a filter: result + 1

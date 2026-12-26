@@ -31,7 +31,7 @@ std::mutex lock;                // jobs, now_
 std::condition_variable wake;
 std::deque<std::function<void()>> jobs;
 bool leaving;
-std::thread worker;
+std::thread& worker = *new std::thread;     // never destroyed: a running one would abort SAI2 as it closes
 State now_;
 void later(std::function<void()> f) { { std::lock_guard<std::mutex> h(lock); jobs.push_back(std::move(f)); } wake.notify_one(); }
 void work() {
