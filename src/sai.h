@@ -49,6 +49,7 @@ struct Host {
     uintptr_t set_draw_color;           // void(uint64 of four 16-bit b, g, r, 0): what a palette click calls
     int canvas_id;                      // control id of the area the canvas views lie in
     int status_id;                      // control id of the hint line in the status bar
+    int layer_list;                     // control id of the layer list
     uintptr_t tool;                     // Tool*: the brush in use; +0xc8 its name
     uintptr_t modifiers;                // int: 1 shift, 2 ctrl, 4 alt, 8 space
     Filters filters;

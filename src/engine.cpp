@@ -151,6 +151,7 @@ void fake_mouse(HWND window, int x, int y) {
     fake_window = window;
     if (window) fake(); else if (!fake_down[0]) unfake();
 }
+HWND fake_at(POINT* screen) { *screen = fake_point; return fake_window; }
 void fake_keys(const int* four) {
     memcpy(fake_down, four, sizeof fake_down);
     if (fake_down[0]) fake(); else if (!fake_window) unfake();

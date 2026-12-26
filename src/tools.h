@@ -12,6 +12,7 @@ struct ToolSettings {
     int gray_how = 0;           // color::Gray
     bool diary_strip = true;    // the drawing diary in the status bar
     bool tip_cursor = true;     // the brush picture under the mouse
+    bool big_thumb = true;      // a large picture of the layer the mouse rests on
     RECT picker{}, gray{}, diary{};     // last place and size, empty: not opened yet
 };
 

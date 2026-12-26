@@ -117,9 +117,8 @@ void hide() { if (ghost && IsWindowVisible(ghost)) ShowWindow(ghost, SW_HIDE); }
 
 void look() {           // on SAI2's thread
     POINT p;
-    const sai::Filters& f = sai::host->filters;
     HWND v = view::window();
-    if (!on || !v || GetForegroundWindow() != GetAncestor(v, GA_ROOT) || !GetCursorPos(&p) || WindowFromPoint(p) != v || GetAsyncKeyState(VK_LBUTTON) < 0 || view::modifiers() || sai::at<int>(f.busy) || sai::at<void*>(f.current)) { hide(); return; }
+    if (!on || !view::resting(v, &p) || view::modifiers()) { hide(); return; }
     ScreenToClient(v, &p);
     if (!show(p)) hide();
 }

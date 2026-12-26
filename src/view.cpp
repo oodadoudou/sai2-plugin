@@ -47,6 +47,14 @@ bool to_client(float x, float y, POINT* p) {
     return true;
 }
 bool matrix(double* m) { Map t; if (!map(&t)) return false; memcpy(m, t.m, sizeof t.m); return true; }
+bool resting(HWND target, POINT* p) {
+    const sai::Filters& f = sai::host->filters;
+    if (!target || sai::at<int>(f.busy) || sai::at<void*>(f.current)) return false;
+#ifdef PLUGIN_DEV
+    if (HWND h = engine::fake_at(p)) return h == target;
+#endif
+    return GetForegroundWindow() == GetAncestor(target, GA_ROOT) && GetCursorPos(p) && WindowFromPoint(*p) == target && GetAsyncKeyState(VK_LBUTTON) >= 0;
+}
 float zoom() { Map t; return map(&t) ? float(1 / sqrt(fabs(t.m[0] * t.m[3] - t.m[1] * t.m[2]))) : 0; }
 
 void ring(HWND over, POINT client, float radius) {
