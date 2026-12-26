@@ -86,6 +86,13 @@ void Source::smaller(int l) {
             const uint16_t *a = from[q] + (y * 2 * 32 + x * 2) * 4, *b = a + 32 * 4;
             for (int c = 0; c < 4; ++c) o[c] = uint16_t((a[c] + a[c + 4] + b[c] + b[c + 4] + 2) >> 2);
         }
+        // The last row or column may have only half its pixels on the canvas: the empty ones beyond do not count.
+        auto mend = [&](int px, int py) {
+            const F4 mean = (at(l - 1, px * 2, py * 2) + at(l - 1, px * 2 + 1, py * 2) + at(l - 1, px * 2, py * 2 + 1) + at(l - 1, px * 2 + 1, py * 2 + 1)) * all(0.25f * full);
+            for (int c = 0; c < 4; ++c) out[size_t(((py & 31) * 32 + (px & 31)) * 4 + c)] = uint16_t(mean[c] + 0.5f);
+        };
+        if ((big.right & 1) && (v.right - 1) >> 5 == tx) for (int y = 0; y < 32; ++y) mend(v.right - 1, ty * 32 + y);
+        if ((big.bottom & 1) && (v.bottom - 1) >> 5 == ty) for (int x = 0; x < 32; ++x) mend(tx * 32 + x, v.bottom - 1);
         v.tile[me] = out.get();
         v.own.push_back(std::move(out));
     }
@@ -359,6 +366,99 @@ void surface(const Work& w, const Source& s, int l, int x, int y, F4* out) {   /
     });
 }
 
+// The mean of a square, in two passes; large ones come from a smaller copy.
+void box(const Source& s, int l, int x, int y, int w, int h, float r, F4* out) {
+    if (r > 24 && l + 1 < Source::LEVELS) {
+        const int x0 = (x >> 1) - 2, y0 = (y >> 1) - 2, w2 = ((x + w - 1) >> 1) + 3 - x0, h2 = ((y + h - 1) >> 1) + 3 - y0;
+        std::vector<F4> small(size_t(w2 * h2));
+        box(s, l + 1, x0, y0, w2, h2, r / 2, small.data());
+        enlarge(small.data(), x0, y0, w2, x, y, w, h, out);
+        return;
+    }
+    const int n = int(ceilf(r));
+    const float rim = r - float(n) + 1, k = 1 / (2 * r + 1);        // the outermost pixels count in part
+    static thread_local Patch p;
+    p.take(s, l, x - n, y - n, x + w + n, y + h + n);
+    std::vector<F4> rows(size_t(w * (h + 2 * n)));
+    auto line = [&](const F4* from, int step, int count, F4* to, int to_step) {
+        F4 sum = ZERO;
+        for (int i = 1; i < 2 * n; ++i) sum += from[i * step];
+        for (int i = 0; i < count; ++i) {
+            to[i * to_step] = (sum + (from[i * step] + from[(i + 2 * n) * step]) * all(rim)) * all(k);
+            sum += from[(i + 2 * n) * step] - from[(i + 1) * step];
+        }
+    };
+    for (int j = 0; j < h + 2 * n; ++j) line(&p.px[size_t(j * p.w)], 1, w, &rows[size_t(j * w)], 1);
+    for (int i = 0; i < w; ++i) line(&rows[size_t(i)], w, h, out + i, w);
+}
+void square(const Work& w, const Source& s, int l, int x, int y, F4* out) {
+    const float r = float(w.v[0]) / scale_of(l);
+    const int n = int(r) + 2;
+    if (r < 0.01f || one_colour(s, l, x - n, y - n, x + TILE + n, y + TILE + n)) return as_it_was(s, l, x, y, out);
+    box(s, l, x, y, TILE, TILE, r, out);
+    for (int i = 0; i < TILE * TILE; ++i) out[i] = tidy(out[i]);
+}
+void average(const Work& w, const Source& s, int l, int x, int y, F4* out) {   // the one colour everything has together
+    const Source& from = s.cut ? *s.cut : s;
+    const int top = Source::LEVELS - 1;
+    const Level& v = from.level[top];
+    F4 sum = ZERO;
+    for (int j = v.top; j < v.bottom; ++j) for (int i = v.left; i < v.right; ++i) sum += from.at(top, i, j);
+    const float k = float(w.v[0]) / 100;
+    if (sum[3] <= 0) return as_it_was(s, l, x, y, out);
+    sum *= all(1 / sum[3]);
+    each(l, x, y, out, [&](float, float, int i, int j) { const F4 p = s.at(l, x + i, y + j); return p + (sum * all(p[3]) - p) * all(k); });
+}
+void special(const Work& w, const Source& s, int l, int x, int y, F4* out) {   // only colours close to this one are mixed in
+    const float r = float(w.v[0]) / scale_of(l), limit = float(w.v[1]) / 255;
+    const int far_out = int(r) + 1;
+    if (one_colour(s, l, x - far_out, y - far_out, x + TILE + far_out, y + TILE + far_out)) return as_it_was(s, l, x, y, out);
+    static thread_local Patch p;
+    p.take(s, l, x - far_out, y - far_out, x + TILE + far_out, y + TILE + far_out);
+    // A round set of points, denser in the middle.
+    const int n = std::min(96, std::max(8, int(PI * r * r)));
+    int px[96], py[96];
+    float weight[96];
+    for (int i = 0; i < n; ++i) { const float d = sqrtf((float(i) + 0.5f) / float(n)), a = float(i) * 2.39996323f; px[i] = int(lrintf(cosf(a) * d * r)); py[i] = int(lrintf(sinf(a) * d * r)); weight[i] = 1 - 0.6f * d * d; }
+    each(l, x, y, out, [&](float, float, int i, int j) {
+        const F4 mid = p.at(x + i, y + j);
+        F4 sum = mid;
+        float total = 1;
+        for (int q = 0; q < n; ++q) {
+            const F4 c = p.at(x + i + px[q], y + j + py[q]), d = c - mid;
+            const float far = std::max(std::max(fabsf(d[0]), fabsf(d[1])), std::max(fabsf(d[2]), fabsf(d[3]))), k = clamp01((limit * 1.15f - far) / (limit * 0.3f)) * weight[q];
+            sum += c * all(k); total += k;
+        }
+        return sum * all(1 / total);
+    });
+}
+// Sharp along one line across the picture, softer the further away: distance, or a toy landscape.
+void tilt(const Work& w, const Source& s, int l, int x, int y, F4* out) {
+    const float a = float(w.v[3]) * PI / 180, nx = sinf(a), ny = cosf(a), high = float(s.height), most = float(w.v[0]);
+    const float at = float(s.width) / 2 * nx + high * float(w.v[1]) / 100 * ny, clear = high * float(w.v[2]) / 200, reach = high / 2;
+    auto sigma = [&](float px, float py) { const float t = clamp01((fabsf(px * nx + py * ny - at) - clear) / reach); return most * t * t * (3 - 2 * t); };
+    const float k = scale_of(l), x0 = float(x) * k, y0 = float(y) * k, x1 = x0 + 32 * k, y1 = y0 + 32 * k;
+    float lo = 1e9f, hi = 0;
+    for (float px : {x0, x1}) for (float py : {y0, y1}) { const float v = sigma(px, py); lo = std::min(lo, v); hi = std::max(hi, v); }
+    const float side = (x0 * nx + y0 * ny - at) * (x1 * nx + y1 * ny - at);
+    if (side <= 0 || (x0 * nx + y1 * ny - at) * (x1 * nx + y0 * ny - at) <= 0) lo = 0;
+    // Each strength between two fixed steps is a mix of the pictures softened by those two.
+    auto step_of = [&](float v) { v /= k; return v < 0.35f ? v / 0.35f : 1 + log2f(v / 0.35f) * 2; };
+    auto of_step = [](int n) { return n ? 0.35f * powf(2, float(n - 1) / 2) : 0; };
+    const int first = int(step_of(lo)), last = int(step_of(hi)) + 1;
+    std::vector<F4> soft(size_t(last - first + 1) * TILE * TILE);
+    for (int n = first; n <= last; ++n) {
+        F4* to = &soft[size_t(n - first) * TILE * TILE];
+        if (n) soften(s, l, x, y, TILE, TILE, of_step(n), to, [](const F4& p) { return p; }); else as_it_was(s, l, x, y, to);
+    }
+    each(l, x, y, out, [&](float px, float py, int i, int j) {
+        const float v = std::min(std::max(step_of(sigma(px, py)), float(first)), float(last) - 0.001f);
+        const int n = int(v);
+        const F4* p = &soft[size_t(n - first) * TILE * TILE + size_t(j * TILE + i)];
+        return p[0] + (p[TILE * TILE] - p[0]) * all(v - float(n));
+    });
+}
+
 // ---- effects
 void sharpen(const Work& w, const Source& s, int l, int x, int y, F4* out) {
     F4 soft[TILE * TILE];
@@ -583,6 +683,63 @@ void waves(const Work& w, const Source& s, int l, int x, int y, F4* out) {
     each(l, x, y, out, [&](float px, float py, int, int) { const float d = sinf((px * c + py * n) * k) * high; return pick(s, l, px - n * d, py + c * d); });
 }
 
+// ---- comics: ink in the drawing colour over what is there
+uint32_t scramble(uint32_t v) { return mixed(v * 0x9e3779b1u + 0x51ed270bu); }
+float share(uint32_t v) { return float(scramble(v) >> 8) / 16777216; }
+F4 inked(const F4& p, const F4& ink, float k) { return p + (ink - p) * all(clamp01(k)); }
+void focus(const Work& w, const Source& s, int l, int x, int y, F4* out) {      // wedges that all point to one place
+    const float cx = float(s.width) * float(w.v[4]) / 100, cy = float(s.height) * float(w.v[5]) / 100, half_size = std::min(float(s.width), float(s.height)) / 2;
+    const float hole = half_size * float(w.v[2]) / 100, rough = float(w.v[3]) / 100, wide = float(w.v[1]) / 100, k = scale_of(l);
+    const int n = w.v[0];
+    const F4 ink = paint(w.v[SLIDERS]);
+    each(l, x, y, out, [&](float px, float py, int i, int j) {
+        const F4 p = s.at(l, x + i, y + j);
+        const float dx = px - cx, dy = py - cy, d = hypotf(dx, dy), turn = (atan2f(dy, dx) / (2 * PI) + 0.5f) * float(n);
+        float most = 0;
+        for (int q = -1; q <= 1; ++q) {
+            const int me = (int(floorf(turn)) + q + n) % n;
+            const float mid = floorf(turn) + float(q) + 0.5f + (share(uint32_t(me) * 4) - 0.5f) * 0.9f * rough;
+            const float start = hole * (1 + rough * (share(uint32_t(me) * 4 + 1) - 0.35f) * 1.6f), size = wide * (1 - rough * 0.8f * share(uint32_t(me) * 4 + 2));
+            if (d <= start) continue;
+            const float grown = clamp01((d - start) / (half_size * 1.6f)), half_width = size * grown * 2 * PI * d / float(n) / 2, off = fabsf(turn - mid) * 2 * PI * d / float(n);
+            most = std::max(most, clamp01((half_width - off) / k + 0.5f) * clamp01(half_width * 2 / k));
+        }
+        return inked(p, ink, most);
+    });
+}
+void speed(const Work& w, const Source& s, int l, int x, int y, F4* out) {      // long strokes side by side
+    const float a = float(w.v[0]) * PI / 180, c = cosf(a), n = -sinf(a), k = scale_of(l), gap = float(w.v[1]), wide = float(w.v[2]) / 100, rough = float(w.v[4]) / 100;
+    const float longest = hypotf(float(s.width), float(s.height)), part = longest * float(w.v[3]) / 100, cx = float(s.width) / 2, cy = float(s.height) / 2;
+    const F4 ink = paint(w.v[SLIDERS]);
+    each(l, x, y, out, [&](float px, float py, int i, int j) {
+        const F4 p = s.at(l, x + i, y + j);
+        const float along = (px - cx) * c + (py - cy) * n + longest / 2, across = ((px - cx) * -n + (py - cy) * c) / gap;
+        float most = 0;
+        for (int q = -1; q <= 1; ++q) {
+            const int me = int(floorf(across)) + q;
+            const uint32_t id = uint32_t(me + 100000) * 4;
+            const float mid = float(me) + 0.5f + (share(id) - 0.5f) * 0.9f * rough, size = gap * wide * (1 - rough * 0.8f * share(id + 1));
+            const float length = part * (1 - rough * 0.6f * share(id + 2)), start = (longest - length) * rough * share(id + 3);
+            const float t = (along - start) / length;
+            if (t <= 0 || t >= 1) continue;
+            const float half_width = size * std::min(1.0f, (1 - t) * 1.6f) * std::min(1.0f, t * 12) / 2;
+            most = std::max(most, clamp01((half_width - fabsf(across - mid) * gap) / k + 0.5f) * clamp01(half_width * 2 / k));
+        }
+        return inked(p, ink, most);
+    });
+}
+void panels(const Work& w, const Source& s, int l, int x, int y, F4* out) {     // a page of frames: paper outside, a line around each
+    const float wide = float(s.width), high = float(s.height), edge = float(w.v[5]) / 100 * std::min(wide, high), gx = float(w.v[2]), gy = float(w.v[3]), line = float(w.v[4]), k = scale_of(l);
+    const float cols = float(w.v[1]), rows = float(w.v[0]), cw = std::max(1.0f, (wide - 2 * edge - gx * (cols - 1)) / cols), ch = std::max(1.0f, (high - 2 * edge - gy * (rows - 1)) / rows);
+    const F4 ink = paint(w.v[SLIDERS]), paper = paint(w.v[SLIDERS + 1]);
+    each(l, x, y, out, [&](float px, float py, int i, int j) {
+        const F4 p = s.at(l, x + i, y + j);
+        auto inside = [](float v, float size, float space, float n) { const float m = std::min(std::max(floorf((v + space / 2) / (size + space)), 0.0f), n - 1) * (size + space); return std::min(v - m, m + size - v); };
+        const float d = std::min(inside(px - edge, cw, gx, cols), inside(py - edge, ch, gy, rows));    // above 0: in a frame
+        return inked(inked(p, ink, (line - d) / k + 0.5f), paper, 0.5f - d / k);
+    });
+}
+
 void moved(const Work& w, const Source& s, int l, int x, int y, F4* out) {
     const int size = TILE << l;
     if (!w.field || !w.field->ready() || w.field->still(x * (1 << l), y * (1 << l), x * (1 << l) + size, y * (1 << l) + size)) return as_it_was(s, l, x, y, out);
@@ -603,6 +760,10 @@ const Filter AREA[] = {
     {L"径向模糊（旋转） ...", L"径向模糊（旋转）", "plugin.spin", 3, {{L"角度 :", 0, 10, 90}, {L"中心横向 :", 0, 50, 100}, {L"中心纵向 :", 0, 50, 100}}, same_if_zero, nullptr, spin, 1},
     {L"镜头模糊 ...", L"镜头模糊", "plugin.lens", 2, {{L"半径 :", 0, 12, 100}, {L"亮点 :", 0, 0, 100}}, same_if_zero, nullptr, lens, 1},
     {L"表面模糊 ...", L"表面模糊", "plugin.surface", 2, {{L"半径 :", 0, 6, 30}, {L"阈值 :", 2, 20, 100}}, same_if_zero, nullptr, surface, 1},
+    {L"特殊模糊 ...", L"特殊模糊：颜色相近的才混在一起", "plugin.special", 2, {{L"半径 :", 0, 8, 60}, {L"阈值 :", 2, 25, 120}}, same_if_zero, nullptr, special, 1},
+    {L"方框模糊 ...", L"方框模糊", "plugin.box", 1, {{L"半径 :", 0, 10, 300}}, same_if_zero, nullptr, square, 1},
+    {L"移轴模糊（远近虚化） ...", L"移轴模糊：离清晰带越远越糊", "plugin.tilt", 4, {{L"强度 :", 0, 15, 100}, {L"清晰位置 :", 0, 60, 100}, {L"清晰宽度 :", 0, 20, 100}, {L"角度 :", -90, 0, 90}}, same_if_zero, nullptr, tilt, 1},
+    {L"平均 ...", L"平均：变成选区里的平均颜色", "plugin.average", 1, {{L"强度 :", 0, 100, 100}}, same_if_zero, nullptr, average, 1, Filter::NONE, true},
     {L"锐化 ...", L"锐化", "plugin.sharpen", 2, {{L"强度 :", 0, 80, 400}, {L"半径 ×0.1 :", 5, 15, 200}}, same_if_zero, nullptr, sharpen, 2},
     {L"泛光 ...", L"泛光", "plugin.glow", 3, {{L"强度 :", 0, 60, 200}, {L"半径 :", 1, 25, 300}, {L"亮度门槛 :", 0, 50, 95}}, same_if_zero, nullptr, glow, 2},
     {L"马赛克 ...", L"马赛克", "plugin.mosaic", 1, {{L"格子大小 :", 2, 16, 300}}, never_same, nullptr, mosaic, 2},
@@ -618,9 +779,14 @@ const Filter AREA[] = {
     {L"暗角 ...", L"暗角", "plugin.vignette", 2, {{L"强度 :", -100, 50, 100}, {L"范围 :", 0, 35, 95}}, same_if_zero, nullptr, vignette, 3},
     {L"鱼眼 ...", L"鱼眼", "plugin.fisheye", 2, {{L"强度 :", -100, 50, 100}, {L"大小 :", 10, 100, 140}}, same_if_zero, nullptr, fisheye, 3},
     {L"波浪 ...", L"波浪", "plugin.waves", 3, {{L"高度 :", 0, 10, 200}, {L"波长 :", 4, 100, 1000}, {L"角度 :", 0, 0, 180}}, same_if_zero, nullptr, waves, 3},
-    {L"液化 ...", L"液化", "plugin.liquify", 2, {{L"画笔大小 :", 2, 150, 2000}, {L"力度 :", 1, 60, 100}}, never_same, nullptr, moved, 4, Filter::LIQUIFY},
+    {L"集中线（前景色） ...", L"集中线", "plugin.focus", 6, {{L"数量 :", 12, 140, 600}, {L"粗细 :", 5, 55, 100}, {L"中间留空 :", 0, 45, 150}, {L"参差 :", 0, 60, 100}, {L"中心横向 :", -50, 50, 150}, {L"中心纵向 :", -50, 50, 150}}, never_same, nullptr, focus, 5},
+    {L"速度线（前景色） ...", L"速度线", "plugin.speed", 5, {{L"角度 :", -180, 0, 180}, {L"间隔 :", 4, 18, 300}, {L"粗细 :", 5, 45, 100}, {L"长度 :", 5, 70, 100}, {L"参差 :", 0, 70, 100}}, never_same, nullptr, speed, 5},
+    {L"分格（前景色画线，背景色填缝） ...", L"分格", "plugin.panels", 6, {{L"行 :", 1, 3, 12}, {L"列 :", 1, 2, 12}, {L"横向间距 :", 0, 16, 400}, {L"纵向间距 :", 0, 32, 400}, {L"边框粗细 :", 0, 4, 60}, {L"页边 :", 0, 5, 30}}, never_same, nullptr, panels, 5},
+    {L"液化 ...", L"液化", "plugin.liquify", 2, {{L"画笔大小 :", 2, 150, 2000}, {L"力度 :", 1, 60, 100}}, never_same, nullptr, moved, 4, Filter::LIQUIFY, true},
 };
 const int AREAS = sizeof AREA / sizeof *AREA;
+
+int find(const char* id) { for (int i = 0; i < total(); ++i) if (!strcmp(filter(i).id, id)) return i; return -1; }
 
 void blur(const Source& s, int l, int x, int y, int w, int h, float sigma, F4* out) { soften(s, l, x, y, w, h, sigma, out, [](const F4& p) { return p; }); }
 

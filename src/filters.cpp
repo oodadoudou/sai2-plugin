@@ -237,7 +237,7 @@ bool area_begin(void* self, void* doc, void* layers, const void* settings) {
             t->layer = layer;
             if (!copy_layer(layer, canvas_of(doc), t->source)) return;
             in<void*>(layer, 0x3e0) = reinterpret_cast<void*>(&tile);
-            if (p->filter->panel == Filter::LIQUIFY && in<uint8_t>(doc, 0x294)) cut_out(doc, *t);
+            if (p->filter->cut && in<uint8_t>(doc, 0x294)) cut_out(doc, *t);
             p->taken.push_back(std::move(t));
         });
         if (p->filter->panel == Filter::LIQUIFY) { const RECT c = canvas_of(doc); warp::field().start(c.right - c.left, c.bottom - c.top); p->work.field = &warp::field(); }

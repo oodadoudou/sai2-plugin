@@ -33,6 +33,7 @@ struct Filter {
     void (*area)(const Work& w, const Source& s, int level, int x, int y, F4* out) = nullptr;     // or: a tile from its surroundings
     int group = 0;                  // which part of the menu
     enum Panel { NONE, CURVE, LIQUIFY } panel = NONE;       // a window of our own above the sliders
+    bool cut = false;               // also wants the layer without what lies outside the selection
 };
 extern const Filter LIST[];     // the pixel by pixel ones; area.h has the others
 extern const int COUNT;

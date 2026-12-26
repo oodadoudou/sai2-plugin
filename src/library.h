@@ -1,0 +1,9 @@
+#pragma once
+// Colour tables and gradients the user keeps: which one a filter works with.
+#include <windows.h>
+
+namespace library {
+void open_lut(HWND owner);                      // asks for a .cube file, then opens the filter
+HMENU gradient_menu(int first_id);              // built-in, the user's own, and bringing in more
+void gradient_chosen(HWND owner, int which);    // which: id minus first_id
+}  // namespace library

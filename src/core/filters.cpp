@@ -1,4 +1,5 @@
 #include "filters.h"
+#include "lut.h"
 #include <math.h>
 #include <string.h>
 #include <algorithm>
@@ -117,6 +118,25 @@ void gradient(const Work& w, float* rgb) {
     for (int i = 0; i < 3; ++i) rgb[i] += (to[i] - rgb[i]) * w.f[0];
 }
 
+void look_up_prepare(Work& w) { w.same = !w.v[0] || (!lut_now.n1 && !lut_now.n3); w.f[0] = float(w.v[0]) / 100; }
+void look_up(const Work& w, float* rgb) { float to[3] = {rgb[0], rgb[1], rgb[2]}; lut_now.apply(to); for (int i = 0; i < 3; ++i) rgb[i] += (to[i] - rgb[i]) * w.f[0]; }
+
+void preset_prepare(Work& w) {
+    w.same = !w.v[0];
+    w.f[0] = float(w.v[0]) / 100;
+    const float power = powf(4, -float(w.v[1]) / 100);
+    for (int c = 0; c < 3; ++c) for (int i = 0; i <= 1024; ++i) {
+        const float t = powf(float(i) / 1024, power) * 1024, x = w.v[2] ? 1024 - t : t;
+        const int k = std::min(int(x), 1023);
+        w.tone[c][i] = gradient_now[c][k] + (gradient_now[c][k + 1] - gradient_now[c][k]) * (x - float(k));
+    }
+}
+void preset(const Work& w, float* rgb) {
+    const float x = clamp01(to_lab(rgb).l) * 1024;
+    const int k = std::min(int(x), 1023);
+    for (int i = 0; i < 3; ++i) rgb[i] += (w.tone[i][k] + (w.tone[i][k + 1] - w.tone[i][k]) * (x - float(k)) - rgb[i]) * w.f[0];
+}
+
 void steps_prepare(Work& w) { w.same = false; w.f[0] = float(w.v[0]); }
 void steps(const Work& w, float* rgb) { for (int i = 0; i < 3; ++i) rgb[i] = std::min(floorf(rgb[i] * w.f[0]), w.f[0] - 1) / (w.f[0] - 1); }
 
@@ -189,6 +209,8 @@ const Filter LIST[] = {
     {L"色调分离 ...", L"色调分离", "plugin.steps", 1, {{L"层数 :", 2, 6, 32}}, steps_prepare, steps},
     {L"二值化 ...", L"二值化", "plugin.threshold", 1, {{L"分界 :", 0, 128, 255}}, threshold_prepare, threshold},
     {L"反相 ...", L"反相", "plugin.invert", 1, {{L"强度 :", 0, 100, 100}}, invert_prepare, invert},
+    {L"颜色查找（.cube 文件） ...", L"颜色查找", "plugin.lut", 1, {{L"强度 :", 0, 100, 100}}, look_up_prepare, look_up, nullptr, 6},
+    {L"渐变映射预设", L"渐变映射预设", "plugin.preset", 3, {{L"强度 :", 0, 100, 100}, {L"偏向 :", -100, 0, 100}, {L"颠倒 :", 0, 0, 1}}, preset_prepare, preset, nullptr, 6},
 };
 const int COUNT = sizeof LIST / sizeof *LIST;
 

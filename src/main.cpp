@@ -11,6 +11,7 @@
 #include "engine.h"
 #include "filters.h"
 #include "frame.h"
+#include "library.h"
 #include "panel.h"
 #include "sai.h"
 #include "stats.h"
@@ -113,14 +114,19 @@ void gray_menu(HWND from) {
     SetForegroundWindow(main_window);
 }
 
-constexpr int STAMP = 1000, FRAME = 1001;
+constexpr int STAMP = 1000, FRAME = 1001, LUT = 1002, GRADIENTS = 3000;
 void filter_menu(HWND from) {
     HMENU m = CreatePopupMenu();
     const bool ready = filter_host::ready() && IsWindowEnabled(main_window);
-    static const wchar_t* const GROUPS[] = {L"调色", L"模糊", L"特效", L"风格"};
-    for (int g = 0; g < 4; ++g) {
+    static const wchar_t* const GROUPS[] = {L"调色", L"模糊", L"特效", L"风格", nullptr, L"漫画"};
+    for (int g = 0; g < 6; ++g) {
+        if (!GROUPS[g]) continue;
         HMENU part = CreatePopupMenu();
         for (int i = 0; i < filters::total(); ++i) if (filters::filter(i).group == g) AppendMenuW(part, MF_STRING | (ready ? 0 : MF_GRAYED), UINT_PTR(i + 1), filters::filter(i).menu);
+        if (g == 0) {
+            AppendMenuW(part, MF_STRING | (ready ? 0 : MF_GRAYED), LUT, filters::filter(filters::find("plugin.lut")).menu);
+            AppendMenuW(part, MF_POPUP | (ready ? 0 : MF_GRAYED), UINT_PTR(library::gradient_menu(GRADIENTS)), filters::filter(filters::find("plugin.preset")).menu);
+        }
         AppendMenuW(m, MF_POPUP, UINT_PTR(part), GROUPS[g]);
     }
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
@@ -135,6 +141,8 @@ void filter_menu(HWND from) {
     SetForegroundWindow(main_window);
     if (c == STAMP) bridge::post([] { edits::stamp_visible(); });
     else if (c == FRAME) bridge::post([] { frame::start(); });
+    else if (c == LUT) library::open_lut(main_window);
+    else if (c >= GRADIENTS) library::gradient_chosen(main_window, c - GRADIENTS);
     else if (c) bridge::post([c] { filter_host::open(c - 1); });     // SAI2 itself says why when a layer is locked
 }
 

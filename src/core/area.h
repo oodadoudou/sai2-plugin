@@ -39,6 +39,7 @@ void blur(const Source& s, int l, int x, int y, int w, int h, float sigma, F4* o
 extern const Filter AREA[];
 extern const int AREAS;
 inline int total() { return COUNT + AREAS; }
+int find(const char* id);                   // its number, or -1
 inline const Filter& filter(int i) { return i < COUNT ? LIST[i] : AREA[i - COUNT]; }
 
 }  // namespace filters
