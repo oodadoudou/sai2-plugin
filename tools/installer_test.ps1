@@ -1,8 +1,8 @@
-﻿# The installer on throwaway folders; no SAI2 is started.
+﻿# The installer on throwaway folders; no SAI2 is started. $env:SAI2_EXE: full path of a sai2.exe to copy.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot; $t = Join-Path $env:TEMP ("sai2 安装测试 " + [guid]::NewGuid().ToString('N').Substring(0, 6)); $pkg = "$t\包"; $bad = 0
 New-Item -ItemType Directory $pkg, "$t\SAI 2", "$t\other" | Out-Null
-Copy-Item "$root\installer\*" $pkg; Copy-Item "$root\build\mscms.dll" $pkg; Copy-Item "$root\test-sai2\*" "$t\SAI 2" -Recurse; Copy-Item "$root\test-sai2\sai2.exe" "$t\other"
+Copy-Item "$root\installer\*" $pkg; Copy-Item "$root\build\mscms.dll" $pkg; foreach ($d in 'SAI 2', 'other') { Copy-Item -LiteralPath $env:SAI2_EXE "$t\$d\sai2.exe" }
 $b = [IO.File]::ReadAllBytes("$t\other\sai2.exe"); $b[5000] = $b[5000] -bxor 1; [IO.File]::WriteAllBytes("$t\other\sai2.exe", $b)
 function Run($a, $d) { $o = & powershell -NoProfile -ExecutionPolicy Bypass -File "$pkg\install.ps1" -Action $a -SaiDir $d; $script:code = $LASTEXITCODE; $o -join "`n" }
 function Snap($d) { (Get-ChildItem $d -Recurse -File | ForEach-Object { $_.FullName + (Get-FileHash -LiteralPath $_.FullName).Hash + $_.LastWriteTimeUtc.Ticks }) -join '|' }

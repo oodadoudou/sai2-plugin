@@ -1,6 +1,4 @@
-# 用户的程序、设置、画，以及工具和编译结果，都不进仓库
-test-sai2/
-test-profile/
+# 程序、设置、画、工具和编译结果都不进仓库
 backup/
 .devtools/
 .cache/
@@ -13,3 +11,8 @@ shots/
 sai2.exe
 7ewl.dll
 dist/
+# 个人的东西只留在本机：自己的配色、调研和对话笔记
+src/core/my_themes.inc
+docs/HANDOVER.md
+docs/FINDINGS.md
+docs/plugin-features.md
