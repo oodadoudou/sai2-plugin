@@ -23,6 +23,8 @@
 #include "thumb.h"
 #include "timelapse.h"
 #include "timelapse_ui.h"
+#include "brushbox.h"
+#include "brushes_ui.h"
 #include "store.h"
 #include "tools.h"
 #include "view.h"
@@ -75,6 +77,7 @@ void apply(const Settings& s) {
     stats::look_changed();
     actions_ui::look_changed();
     timelapse_ui::look_changed();
+    brushes_ui::look_changed();
 }
 
 void place_button();
@@ -185,6 +188,7 @@ void more_menu(HWND from) {
     HMENU m = CreatePopupMenu();
     AppendMenuW(m, MF_STRING | (actions_ui::open() ? MF_CHECKED : 0) | (actions::ready() ? 0 : MF_GRAYED), 1, L"动作（录下操作，一键重做）");
     AppendMenuW(m, MF_STRING | (timelapse_ui::open() ? MF_CHECKED : 0), 2, tool_settings.reel_on ? L"缩时录像（正在录）" : L"缩时录像");
+    AppendMenuW(m, MF_STRING | (brushes_ui::open() ? MF_CHECKED : 0), 3, L"笔刷管理（改名、分组、导入导出）");
     RECT r;
     GetWindowRect(from, &r);
     SetForegroundWindow(from);
@@ -193,6 +197,7 @@ void more_menu(HWND from) {
     SetForegroundWindow(main_window);
     if (c == 1) actions_ui::toggle();
     if (c == 2) timelapse_ui::toggle();
+    if (c == 3) brushes_ui::toggle();
 }
 
 // The way in: small buttons on the empty part of SAI2's menu row.
@@ -307,6 +312,7 @@ LRESULT CALLBACK dev_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (c->dwData == 11 && c->cbData == 4) {      // edits by number
         const int what = *static_cast<const int*>(c->lpData);
         if (what == 50) { actions_ui::toggle(); return 1; }
+        if (what == 48) { brushes_ui::toggle(); return 1; }
         if (what == 49) { timelapse_ui::toggle(); return 1; }       // windows belong to this thread
         bool ok = false;
         return bridge::run([&] { if (what == 0) ok = stamp(); if (what == 1) ok = frame::start(); if (what == 3) ok = cursor::show(POINT{700, 400}); if (what == 4) cursor::enable(false); if (what >= 20 && what < 28) { tool_settings.snap_turn = (what - 20) & 1; tool_settings.pick_unlocked = (what - 20) & 2; tool_settings.erase_locked = (what - 20) & 4; } if (what >= 1000 && what < 2000) ok = thumb::test(what - 1000); if (what == 51) actions::undo_last(); if (what == 52) actions::halt(); if (what >= 59 && what < 80) actions::record(what - 60); if (what >= 80 && what < 100) actions::play(what - 80); if (what == 40) ok = live::edit(); if (what == 41) recolor(); if (what >= 2000) ok = add_live(what - 2000); }) && ok;
@@ -380,6 +386,7 @@ DWORD WINAPI worker(void*) {
     thumb::stop();
     actions_ui::close();
     timelapse_ui::close();
+    brushes_ui::close();
     bridge::run(timelapse::stop);
     form::close();
     bridge::run(actions::stop);
@@ -421,6 +428,10 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID exiting) {
         if (GetModuleFileNameW(nullptr, path, 1024) && (name = wcsrchr(path, L'\\')) && !_wcsicmp(name + 1, L"sai2.exe")) store::log(L"这个 SAI2 版本还没适配，插件没有动作");
         return TRUE;
     }
+#ifndef PLUGIN_DEV
+    const bool safe = GetAsyncKeyState(VK_SHIFT) < 0;
+    brushbox::at_start(safe);           // before SAI2 reads its brushes
+#endif
     if (GetAsyncKeyState(VK_SHIFT) < 0) { store::log(L"按着 Shift 启动：安全模式，插件没有动作"); return TRUE; }
 #ifdef PLUGIN_DEV
     // The development loader's reference goes away when it removes its hook: hold one of our own.

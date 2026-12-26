@@ -156,6 +156,7 @@ ToolSettings load_tools() {
     rect("diary_place", &s.diary);
     rect("actions_place", &s.actions);
     rect("reels_place", &s.reels);
+    rect("brushes_place", &s.brushes);
     number("reel_every", &s.reel_every, 1, 60);
     return s;
 }
@@ -170,6 +171,7 @@ bool save_tools(const ToolSettings& s) {
     line("more_button=%d\n", int(s.more_button));
     line("reel_on=%d\nreel_every=%d\n", int(s.reel_on), s.reel_every);
     line("reels_place=%ld,%ld,%ld,%ld\n", s.reels.left, s.reels.top, s.reels.right, s.reels.bottom);
+    line("brushes_place=%ld,%ld,%ld,%ld\n", s.brushes.left, s.brushes.top, s.brushes.right, s.brushes.bottom);
     line("actions_place=%ld,%ld,%ld,%ld\n", s.actions.left, s.actions.top, s.actions.right, s.actions.bottom);
     return write_file(folder() + L"\\tools.ini", all);
 }

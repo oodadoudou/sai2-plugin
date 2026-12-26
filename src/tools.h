@@ -17,9 +17,9 @@ struct ToolSettings {
     bool pick_unlocked = false; // merged colour without locked layers
     bool erase_locked = false;  // rub out although transparency is locked
     bool turn_frame = true;     // ` while dragging in a free transform
-    RECT picker{}, gray{}, diary{}, actions{}, reels{};
+    RECT picker{}, gray{}, diary{}, actions{}, reels{}, brushes{};      // last place and size, empty: not opened yet
     bool reel_on = false;       // time-lapse recording
-    int reel_every = 2;         // seconds between two frames at least     // last place and size, empty: not opened yet
+    int reel_every = 2;         // seconds between two frames at least
 };
 
 namespace tools {
