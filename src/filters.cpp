@@ -5,7 +5,10 @@
 #include <memory>
 #include <vector>
 #include "core/area.h"
+#include "curve.h"
 #include "sai.h"
+
+extern "C" IMAGE_DOS_HEADER __ImageBase;
 
 namespace filter_host {
 namespace {
@@ -36,13 +39,15 @@ static_assert(offsetof(Desc, pixels) == 0x50 && offsetof(Desc, title) == 0x74 &&
 struct Taken { char* layer; Source source; };           // a layer as it was when the filter opened
 struct Params {
     Work work;
-    int value[VALUES];
+    int value[ALL];
     HWND slider[SLIDERS];
     const Filter* filter;
     void* object;
     std::vector<std::unique_ptr<Taken>> taken;
 };
 constexpr int MOST = 48, STEP = 32;
+constexpr int CURVE_ROWS = 10;      // empty rows of SAI2's dialog that make room for the graph
+int rows_of(const Filter& f) { return f.curves ? CURVE_ROWS : f.count; }
 Params params[MOST];
 
 // SAI2's own structures, as far as they are needed.
@@ -77,7 +82,7 @@ LRESULT slid(void*, int id, unsigned what, void*, void* control, void*, void* di
     auto* p = static_cast<Params*>(call<void*(void*)>(at().owner)(dialog));
     if (!p || !control || what < 0x544 || what > 0x546) return 0;
     const int n = (id - 0x10001) % STEP / 2 - 1;
-    if (n < 0 || n >= p->filter->count) return 0;
+    if (n < 0 || n >= p->filter->count) return 0;     // the rows under the curve graph too
     p->value[n] = *reinterpret_cast<int*>(static_cast<char*>(control) + 0xc8);
     call<void()>(at().changed[what - 0x544])();
     return 0;
@@ -92,13 +97,15 @@ void build(void* self, HWND dialog, void* box, void*) {
     void* grid = call<void*(void*, int, int)>(at().grid)(rows, 2, 3);
     call<void(void*, int, int)>(at().column)(grid, 1, 0x200);
     call<void(void*, int, int)>(at().column)(grid, 2, 0);
-    for (int i = 0; i < p->filter->count; ++i) {
-        const Slider& s = p->filter->slider[i];
+    static const Slider empty = {L"", 0, 0, 1};
+    for (int i = 0; i < rows_of(*p->filter); ++i) {
+        const Slider& s = p->filter->curves ? empty : p->filter->slider[i];
         if (i) call<void(void*, int, int)>(at().gap)(rows, 0, 1);
         void* row = call<void*(void*, void*, int, int)>(at().row)(rows, grid, 0, 0);
         call<void*(void*, int, int, int)>(at().label)(row, 1, 0, id_of(me, 1 + 2 * i));
         call<void*(void*, int, int, int, decltype(&slid), int, int, int, int, void*, int, int, int)>(at().slider)(row, 2, 0, id_of(me, 2 + 2 * i), slid, 0, 0, 0x169, 0, nullptr, s.min, s.min < 0 ? 0 : s.min, s.max);     // counted from 0, or from the left end
     }
+    if (p->filter->curves) for (int c = 0; c < CHANNELS; ++c) curve_reset(p->value + VALUES + c * (1 + KNOTS));
     for (int i = 0; i < p->filter->count; ++i) {
         p->slider[i] = GetDlgItem(dialog, id_of(me, 2 + 2 * i));
         p->value[i] = p->filter->slider[i].start;
@@ -229,6 +236,45 @@ bool area_preview(void* self, bool, const void* s, RECT* area) {
 }
 bool area_commit(void* self, const void* s, RECT* area) { return area_preview(self, true, s, area); }
 
+// ---- the curve graph
+bool count_colours(void*, void*, void* layers, const void*) {      // how often each value occurs, from a sample
+    static unsigned n[3][256];
+    memset(n, 0, sizeof n);
+    each_layer(layers, [&](char* layer) {
+        void* image = in<int>(layer, 0x204) == 4 && in<uint8_t>(layer, 0x208) == 0 ? in<void*>(layer, 0xf0) : nullptr;
+        if (!image) return;
+        auto** states = in<const uint8_t**>(image, 0);
+        auto** cells = in<const uint64_t**>(image, 8);
+        for (int y = in<int>(image, 0x24); y < in<int>(image, 0x2c); ++y) for (int x = in<int>(image, 0x20); x < in<int>(image, 0x28); ++x) {
+            auto add = [&](const uint16_t* p, unsigned times) { if (p[3] > 1000) for (int c = 0; c < 3; ++c) n[c][std::min(255, p[2 - c] * 255 / p[3])] += times; };
+            const auto* px = reinterpret_cast<const uint16_t*>(cells[y][x]);
+            if (states[y][x] & 1) for (int i = 5; i < 1024; i += 13) add(px + i * 4, 1);
+            else if (states[y][x] & 2) { uint16_t p[4]; memcpy(p, &cells[y][x], 8); add(p, 79); }
+        }
+    });
+    curve::histogram(n);
+    return true;
+}
+
+void put_graph(Params& p, int index) {
+    struct Find { int id; HWND found; };
+    RECT all{};
+    HWND dialog = nullptr;
+    for (int i = 0; i < CURVE_ROWS; ++i) for (int part = 1; part <= 2; ++part) {
+        Find f{id_of(index, part + 2 * i), nullptr};
+        EnumThreadWindows(GetCurrentThreadId(), [](HWND w, LPARAM l) -> BOOL { auto* f = reinterpret_cast<Find*>(l); f->found = GetDlgItem(w, f->id); return !f->found; }, LPARAM(&f));
+        if (!f.found) continue;
+        RECT r;
+        GetWindowRect(f.found, &r);
+        UnionRect(&all, &all, &r);
+        dialog = GetParent(f.found);
+        ShowWindow(f.found, SW_HIDE);
+    }
+    if (!dialog) return;
+    MapWindowPoints(nullptr, dialog, reinterpret_cast<POINT*>(&all), 2);
+    curve::open(dialog, all, reinterpret_cast<HINSTANCE>(&__ImageBase), {p.value + VALUES, [](int what) { call<void()>(at().changed[what])(); }});
+}
+
 }  // namespace
 
 bool ready() { return sai::at<void*>(at().app) && sai::at<void*>(at().doc) && !sai::at<int>(at().busy) && !sai::at<void*>(at().current); }
@@ -240,7 +286,7 @@ Result open(int index) {
     *reinterpret_cast<uint32_t*>(&texts[0].text) = sizeof texts / sizeof *texts;
     for (int f = 0; f < total(); ++f) {
         texts[id_of(f, 0) & 0xffff].text = filter(f).title;
-        for (int i = 0; i < filter(f).count; ++i) texts[id_of(f, 1 + 2 * i) & 0xffff].text = filter(f).slider[i].label;
+        for (int i = 0; i < rows_of(filter(f)); ++i) texts[id_of(f, 1 + 2 * i) & 0xffff].text = filter(f).curves ? L"" : filter(f).slider[i].label;
     }
     put_all(texts);
     Params& p = params[index];
@@ -250,7 +296,7 @@ Result open(int index) {
         d.destroy = [](void*) {};
         d.settings = settings;
         d.build = build;
-        d.begin = [](void*, void*, void*, const void*) { return true; };
+        d.begin = p.filter->curves ? count_colours : [](void*, void*, void*, const void*) { return true; };
         d.end = [](void*) {};
         d.preview = [](void* self, bool, const void* s, RECT*) { take(self, s); return true; };
         d.commit = [](void* self, const void* s, RECT*) { take(self, s); return true; };
@@ -266,12 +312,16 @@ Result open(int index) {
         if (!p.object) return FAILED;
     }
     for (int i = 0; i < 2; ++i) p.value[SLIDERS + i] = int(sai::at<uint32_t>(sai::host->draw_color + 4 * i) & 0xffffff);     // the background colour lies right behind
-    return call<int(void*)>(at().show)(p.object) ? FAILED : OPENED;
+    if (p.filter->curves) curve::histogram(nullptr);
+    if (call<int(void*)>(at().show)(p.object)) return FAILED;
+    if (p.filter->curves) put_graph(p, index);
+    return OPENED;
 }
 
 void stop() {
     void* now = sai::at<void*>(at().current);
     for (Params& p : params) if (now && p.object == now) call<void(void*, int)>(at().close)(now, 0);    // cancel
+    curve::close();
     put_all(nullptr);
 }
 

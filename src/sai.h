@@ -22,6 +22,17 @@ struct Filters {                        // SAI2's own filter machinery, and the 
     uintptr_t stale;                    // void(doc, const RECT*, int level, int bits): 0xe0 = draw these tiles again
 };
 
+struct Edits {                          // the steps SAI2's layer commands are made of; all but run are for its worker thread
+    uintptr_t run;                      // int(void (*work)(Task*), doc, void* arg): UI thread, waits until it is done
+    uintptr_t settle;                   // void(doc)
+    uintptr_t step, step_name;          // void(doc, int what, bool), void(doc, const wchar_t*): one entry of the undo list
+    uintptr_t add_layer, make_current;  // Layer*(doc, NewLayer*), void(doc, Layer*)
+    uintptr_t change;                   // Change*(doc, Layer*, int kind): 2 = its pixels
+    uintptr_t flatten;                  // void(doc, Layer*, Change*, RECT*): writes what the canvas shows into the layer
+    uintptr_t changed;                  // void(Change*, doc, Layer*)
+    uintptr_t finish[5];                // void(doc), in this order: rebuild lists and redraw
+};
+
 struct Host {
     const char* name;
     uint64_t text_fnv;                  // FNV-1a 64 of .text in the sai2.exe file
@@ -37,6 +48,7 @@ struct Host {
     uintptr_t set_draw_color;           // void(uint64 of four 16-bit b, g, r, 0): what a palette click calls
     int canvas_id;                      // control id of the area the canvas views lie in
     Filters filters;
+    Edits edits;
 };
 extern const Host* host;                // null: unknown build, the plugin does nothing
 extern uintptr_t base;

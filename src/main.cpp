@@ -5,6 +5,7 @@
 #include <atomic>
 #include "bridge.h"
 #include "core/area.h"
+#include "edits.h"
 #include "engine.h"
 #include "filters.h"
 #include "panel.h"
@@ -105,6 +106,7 @@ void gray_menu(HWND from) {
     SetForegroundWindow(main_window);
 }
 
+constexpr int STAMP = 1000;
 void filter_menu(HWND from) {
     HMENU m = CreatePopupMenu();
     const bool ready = filter_host::ready() && IsWindowEnabled(main_window);
@@ -114,13 +116,16 @@ void filter_menu(HWND from) {
         for (int i = 0; i < filters::total(); ++i) if (filters::filter(i).group == g) AppendMenuW(part, MF_STRING | (ready ? 0 : MF_GRAYED), UINT_PTR(i + 1), filters::filter(i).menu);
         AppendMenuW(m, MF_POPUP, UINT_PTR(part), GROUPS[g]);
     }
+    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(m, MF_STRING | (ready ? 0 : MF_GRAYED), STAMP, L"盖印可见图层");
     RECT r;
     GetWindowRect(from, &r);
     SetForegroundWindow(from);
     const int c = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTALIGN, r.right, r.bottom, 0, from, nullptr);
     DestroyMenu(m);
     SetForegroundWindow(main_window);
-    if (c) bridge::post([c] { filter_host::open(c - 1); });     // SAI2 itself says why when a layer is locked
+    if (c == STAMP) bridge::post([] { edits::stamp_visible(); });
+    else if (c) bridge::post([c] { filter_host::open(c - 1); });     // SAI2 itself says why when a layer is locked
 }
 
 // The way in: small buttons on the empty part of SAI2's menu row.
@@ -205,7 +210,7 @@ LRESULT CALLBACK dev_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         int result = -1;
         return bridge::run([&] { result = filter_host::open(what); }) ? result + 1 : 0;
     }
-    if (beside && c->dwData != 5 && c->dwData != 7 && c->dwData != 9 && c->dwData != 10) return 0;
+    if (beside && c->dwData != 5 && c->dwData != 7 && c->dwData != 9 && c->dwData < 10) return 0;
     if (c->dwData == 1 && c->cbData == sizeof(engine::Table)) {     // raw colours into the table in use
         engine::Table t;
         memcpy(t, c->lpData, sizeof t);
@@ -223,6 +228,11 @@ LRESULT CALLBACK dev_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         int v[3];
         memcpy(v, c->lpData, 12);
         return bridge::run([&] { engine::fake_mouse(HWND(INT_PTR(v[0])), v[1], v[2]); });
+    }
+    if (c->dwData == 11 && c->cbData == 4) {      // edits by number
+        const int what = *static_cast<const int*>(c->lpData);
+        bool ok = false;
+        return bridge::run([&] { if (what == 0) ok = edits::stamp_visible(); }) && ok;
     }
     if (c->dwData == 10 && c->cbData == 16) return bridge::run([&] { engine::fake_keys(static_cast<const int*>(c->lpData)); });
     if (c->dwData == 6 && c->cbData == 4) {       // 1 colour window, 2 grey window, 3 grey canvas
@@ -287,7 +297,7 @@ DWORD WINAPI worker(void*) {
     UnregisterClassW(d.lpszClassName, g_module);
     UnregisterClassW(L"Sai2ThemePanel", g_module);
     UnregisterClassW(L"Sai2ThemePrompt", g_module);
-    for (auto* name : {L"Sai2ColorWindow", L"Sai2ScreenPicker", L"Sai2GrayWindow", L"Sai2GrayCover"}) UnregisterClassW(name, g_module);
+    for (auto* name : {L"Sai2ColorWindow", L"Sai2ScreenPicker", L"Sai2GrayWindow", L"Sai2GrayCover", L"Sai2PluginCurve"}) UnregisterClassW(name, g_module);
     if (!beside) bridge::run([] { engine::set_font(L"", false); for (int s = 0; s < 2; ++s) engine::write_table(s, engine::official(s)); engine::refresh(); engine::stop(); });
     bridge::close();
     Sleep(500);     // let SAI2's thread leave our code

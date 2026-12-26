@@ -134,11 +134,55 @@ void levels_prepare(Work& w) {
 }
 void levels(const Work& w, float* rgb) { for (int i = 0; i < 3; ++i) rgb[i] = look_up(w.curve, 4096, rgb[i]); }
 
+void curves_prepare(Work& w) {
+    w.same = true;
+    for (int c = 0; c < CHANNELS; ++c) w.same &= curve_is_straight(w.v + VALUES + c * (1 + KNOTS));
+    float whole[4097];
+    curve_table(w.v + VALUES, whole, 4096);
+    for (int c = 0; c < 3; ++c) {
+        curve_table(w.v + VALUES + (c + 1) * (1 + KNOTS), w.tone[c], 1024);
+        for (float& v : w.tone[c]) v = look_up(whole, 4096, v);
+    }
+}
+void curves_color(const Work& w, float* rgb) { for (int i = 0; i < 3; ++i) rgb[i] = look_up(w.tone[i], 1024, rgb[i]); }
+
 }  // namespace
+
+void curve_reset(int* c) { memset(c, 0, (1 + KNOTS) * sizeof *c); c[0] = 2; c[2] = 255 << 8 | 255; }
+bool curve_is_straight(const int* c) { return c[0] == 2 && c[1] == 0 && c[2] == (255 << 8 | 255); }
+
+void curve_table(const int* c, float* out, int n) {
+    // A natural cubic spline, level before the first point and after the last.
+    double x[KNOTS], y[KNOTS], bend[KNOTS] = {}, u[KNOTS] = {};
+    int count = 0;
+    for (int i = 0; i < std::min(std::max(c[0], 0), KNOTS); ++i) {
+        const double at = (c[1 + i] >> 8 & 255) / 255.0;
+        if (count && at <= x[count - 1]) continue;
+        x[count] = at;
+        y[count++] = (c[1 + i] & 255) / 255.0;
+    }
+    if (!count) { for (int i = 0; i <= n; ++i) out[i] = float(i) / float(n); return; }
+    for (int i = 1; i < count - 1; ++i) {
+        const double s = (x[i] - x[i - 1]) / (x[i + 1] - x[i - 1]), p = s * bend[i - 1] + 2;
+        bend[i] = (s - 1) / p;
+        u[i] = (6 * ((y[i + 1] - y[i]) / (x[i + 1] - x[i]) - (y[i] - y[i - 1]) / (x[i] - x[i - 1])) / (x[i + 1] - x[i - 1]) - s * u[i - 1]) / p;
+    }
+    if (count) bend[count - 1] = 0;
+    for (int i = count - 2; i >= 0; --i) bend[i] = bend[i] * bend[i + 1] + u[i];
+    for (int i = 0, k = 0; i <= n; ++i) {
+        const double t = double(i) / n;
+        if (t <= x[0]) { out[i] = float(y[0]); continue; }
+        if (t >= x[count - 1]) { out[i] = float(y[count - 1]); continue; }
+        while (t > x[k + 1]) ++k;
+        const double h = x[k + 1] - x[k], a = (x[k + 1] - t) / h, b = (t - x[k]) / h;
+        out[i] = clamp01(float(a * y[k] + b * y[k + 1] + ((a * a * a - a) * bend[k] + (b * b * b - b) * bend[k + 1]) * h * h / 6));
+    }
+}
 
 const Filter LIST[] = {
     {L"保明度调色 ...", L"保明度调色", "plugin.tone", 3, {{L"色相 :", -180, 0, 180}, {L"鲜艳度 :", -100, 0, 100}, {L"明度 :", -100, 0, 100}}, tone_prepare, tone},
     {L"色阶 ...", L"色阶", "plugin.levels", 3, {{L"暗部 :", 0, 0, 254}, {L"中间调 :", -100, 0, 100}, {L"亮部 :", 1, 255, 255}}, levels_prepare, levels},
+    {L"曲线 ...", L"曲线", "plugin.curves", 0, {}, curves_prepare, curves_color, nullptr, 0, true},
     {L"色彩平衡 ...", L"色彩平衡", "plugin.balance", 3, {{L"青 - 红 :", -100, 0, 100}, {L"洋红 - 绿 :", -100, 0, 100}, {L"黄 - 蓝 :", -100, 0, 100}}, balance_prepare, balance},
     {L"自然饱和度 ...", L"自然饱和度", "plugin.vibrance", 1, {{L"自然饱和度 :", -100, 0, 100}}, vibrance_prepare, vibrance},
     {L"渐变映射（前景色到背景色） ...", L"渐变映射：暗处用前景色，亮处用背景色", "plugin.gradient", 2, {{L"强度 :", 0, 100, 100}, {L"偏向 :", -100, 0, 100}}, gradient_prepare, gradient},
