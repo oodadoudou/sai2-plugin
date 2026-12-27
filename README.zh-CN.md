@@ -22,19 +22,20 @@
 
 捏一个大形，转到想要的角度，一键放进画布当新图层，照着画。
 
-- **从基本形开始**：球、方块、圆柱、圆锥、圆环、胶囊、平板、写实人头、漫画头，也可以打开 OBJ 模型。
+- **从基本形开始**：球、方块、圆柱、圆锥、圆环、胶囊、平板、写实人头、漫画头，也可以打开 GLB、FBX、OBJ、STL、PLY 模型。
 - **捏**：堆、膨胀、拉长、抓、抹平、压平、捏、刻线、上色，支持笔压、左右对称和撤销。
 - **分部件**：每个形状都是单独的部件，用模型上的手柄移动、旋转、缩放，还能隐藏、复制、镜像、合并、减去。
 - **管子**：画一笔就是一缕头发、一条尾巴或一只手臂，之后拖圆点改弯度和粗细。
 - **遮罩**：涂住不想动的地方，剩下的绕着遮罩边缘转，用来弯手臂、转脖子；遮住的地方还能变成有厚度的衣服。
-- **车削和剪切**：画半边轮廓就转出花瓶、帽子；画一圈切掉一块，画一条线切成两半。
-- **重新布线**：大改之后点一下，表面重新变均匀，疏密自己定。
+- **陶轮和剪切**：画半边轮廓就转出花瓶、帽子；画一圈切掉一块，画一条线切成两半。
+- **重铺表面**：大改之后点一下，表面重新变均匀，疏密自己定。
 - **镜头和灯光**：随便转，也可以直接跳到正、侧、背、上和 3/4 角度；镜头从广角到长焦，灯光拖着走。
-- **四种样子**：灰模看明暗，线条拿来描，颜色直接用，赛璐璐是硬边影子。影子的大小、软硬、颜色和线条粗细都能调。
-- **放进画布**：可以合成一层，也可以把底色、影子、线条分成三层，都是一步撤销。想换角度，转好再点「更新图层」，原来那层直接换掉。捏的时候还能把画布垫在后面对着看。
-- **存下来**：可以存工程，也可以导出 OBJ、STL 给别的 3D 软件用。下次打开会接着上次的模型。
+- **四种样子**：灰模看明暗，线稿拿来描，颜色直接用，赛璐璐是硬边影子，还能给模型加描线。影子的大小、软硬、颜色和线条粗细都能调。
+- **放进画布**：可以合成一层，也可以把底色、影子、线条分成三层，都是一步撤销。想换角度，转好再点「更新图层」，原来那层直接换掉；也可以点「画布上转」，直接在画布上转模型。捏的时候还能把画布垫在后面对着看。
+- **存下来**：可以存工程，也可以导出 OBJ、STL 给别的 3D 软件用。下次打开会接着上次的模型。选中以前放进画布的 3D 图层，点「取回模型」就能接着改。
+- **转一圈**：模型转一圈，直接变成一段动画。
 
-<img src="assets/readme/screenshots/3d-looks.webp" width="100%" alt="同一个头的灰模、线条和赛璐璐">
+<img src="assets/readme/screenshots/3d-looks.webp" width="100%" alt="同一个头的灰模、线稿和赛璐璐">
 
 ### 滤镜
 
@@ -76,16 +77,30 @@
 ### 成品
 
 <p align="center">
-  <img src="assets/readme/screenshots/showcase.webp" width="34%" alt="放进胶片框的画">
-  <img src="assets/readme/screenshots/mockup.webp" width="29%" alt="印在马克杯上的画">
-  <img src="assets/readme/screenshots/slice.webp" width="35%" alt="切成九张的画">
+  <img src="assets/readme/screenshots/showcase.webp" width="42%" alt="放进胶片框的画">
+  <img src="assets/readme/screenshots/slice.webp" width="43%" alt="切成九张的画">
 </p>
 
 - **缩时**：边画边录，导出 MP4。默认关闭，要自己打开。
 - **切图**：按格子或自己拖的线切开，存成 PNG 或 JPG。
 - **展示图**：胶片、唱片、播放器、车票、小票、环形，发图时直接套。
-- **打样**：看看画印在马克杯、抱枕、徽章、手机壳、立牌、挂画上的样子，可以转着看。
 - **绘画记录**：按天统计画了多久、多少笔、撤回几次、用了哪些笔刷。
+
+### 周边
+
+<img src="assets/readme/screenshots/goods.webp" width="100%" alt="立体卡、画册、吧唧、立牌、信封、马克杯、手机壳、钥匙扣、抱枕、明信片、挂画和色纸，印着公版名画">
+
+把画直接套到立体的周边上，看看做出来是什么样。
+
+<p align="center">
+  <img src="assets/readme/screenshots/goods-card.webp" width="52%" alt="狐狸和烫金月亮的立体卡慢慢转动">
+  <img src="assets/readme/screenshots/goods-book.webp" width="31%" alt="烫了细金框的蝴蝶画册慢慢转动">
+</p>
+
+- **十五种**：立体卡、吧唧、精装书、平装本、信封、立牌、钥匙扣、镭射票、色纸、明信片、拍立得、挂画、马克杯、抱枕、手机壳。尺寸和摆法可以换。
+- **烫金**：只烫一圈细框、只烫线条、只烫和前景色一样的地方，或者指定一个图层。金、银、玫瑰金、镭射，也能用画里自己的颜色。转起来，光会在金属上扫过去。
+- **表面**：哑光、亮膜、镭射、细闪。立牌和钥匙扣会沿着画的轮廓切边。
+- **导出**：图片可以透明底，动图存成 GIF 或 MP4。
 
 ### 动画
 
@@ -98,8 +113,8 @@
 - **时间轴**：每帧有缩略图，拖右边改停几格，拖动换顺序。可以同时有好几段，各自循环。
 - **画下一帧**：只显示正在画的那帧，前后几帧用红色和蓝色透出来当洋葱皮。
 - **播放**：1 到 30 帧每秒，循环、来回或只放一次。
-- **动一动**：一个图层直接变成飘动、摆动、呼吸、浮动或抖动，选好幅度和张数，一次撤销就能收回。
-- **导出**：GIF、APNG、MP4 或一张张 PNG，背景可以透明，尺寸和循环次数自己选。
+- **动一动**：一个图层直接变成飘动、摆动、呼吸、浮动、抖动、弹跳、转圈或淡入淡出，选好幅度和张数，一次撤销就能收回。
+- **导出**：GIF、APNG、MP4 或一张张 PNG，背景可以透明，尺寸和循环次数自己选，也有表情包尺寸。
 
 ### 界面配色
 
@@ -119,7 +134,7 @@ SAI2 菜单那一行的右边会多出六个按钮。
 | 颜色 | 色卡、灰度 |
 | 滤镜 | 全部滤镜、液化、可改图层、盖印、画布大小 |
 | 画画 | 参考图、笔刷、动作、3D、习惯、落笔声 |
-| 成品 | 缩时、动画、切图、展示图、打样、绘画记录 |
+| 成品 | 缩时、动画、切图、展示图、周边、绘画记录 |
 | 配色 | 界面颜色、字体，以及显示哪些按钮 |
 
 <img src="assets/readme/screenshots/menus.webp" width="100%" alt="滤镜菜单和画画菜单">
@@ -155,4 +170,4 @@ tools\build.ps1 release    # 得到 build\mscms.dll
 
 自己的配色可以写进 `src/core/my_themes.inc`，写法和 `builtin.inc` 一样。Git 会忽略这个文件。
 
-加载方式参考了 [SAI2-RefBoard](https://github.com/lebepoho-design/SAI2-RefBoard)（[MIT](licenses/SAI2-RefBoard.txt)）。图标来自 [Lucide](https://lucide.dev)（[ISC](licenses/Lucide.txt)）。油彩混色的算法来自 [spectral.js](https://github.com/rvanwijnen/spectral.js)（[MIT](licenses/spectral.js.txt)）。截图里的画是梵高的《夜间露天咖啡座》。
+加载方式参考了 [SAI2-RefBoard](https://github.com/lebepoho-design/SAI2-RefBoard)（[MIT](licenses/SAI2-RefBoard.txt)）。图标来自 [Lucide](https://lucide.dev)（[ISC](licenses/Lucide.txt)）。油彩混色的算法来自 [spectral.js](https://github.com/rvanwijnen/spectral.js)（[MIT](licenses/spectral.js.txt)）。滤镜截图里的画是梵高的《夜间露天咖啡座》；周边和其他截图里的画来自克利夫兰艺术博物馆的 [Open Access](https://www.clevelandart.org/open-access)（CC0），作者是 Mary Altha Nims、Pieter Holsteyn II、Balthasar van der Ast、Ohara Koson、Henri Charles Guérard、Utagawa Hiroshige、Pierre-Joseph Redouté 和河锅晓斋。

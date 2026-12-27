@@ -22,7 +22,7 @@
 
 Shape a rough model, turn it to the angle you need and put it on the canvas as a new layer to draw over.
 
-- **Start from a shape** — ball, cube, cylinder, cone, ring, capsule, plate, a realistic head or a manga head, or open an OBJ model.
+- **Start from a shape** — ball, cube, cylinder, cone, ring, capsule, plate, a realistic head or a manga head, or open a GLB, FBX, OBJ, STL or PLY model.
 - **Sculpt** — build up, inflate, pull out, grab, smooth, flatten, pinch, crease and paint, with pen pressure, left-right symmetry and undo.
 - **Work in parts** — each shape is its own part. Move, turn and scale it with handles on the model; hide, copy, mirror, merge or subtract it.
 - **Draw tubes** — one stroke makes a strand of hair, a tail or an arm. Drag its points later to bend it or change how thick it is.
@@ -31,8 +31,9 @@ Shape a rough model, turn it to the angle you need and put it on the canvas as a
 - **Even it out** — one button lays the surface anew after big changes, as fine as you set it.
 - **Camera and light** — turn freely or jump to front, side, back, top and three-quarter views, change the lens from wide to long, and drag the light around.
 - **Four looks** — grey clay for light and shade, clean lines for tracing, full colour, or cel shading with a hard shadow. Shadow size, softness, colour and line weight are adjustable.
-- **Onto the canvas** — as one layer, or as flat colour, shadow and lines on three separate layers. Either way it is one undo step. To change the angle later, turn the model and click 「更新图层」 (update layer): the same layer is redrawn in place. Your canvas can also show behind the model while you work.
-- **Keep it** — save the project, or export OBJ or STL for other 3D programs. The last model is there again next time.
+- **Onto the canvas** — as one layer, or as flat colour, shadow and lines on three separate layers. Either way it is one undo step. To change the angle later, turn the model and click 「更新图层」 (update layer): the same layer is redrawn in place. Or turn the model right on the canvas with 「画布上转」. Your canvas can also show behind the model while you work.
+- **Keep it** — save the project, or export OBJ or STL for other 3D programs. The last model is there again next time. Pick a 3D layer you placed earlier and 「取回模型」 brings its model back.
+- **Turntable** — one full turn of the model becomes an animation.
 
 <img src="assets/readme/screenshots/3d-looks.webp" width="100%" alt="The same head as grey clay, as lines and in cel shading">
 
@@ -76,16 +77,30 @@ Shape a rough model, turn it to the angle you need and put it on the canvas as a
 ### Finished work
 
 <p align="center">
-  <img src="assets/readme/screenshots/showcase.webp" width="34%" alt="A painting in a film frame">
-  <img src="assets/readme/screenshots/mockup.webp" width="29%" alt="A painting on a mug">
-  <img src="assets/readme/screenshots/slice.webp" width="35%" alt="A painting cut into nine tiles">
+  <img src="assets/readme/screenshots/showcase.webp" width="42%" alt="A painting in a film frame">
+  <img src="assets/readme/screenshots/slice.webp" width="43%" alt="A painting cut into nine tiles">
 </p>
 
 - **Time-lapse** — records while you paint and exports MP4. Off until you turn it on.
 - **Slices** — cut the canvas into a grid or along your own lines, as PNG or JPG.
 - **Showcase** — film, record, player, ticket, receipt and ring templates for posting.
-- **Mock-ups** — see the picture on a mug, pillow, badge, phone case, standee or wall print, turned to any side.
 - **Drawing diary** — time, strokes, undos and the brushes you used, by day.
+
+### Merch
+
+<img src="assets/readme/screenshots/goods.webp" width="100%" alt="A folded card, book, badge, standee, envelope, mug, phone case, key ring, pillow, postcards, hanging scroll and art board, printed with public domain art">
+
+Put your picture on real things in 3D and see how they would turn out.
+
+<p align="center">
+  <img src="assets/readme/screenshots/goods-card.webp" width="52%" alt="A folded card with a fox and a gold foil moon, turning slowly">
+  <img src="assets/readme/screenshots/goods-book.webp" width="31%" alt="A book with a butterfly and a thin gold frame, turning slowly">
+</p>
+
+- **Fifteen things** — folded card, badge, hardcover, paperback, envelope, acrylic standee, key ring, holographic ticket, art board, postcard, instant photo, hanging scroll, mug, pillow and phone case, in several sizes and poses.
+- **Foil** — a thin frame, just the lines, everywhere close to the foreground colour, or a layer you choose. Gold, silver, rose gold, holographic, or the picture's own colours. Light sweeps over the metal as it turns.
+- **Surface** — matte, gloss, holographic or glitter. Standees and key rings are cut along the outline of the picture.
+- **Export** — a picture, with a clear background if you want one, or a GIF or MP4 of it turning.
 
 ### Animation
 
@@ -98,8 +113,8 @@ A folder with 「动画」 (animation) in its name is an animation, and each lay
 - **Timeline** — a thumbnail for every frame. Drag its right edge to hold it longer, drag the frame to move it. Several animations can run side by side, each on its own loop.
 - **The next drawing** — only the frame you are on shows, with the ones before and after it as red and blue onion skin.
 - **Playback** — 1 to 30 frames a second, looping, back and forth, or once.
-- **Motion** — turns one layer into flowing, swinging, breathing, floating or shaking frames. Choose how strong and how many; one undo takes it all back.
-- **Export** — GIF, APNG, MP4 or separate PNGs, with a clear background if you want one, in the size and number of loops you choose.
+- **Motion** — turns one layer into flowing, swinging, breathing, floating, shaking, bouncing, spinning or fading frames. Choose how strong and how many; one undo takes it all back.
+- **Export** — GIF, APNG, MP4 or separate PNGs, with a clear background if you want one, in the size and number of loops you choose, sticker size included.
 
 ### Interface colours
 
@@ -119,7 +134,7 @@ Six buttons sit at the right end of SAI2's menu row.
 | 颜色 Colour | Palette, grey view |
 | 滤镜 Filters | All filters, liquify, editable layers, stamp visible, canvas size |
 | 画画 Paint | References, brushes, actions, 3D, habits, pen sounds |
-| 成品 Finish | Time-lapse, animation, slices, showcase, mock-ups, diary |
+| 成品 Finish | Time-lapse, animation, slices, showcase, merch, diary |
 | 配色 Theme | Interface colours, font, and which buttons to show |
 
 <img src="assets/readme/screenshots/menus.webp" width="100%" alt="The filter menu and the painting menu">
@@ -155,4 +170,4 @@ To install your own build, copy `build\mscms.dll` next to the files in `installe
 
 Colour sets of your own can go into `src/core/my_themes.inc`, written like those in `builtin.inc`. Git ignores that file.
 
-Loading follows [SAI2-RefBoard](https://github.com/lebepoho-design/SAI2-RefBoard) ([MIT](licenses/SAI2-RefBoard.txt)). Icons come from [Lucide](https://lucide.dev) ([ISC](licenses/Lucide.txt)). Oil mixing uses the maths of [spectral.js](https://github.com/rvanwijnen/spectral.js) ([MIT](licenses/spectral.js.txt)). The painting in the screenshots is Van Gogh's *Café Terrace at Night*.
+Loading follows [SAI2-RefBoard](https://github.com/lebepoho-design/SAI2-RefBoard) ([MIT](licenses/SAI2-RefBoard.txt)). Icons come from [Lucide](https://lucide.dev) ([ISC](licenses/Lucide.txt)). Oil mixing uses the maths of [spectral.js](https://github.com/rvanwijnen/spectral.js) ([MIT](licenses/spectral.js.txt)). The painting in the filter screenshot is Van Gogh's *Café Terrace at Night*. The art on the merch and in the other screenshots comes from the Cleveland Museum of Art's [Open Access](https://www.clevelandart.org/open-access) collection (CC0): Mary Altha Nims, Pieter Holsteyn II, Balthasar van der Ast, Ohara Koson, Henri Charles Guérard, Utagawa Hiroshige, Pierre-Joseph Redouté and Kawanabe Kyōsai.
