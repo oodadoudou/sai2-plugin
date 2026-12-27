@@ -581,6 +581,22 @@ int main() {
         size_t old_n = 0; for (size_t t = 0; t < c.tri.size(); t += 3) old_n += c.p[c.tri[t]].z < 0;
         CHECK(closed(w.m) && sound(w.m) && near_ / float(n) < 0.0125f && far_n == old_n && w.undo() && w.m.tri == c.tri);
     }
+    {
+        Mesh big;
+        make(BALL, 330, &big);
+        const Piece one = big.piece(0);
+        CHECK(one.tri.size() / 3 < MOST);
+        Matrix x;
+        while (big.tri.size() / 3 <= MOST + MOST / 5) { x.by.x += 2; Piece p = moved(one, x); p.color[7] = uint32_t(big.parts.size()); p.part.kind = COMIC; big.splice(int(big.parts.size()), 0, {p}); }
+        printf("over the old limit: %zu triangles in %zu parts\n", big.tri.size() / 3, big.parts.size());
+        for (int named = 0; named < 2; ++named) {
+            if (named) big.parts[1].name = "skirt";
+            const std::string file = save(big, Look());
+            CHECK(file[6] == (named ? '4' : '3') && load(file, nullptr, nullptr) && !load(file.substr(0, file.size() - 4), nullptr, nullptr));
+            Mesh back;
+            CHECK(load(file, &back, nullptr) && back.parts.size() == big.parts.size() && back.parts[1].name == big.parts[1].name && back.p.size() == big.p.size() && !memcmp(back.p.data(), big.p.data(), big.p.size() * sizeof(V)) && back.color == big.color && back.tri == big.tri && back.parts.back().kind == COMIC);
+        }
+    }
     printf("%d checks, %d failed\n", checks, failed);
     return failed != 0;
 }

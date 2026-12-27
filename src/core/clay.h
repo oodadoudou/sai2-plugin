@@ -22,6 +22,7 @@ struct Box { V lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f}; void add(V p
 
 constexpr uint32_t BARE = 0xd6d0c8;             // clay nobody has painted
 constexpr size_t MOST = 4000000;                // triangles
+constexpr size_t TOTAL = 8000000, PARTS = 4096;
 
 struct Hit { float t = 0; V at, normal; uint32_t color = 0; int part = 0; };
 

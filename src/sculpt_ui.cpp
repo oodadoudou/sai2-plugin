@@ -132,7 +132,42 @@ private:
     void keep() {                       // so that nothing is lost, whatever happens to SAI2
         if (!had || kept == w.count || doing != NOTHING) return;
         const std::wstring p = place();
-        if (!p.empty() && store::write_file(p, clay::save(w.m, view.look))) kept = w.count;
+        if (p.empty()) return;
+        if (stuck) { std::wstring to; stuck = !set_aside(p, &to); }
+        std::string d;
+        if (!stuck && packed(view.look, &d) && store::write_file(p, d)) { kept = w.count; return; }
+        if (said != UNKEPT) { said = UNKEPT; again(); }
+    }
+    static constexpr const wchar_t* UNKEPT = L"自动保存没有成功，先用「文件」里的「存工程」存一份。";
+    bool stuck = false;
+    bool packed(const clay::Look& l, std::string* d) const {
+        try { *d = clay::save(w.m, l); } catch (const std::bad_alloc&) { return false; }
+        return (long long)d->size() <= LARGEST && clay::load(*d, nullptr, nullptr);
+    }
+    static bool set_aside(const std::wstring& p, std::wstring* to) {
+        if (GetFileAttributesW(p.c_str()) == INVALID_FILE_ATTRIBUTES) return true;
+        SYSTEMTIME t;
+        GetLocalTime(&t);
+        wchar_t n[60];
+        swprintf(n, 60, L"-%04d%02d%02d-%02d%02d%02d.clay", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+        *to = p.substr(0, p.size() - 5) + n;
+        return MoveFileExW(p.c_str(), to->c_str(), 0) != 0;
+    }
+    bool room(size_t gone, size_t more) {
+        if (more <= gone || w.m.tri.size() - gone + more <= clay::TOTAL * 3) return true;
+        said = L"没有做：全部部件加起来会超过 800 万个三角形。先把别的部件重铺得粗一点。";
+        redraw();
+        return false;
+    }
+    size_t corners(int k) const { return k >= 0 && k < int(w.m.parts.size()) ? w.m.parts[size_t(k)].corners : 0; }
+    static size_t corners(const std::vector<clay::Piece>& in) { size_t n = 0; for (const clay::Piece& p : in) n += p.tri.size(); return n; }
+    bool put_in(int at_, int count, std::vector<clay::Piece> in, int active, bool with = false) {
+        size_t gone = 0;
+        for (int k = at_; k < at_ + count; ++k) gone += corners(k);
+        if (!room(gone, corners(in))) return false;
+        if (w.m.parts.size() - size_t(count) + in.size() > clay::PARTS) { said = L"部件太多了。"; return false; }
+        w.splice(at_, count, std::move(in), active, with);
+        return true;
     }
     void keep_look() {
         ToolSettings& t = *settings;
@@ -146,7 +181,15 @@ private:
             clay::Mesh m;
             const std::wstring p = place();
             if (!p.empty() && store::read_file(p, &d, LARGEST) && clay::load(d, &m, &view.look)) said = L"接着上次的。";
-            else { clay::make(clay::BALL, detail(), &m); plain = true; }
+            else {
+                clay::make(clay::BALL, detail(), &m);
+                plain = true;
+                if (!p.empty() && GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                    std::wstring to;
+                    stuck = !set_aside(p, &to);
+                    said = stuck ? L"上次的模型打不开，原文件没有动：" + p : L"上次的模型打不开，原文件留着：" + to.substr(to.rfind(L'\\') + 1) + L"（在 " + to.substr(0, to.rfind(L'\\')) + L"）";
+                }
+            }
             w.start(std::move(m));
             untouched = w.count;
             kept = w.count;
@@ -615,11 +658,10 @@ private:
             size_t n = 0;
             for (size_t t = 0; t < p.tri.size(); t += 3) if (on[p.tri[t]] || on[p.tri[t + 1]] || on[p.tri[t + 2]]) for (size_t i = 0; i < 3; ++i) { sum += double(clay::length(p.p[p.tri[t + i]] - p.p[p.tri[t + (i + 1) % 3]])); ++n; }
             if (!n) continue;
-            if (w.m.tri.size() / 3 + n / 3 * 4 > clay::MOST / 2) { full = true; continue; }
+            if (p.tri.size() / 3 + n / 3 * 4 > clay::MOST / 2 || w.m.tri.size() / 3 + n / 3 * 4 > clay::TOTAL) { full = true; continue; }
             if (!clay::refine(&p, max(0.0012f, float(sum / double(n)) * 0.62f), &on)) continue;
             p.part.nodes.clear();
-            w.splice(k, 1, {std::move(p)}, then, with);
-            with = true;
+            if (put_in(k, 1, {std::move(p)}, then, with)) with = true; else full = true;
         }
         said = with ? L"这里变细了，再涂一遍会更细。" : full ? L"三角形太多了，不能再细。" : L"这里已经够细了。";
     }
@@ -774,7 +816,7 @@ private:
         std::vector<clay::Piece> in{one};
         if (mirror && off > 0) in.push_back(clay::moved(one, FLIP));
         const int at_ = int(w.m.parts.size());
-        w.splice(at_, 0, std::move(in), at_);
+        put_in(at_, 0, std::move(in), at_);
     }
     void end_node() {
         const std::vector<clay::Node> n = path_;
@@ -783,6 +825,7 @@ private:
         auto again_ = [&](int part, const clay::Piece& p, bool with) { clay::Piece q = p; uint32_t p0, p1; w.m.range(part, &p0, &p1); const uint32_t c = p1 > p0 ? w.m.color[p0] & 0xffffff : clay::BARE; for (uint32_t& v : q.color) v = c; q.part.like(w.m.parts[size_t(part)]); w.splice(part, 1, {q}, k, with); };
         const clay::Piece one = clay::tube(n);
         const bool pair = o >= 0 && !w.m.parts[size_t(o)].nodes.empty();
+        if (!room(corners(k) + (pair ? corners(o) : 0), one.tri.size() * (pair ? 2 : 1))) return;
         again_(k, one, false);
         if (pair) again_(o, clay::moved(one, FLIP), true);
     }
@@ -803,8 +846,7 @@ private:
         for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j) x.r[i * 3 + j] = e.r[j * 3 + i];
         clay::Piece p = clay::moved(o.piece(0), x);
         p.part.kind = clay::LATHE;
-        w.splice(int(w.m.parts.size()), 0, {p}, int(w.m.parts.size()));
-        tool = MOVE;
+        if (put_in(int(w.m.parts.size()), 0, {p}, int(w.m.parts.size()))) tool = MOVE;
     }
     bool rim_of(std::vector<G::PointF>* line, std::vector<V>* deep) const {
         const stage::Camera c(view.look);
@@ -1009,6 +1051,7 @@ private:
         std::vector<clay::Piece> in2;
         if (o >= 0) for (const clay::Piece& p : in) in2.push_back(clay::moved(p, FLIP));
         const int n = int(in.size());
+        if (!room(corners(k) + corners(o), corners(in) + corners(in2))) return;
         w.splice(k, 1, std::move(in), k);
         if (o >= 0) w.splice(o > k ? o + n - 1 : o, 1, std::move(in2), o > k ? k : k + n - 1, true);
     }
@@ -1202,7 +1245,7 @@ private:
         for (int k : {w.active, w.other()}) if (where.empty() || where[0].first != k) { std::vector<uint8_t> on = w.last(k); if (!on.empty()) where.push_back({k, std::move(on)}); }
         for (auto& o : where) {
             clay::Piece p = w.m.piece(o.first);
-            if (p.tri.size() < 4500000 && clay::refine(&p, base, &o.second)) w.splice(o.first, 1, {p}, then, true);
+            if (p.tri.size() < 4500000 && clay::refine(&p, base, &o.second)) put_in(o.first, 1, {p}, then, true);
         }
     }
     void zoom(POINT p, float by) {
@@ -1231,7 +1274,7 @@ private:
             x.by = mid + ahead * (max(b.hi.x - b.lo.x, b.hi.z - b.lo.z) * 0.5f);
             if (mirror && fabsf(x.by.x) < 0.2f) x.by.x = 0;
             const int n = int(w.m.parts.size());
-            w.splice(n, 0, {clay::moved(m.piece(0), x)}, n);
+            if (!put_in(n, 0, {clay::moved(m.piece(0), x)}, n)) return;
             tool = MOVE;
         }
         lamp = afresh = false;
@@ -1259,13 +1302,13 @@ private:
         again();
     }
     void copy_(bool flip) {
-        if (w.active >= int(w.m.parts.size())) return;
+        if (w.active >= int(w.m.parts.size()) || !room(0, corners(w.active))) return;
         clay::Matrix x = flip ? FLIP : clay::Matrix();
         if (!flip) x.by = stage::Camera(view.look).from_eye({clay::length(w.m.box(w.active).hi - w.m.box(w.active).lo) * 0.2f, 0, 0});
         const int n = int(w.m.parts.size());
         std::vector<clay::Piece> in{clay::moved(w.m.piece(w.active), x)};
         own_pairs(&in);
-        w.splice(n, 0, std::move(in), flip ? w.active : n);
+        if (!put_in(n, 0, std::move(in), flip ? w.active : n)) return;
         if (!flip) tool = MOVE;
         redraw();
     }
@@ -1287,7 +1330,7 @@ private:
             for (const clay::Print& q : p.prints) if (o.parts[0].prints.size() < clay::PRINTS) o.parts[0].prints.push_back(q);
         }
         in.insert(in.begin(), o.piece(0));
-        w.splice(0, int(w.m.parts.size()), std::move(in), 0);
+        if (!put_in(0, int(w.m.parts.size()), std::move(in), 0)) return;
         said = L"合成一块了。";
         redraw();
     }
@@ -1310,6 +1353,9 @@ private:
             out.push_back({o, std::move(p)});
         }
         if (out.empty()) { said = L"这个部件没有碰到别的部件。"; return; }
+        size_t gone_ = corners(k), more_ = 0;
+        for (const auto& o : out) { gone_ += corners(o.first); more_ += o.second.tri.size(); }
+        if (!room(gone_, more_)) return;
         bool with = false;
         for (auto& o : out) { w.splice(o.first, 1, {o.second}, k, with); with = true; }
         w.splice(k, 1, {}, out[0].first > k ? out[0].first - 1 : out[0].first, true);
@@ -1321,7 +1367,7 @@ private:
         if (in.size() < 2) { said = L"它是连着的一整块。"; return; }
         if (in.size() > 200) { said = L"碎块太多了，拆不开。"; return; }
         const int n = int(in.size());
-        w.splice(w.active, 1, std::move(in), w.active);
+        if (!put_in(w.active, 1, std::move(in), w.active)) return;
         said = L"拆成 " + std::to_wstring(n) + L" 块。";
         redraw();
     }
@@ -1329,6 +1375,7 @@ private:
         clay::Piece one;
         const float t = 0.01f * powf(20.0f, thick);
         if (!clay::shell(w.m.piece(w.active), t, &one)) { said = L"先用遮罩涂出要变成外壳的地方。"; return; }
+        if (!room(0, one.tri.size())) return;
         const int k = w.active, n = int(w.m.parts.size());
         const uint32_t c = view.style == stage::GREY ? clay::BARE : host.color();
         for (uint32_t& v : one.color) v = c;
@@ -1357,6 +1404,7 @@ private:
         int holes = 0;
         if (!store::read_file(p, &d, LARGEST)) { said = L"这个文件打不开，或者太大了（最多 800 MB）。"; return; }
         const bool own = clay::load(d, &m, &l);
+        if (!own && !d.compare(0, 6, "S2CLAY")) { said = L"这个工程打不开，文件可能坏了，或者内存不够。"; return; }
         const clay::Came how = own ? clay::READ : clay::read_model(d, &m, &holes);
         if (how != clay::READ) { said = how == clay::HUGE_ ? L"模型太大了，最多四百万个三角形。" : how == clay::SQUEEZED ? L"这种压缩过或分成几个文件的 GLB 打不开，换成 FBX 或 OBJ 再试。" : L"看不懂这个文件。能开 OBJ、FBX、GLB、STL、PLY。"; return; }
         if (more) {
@@ -1364,7 +1412,7 @@ private:
             for (int k = 0; k < int(m.parts.size()); ++k) in.push_back(m.piece(k));
             const int n = int(w.m.parts.size());
             own_pairs(&in);
-            w.splice(n, 0, std::move(in), n);
+            if (!put_in(n, 0, std::move(in), n)) return;
             tool = MOVE;
         } else w.replace(std::move(m));
         if (own && !more) { view.look = l; lens = min(1.0f, max(0.0f, log2f(l.lens / 24) / 3)); path = p; }
@@ -1375,7 +1423,8 @@ private:
     void save_() {
         std::wstring p = path.empty() ? std::wstring(L"我的模型.clay") : path;
         if (!form::file(self, true, L"存 3D 工程", L"3D 工程 (*.clay)\0*.clay\0\0", L"clay", &p)) return;
-        if (store::write_file(p, clay::save(w.m, view.look))) { path = p; said = L"存好了。"; } else said = L"没有存成功。";
+        std::string d;
+        if (packed(view.look, &d) && store::write_file(p, d)) { path = p; said = L"存好了。"; } else said = L"没有存成功，原来的文件没有动。";
     }
     void export_(bool stl) {
         std::wstring p = stl ? L"我的模型.stl" : L"我的模型.obj";
@@ -1388,7 +1437,7 @@ private:
         clay::Mesh m;
         if (w.active >= int(w.m.parts.size())) return;
         const clay::Why why = clay::remesh(w.m.only({w.active}), detail(), &m);
-        if (why == clay::FINE) { clay::Piece p = m.piece(0); p.part.like(w.m.parts[size_t(w.active)]); w.splice(w.active, 1, {p}, w.active); said = L"重新布好了。"; }
+        if (why == clay::FINE) { clay::Piece p = m.piece(0); p.part.like(w.m.parts[size_t(w.active)]); if (put_in(w.active, 1, {p}, w.active)) said = L"重新布好了。"; }
         else said = why == clay::TOO_FINE ? L"太细了，把精细度调低一点。" : L"没有东西可以重铺。";
         redraw();
     }
@@ -1427,7 +1476,8 @@ private:
     }
     uint64_t print() {
         if (print_count == w.count && print_) return print_;
-        const std::string d = clay::save(w.m, clay::Look());
+        std::string d;
+        if (!packed(clay::Look(), &d)) return 0;
         uint64_t h = 14695981039346656037ull ^ d.size();
         for (size_t i = 0; i + 8 <= d.size(); i += 8) { uint64_t v; memcpy(&v, &d[i], 8); h = (h ^ v) * 0x9e3779b97f4a7c15ull; h ^= h >> 29; }
         const std::wstring p = model_file(h);
@@ -1458,7 +1508,8 @@ private:
         if (print() != k.model) {
             clay::Mesh m;
             clay::Look l;
-            if (!store::read_file(model_file(k.model), &d, LARGEST) || !clay::load(d, &m, &l)) { said = L"没有找到这个图层的模型。"; return; }
+            if (!store::read_file(model_file(k.model), &d, LARGEST)) { said = L"没有找到这个图层的模型。"; return; }
+            if (!clay::load(d, &m, &l)) { said = L"这个图层的模型打不开，文件可能坏了，或者内存不够。"; return; }
             w.replace(std::move(m));
         }
         view.look = k.look; view.style = k.style; view.inked = k.inked != 0; view.cast = k.cast & 1; mild_ = float(min(100, k.cast >> 8 & 255)) / 100; view.shade = uint32_t(k.shade) & 0xffffff;

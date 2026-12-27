@@ -928,7 +928,7 @@ std::string save(const Mesh& m, const Look& l) {
     put(&s, m.tri.data(), m.tri.size());
     return s;
 }
-bool load(const std::string& d, Mesh* out, Look* l) {
+static bool unpack(const std::string& d, Mesh* out, Look* l) {
     if (d.size() < 8) return false;
     const bool old = !memcmp(d.data(), MARK, 8), second = !memcmp(d.data(), MARK2, 8);
     const bool more = !memcmp(d.data(), MARK4, 8);
@@ -939,7 +939,7 @@ bool load(const std::string& d, Mesh* out, Look* l) {
     uint32_t n[3] = {1, 0, 0};
     if (!get(d, &at, &look, 1) || !(old ? get(d, &at, n + 1, 2) : get(d, &at, n, 3))) return false;
     if (!sane(reinterpret_cast<const float*>(&look), sizeof look / 4)) return false;
-    if (!n[0] || n[0] > 4096 || !n[1] || !n[2] || n[2] % 3 || n[2] / 3 > MOST || n[1] > n[2]) return false;
+    if (!n[0] || n[0] > PARTS || !n[1] || !n[2] || n[2] % 3 || n[1] > n[2]) return false;
     m.parts.resize(n[0]);
     std::vector<std::vector<uint32_t>> which(n[0]);
     if (old) { m.parts[0].points = n[1]; m.parts[0].corners = n[2]; m.parts[0].kind = MODEL; }
@@ -996,9 +996,11 @@ bool load(const std::string& d, Mesh* out, Look* l) {
         for (uint32_t i = c0; i < c0 + p.corners; ++i) if (m.tri[i] < p0 || m.tri[i] >= p0 + p.points) return false;
         p0 += p.points; c0 += p.corners;
     }
+    if (l) *l = look;
+    if (!out) return true;
     if (old) m.settle(); else m.index();
     *out = std::move(m);
-    if (l) *l = look;
     return true;
 }
+bool load(const std::string& d, Mesh* out, Look* l) { try { return unpack(d, out, l); } catch (const std::bad_alloc&) { return false; } }
 }  // namespace clay
