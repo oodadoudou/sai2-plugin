@@ -10,7 +10,7 @@
 <p align="center">English | <a href="README.zh-CN.md">简体中文</a></p>
 
 <p align="center">
-  <img src="assets/readme/screenshots/3d.webp" width="100%" alt="The 3D window with a character head made of parts, in cel shading with lines">
+  <img src="assets/readme/screenshots/3d.webp" width="100%" alt="The 3D window with a chibi cat-eared girl holding a strawberry, and the list of her parts on the right">
 </p>
 
 > [!IMPORTANT]
@@ -38,7 +38,11 @@ Shape a rough model, turn it to the angle you need and put it on the canvas as a
 - **Poses** — with 「动作」 on, shape the model, add another pose, and the frames in between are worked out for you. Play it, reorder the poses, choose the pace, let the camera move along, then send it to the timeline as an animation.
 - **Turntable** — one full turn of the model becomes an animation.
 
-<img src="assets/readme/screenshots/3d-looks.webp" width="100%" alt="The same head as grey clay, as lines and in cel shading">
+<img src="assets/readme/screenshots/3d-looks.webp" width="100%" alt="The same figure as grey clay, as lines, in full colour and in cel shading">
+
+<p align="center">
+  <img src="assets/readme/screenshots/3d-turn.webp" width="42%" alt="The cat-eared girl turning slowly">
+</p>
 
 ### Filters
 

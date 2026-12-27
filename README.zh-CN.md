@@ -10,7 +10,7 @@
 <p align="center"><a href="README.md">English</a> | 简体中文</p>
 
 <p align="center">
-  <img src="assets/readme/screenshots/3d.webp" width="100%" alt="3D 窗口，里面是用部件拼成的漫画头，赛璐璐上色带描线">
+  <img src="assets/readme/screenshots/3d.webp" width="100%" alt="3D 窗口，里面是一个抱着草莓的 Q 版猫耳女生，右边是她的部件列表">
 </p>
 
 > [!IMPORTANT]
@@ -38,7 +38,11 @@
 - **动作**：打开「动作」，摆好一个姿势再加一个，中间的画面自动补出来。可以播放、换顺序、调快慢，镜头也能跟着动，满意了就放进时间轴变成动画。
 - **转一圈**：模型转一圈，直接变成一段动画。
 
-<img src="assets/readme/screenshots/3d-looks.webp" width="100%" alt="同一个头的灰模、线稿和赛璐璐">
+<img src="assets/readme/screenshots/3d-looks.webp" width="100%" alt="同一个小人的灰模、线稿、颜色和赛璐璐">
+
+<p align="center">
+  <img src="assets/readme/screenshots/3d-turn.webp" width="42%" alt="猫耳女生慢慢转一圈">
+</p>
 
 ### 滤镜
 
