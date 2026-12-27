@@ -49,6 +49,7 @@ struct Params {
     void* object;
     std::vector<std::unique_ptr<Taken>> taken;
 };
+constexpr int ONE_LAYER = 1, MANY_LAYERS = 3;
 constexpr int FILTERS = 48, MOST = 2 * FILTERS, STEP = 32;       // the second half: the same filters for live layers
 // Empty rows of SAI2's dialog, below the sliders, make room for the curve graph and the liquify buttons.
 bool brushed(const Filter& f) { return f.panel == Filter::LIQUIFY || f.panel == Filter::RUB; }       // worked with a brush: warp::field()
@@ -204,6 +205,17 @@ bool copy_layer(char* layer, const RECT& canvas, Source& s) {
         v.flat.push_back(flat[0]);
     }
     for (int l = 1; l < Source::LEVELS; ++l) s.smaller(l);
+    return true;
+}
+
+bool on_empty_layer() {
+    void* doc = sai::at<void*>(at().doc);
+    void* layer = in<void*>(doc, 0x230);
+    if (!layer || in<int>(doc, 0x288) > 1 || in<int>(layer, 0x204) != 4) return false;
+    void* image = in<void*>(layer, 0xf0);
+    if (!image) return false;
+    auto** states = in<const uint8_t**>(image, 0);
+    for (int y = in<int>(image, 0x24); y < in<int>(image, 0x2c); ++y) for (int x = in<int>(image, 0x20); x < in<int>(image, 0x28); ++x) if (states[y][x] & 3) return false;
     return true;
 }
 
@@ -377,7 +389,7 @@ Result show(int index, bool on_live) {
             d.tiles = no_tile;
         }
         d.title = id_of(index, 0);
-        d.kind = on_live ? 2 : 3;   // 2: the layer may be empty
+        d.kind = on_live ? 2 : MANY_LAYERS;   // 2: the layer may be empty
         d.layers = 0x40000010;      // pixel layers and folders, like SAI2's colour adjustments
         d.formats = 3;
         d.size = sizeof p.value;
@@ -387,6 +399,7 @@ Result show(int index, bool on_live) {
         if (!p.object) return FAILED;
     }
     if (!starts) for (int i = 0; i < 2; ++i) p.value[SLIDERS + i] = int(sai::at<uint32_t>(sai::host->draw_color + 4 * i) & 0xffffff);     // the background colour lies right behind
+    if (which.draws && !on_live) in<int>(p.object, offsetof(Desc, kind)) = on_empty_layer() ? ONE_LAYER : MANY_LAYERS;
     if (p.filter->panel == Filter::CURVE) curve::histogram(nullptr);
     if (call<int(void*)>(at().show)(p.object)) return FAILED;
     if (p.filter->panel) put_panel(p, index);

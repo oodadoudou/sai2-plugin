@@ -76,6 +76,16 @@ int main(int argc, char** argv) {
         auto at = [&](int x, int y) { return &r[size_t(y * W + x) * 4]; }; auto is = [&](const uint16_t* p, int rgb) { return abs(p[2] - (rgb >> 16 & 255) * 32768 / 255) < 200 && abs(p[1] - (rgb >> 8 & 255) * 32768 / 255) < 200 && p[3] == 32768; };
         for (int kind = 0; kind <= 6; ++kind) { w = work(f); w.v[0] = kind; const int box[7] = {1, 120, 60, 320, 180, 140, 260}; memcpy(w.v + VALUES, box, sizeof box); render(f, w, s, 0, r, W, H); CHECK(is(at(220, 120), 0xfff4e0)); CHECK(!memcmp(at(20, 20), &px[size_t(20 * W + 20) * 4], 8) && !memcmp(at(W - 20, H - 20), &px[size_t((H - 20) * W + W - 20) * 4], 8)); if (kind != 5 && kind != 4) { bool ink = false; for (int y = 45; y < 80; ++y) ink |= is(at(220, y), 0x203050); CHECK(ink || kind == 6); bool tip = false; for (int y = 235; y < 262; ++y) for (int x = 130; x < 165; ++x) tip |= is(at(x, y), 0x203050); CHECK(tip); } }
     }
+    {
+        static Source none; const std::vector<uint16_t> bare(px.size()); put(none, W, H, bare);
+        for (int i = 0; i < AREAS; ++i) {
+            const Filter& f = AREA[i]; now = f.id;
+            if (f.panel == Filter::LIQUIFY || f.panel == Filter::RUB || f.panel == Filter::LINES) continue;
+            Work w = work(f); if (f.panel == Filter::BUBBLE) { const int box[7] = {1, 120, 60, 320, 180, 140, 260}; memcpy(w.v + VALUES, box, sizeof box); }
+            std::vector<uint16_t> r; render(f, w, none, 0, r, W, H);
+            CHECK((r != bare) == f.draws);
+        }
+    }
     {   // Frames: every kind leaves the middle alone; the ones that cut leave nothing in the corner.
         now = "border"; const Filter& f = AREA[find("plugin.border") - COUNT]; std::vector<uint16_t> r;
         for (int kind = 0; kind <= 8; ++kind) { Work w = work(f); w.v[0] = kind; render(f, w, s, 0, r, W, H); const size_t m = size_t(H / 2 * W + W / 2) * 4; CHECK(!memcmp(&r[m], &px[m], 8)); CHECK((r[3] == 0) == (kind == 5 || kind == 6 || kind == 8)); CHECK(r != px); }

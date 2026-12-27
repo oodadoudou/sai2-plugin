@@ -36,6 +36,7 @@ struct Filter {
     int group = 0;                  // which part of the menu
     enum Panel { NONE, CURVE, LIQUIFY, LINES, BUBBLE, RUB } panel = NONE;       // a window of our own above the sliders
     bool cut = false;               // also wants the layer without what lies outside the selection
+    bool draws = false;
 };
 extern const Filter LIST[];     // the pixel by pixel ones; area.h has the others
 extern const int COUNT;
