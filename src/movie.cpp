@@ -55,9 +55,8 @@ void to_nv12(const uint32_t* px, int w, int h, uint8_t* to) {
     }
 }
 
-HRESULT encode(const Mf& mf, const std::wstring& path, reel::Reader& r, const Way& way, const std::function<bool(double)>& step, bool* stopped) {
-    int w, h;
-    size_of(r, way, &w, &h);
+using Draw = std::function<bool(int, std::vector<uint32_t>*)>;       // false: as before
+HRESULT encode(const Mf& mf, const std::wstring& path, int w, int h, int fps, int total, const Draw& draw, const std::function<bool(double)>& step, bool* stopped) {
     Ptr<IMFSinkWriter> out;
     HRESULT e = mf.sink(path.c_str(), nullptr, nullptr, &out);
     if (FAILED(e)) return e;
@@ -69,7 +68,7 @@ HRESULT encode(const Mf& mf, const std::wstring& path, reel::Reader& r, const Wa
             t->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
             t->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
             pair(t, MF_MT_FRAME_SIZE, UINT32(w), UINT32(h));
-            pair(t, MF_MT_FRAME_RATE, FPS, 1);
+            pair(t, MF_MT_FRAME_RATE, UINT32(fps), 1);
             pair(t, MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
             t->SetUINT32(MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709);        // said in the file, or each player guesses its own
             t->SetUINT32(MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709);
@@ -77,48 +76,16 @@ HRESULT encode(const Mf& mf, const std::wstring& path, reel::Reader& r, const Wa
             t->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235);
         }
         to->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_H264);
-        to->SetUINT32(MF_MT_AVG_BITRATE, UINT32(min(40e6, max(2e6, double(w) * h * FPS * 0.14))));
+        to->SetUINT32(MF_MT_AVG_BITRATE, UINT32(min(40e6, max(2e6, double(w) * h * max(fps, 12) * 0.14))));
         from->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_NV12);
         from->SetUINT32(MF_MT_DEFAULT_STRIDE, UINT32(w));
         if (FAILED(e = out->AddStream(to.p, &stream)) || FAILED(e = out->SetInputMediaType(stream, from.p, nullptr)) || FAILED(e = out->BeginWriting())) return e;
     }
-    const int total = length_of(r.frames(), way);
     std::vector<uint32_t> film(size_t(w) * size_t(h), 0xffffffff);
     std::vector<uint8_t> yuv(film.size() * 3 / 2);
-    int shown = -1;
     for (int i = 0; i < total; ++i) {
         if (step && !step(double(i) / total)) { *stopped = true; return E_ABORT; }
-        const int s = source_of(i, r.frames(), way);
-        if (s != shown && r.show(s)) {
-            shown = s;
-            G::Bitmap to(w, h, w * 4, PixelFormat32bppRGB, reinterpret_cast<BYTE*>(film.data())), from(r.w, r.h, r.w * 4, PixelFormat32bppRGB, reinterpret_cast<BYTE*>(r.px.data()));
-            G::Graphics g(&to);
-            g.Clear(G::Color(255, 255, 255));
-            g.SetInterpolationMode(G::InterpolationModeHighQualityBicubic);
-            g.SetPixelOffsetMode(G::PixelOffsetModeHighQuality);
-            const double k = min(double(w) / r.w, double(h) / r.h);
-            const G::RectF at(G::REAL((w - r.w * k) / 2), G::REAL((h - r.h * k) / 2), G::REAL(r.w * k), G::REAL(r.h * k));
-            G::ImageAttributes edge;
-            edge.SetWrapMode(G::WrapModeTileFlipXY);        // or the border turns grey
-            g.DrawImage(&from, at, 0, 0, G::REAL(r.w), G::REAL(r.h), G::UnitPixel, &edge);
-            if (!way.mark.empty()) {
-                g.SetSmoothingMode(G::SmoothingModeAntiAlias);
-                const G::REAL size = G::REAL(max(12, min(w, h) / 32));
-                G::FontFamily fam(L"Microsoft YaHei UI");
-                G::StringFormat f;
-                f.SetAlignment(G::StringAlignmentFar);
-                f.SetLineAlignment(G::StringAlignmentFar);
-                G::GraphicsPath p;
-                p.AddString(way.mark.c_str(), -1, &fam, G::FontStyleRegular, size, G::RectF(size / 2, size / 2, G::REAL(w) - size, G::REAL(h) - size), &f);
-                G::Pen dark(G::Color(110, 0, 0, 0), size / 7);
-                dark.SetLineJoin(G::LineJoinRound);
-                G::SolidBrush light(G::Color(235, 255, 255, 255));
-                g.DrawPath(&dark, &p);
-                g.FillPath(&light, &p);
-            }
-            g.Flush(G::FlushIntentionSync);
-            to_nv12(film.data(), w, h, yuv.data());
-        }
+        if (draw(i, &film)) to_nv12(film.data(), w, h, yuv.data());
         Ptr<IMFMediaBuffer> b;
         Ptr<IMFSample> one;
         BYTE* to;
@@ -127,10 +94,51 @@ HRESULT encode(const Mf& mf, const std::wstring& path, reel::Reader& r, const Wa
         memcpy(to, yuv.data(), bytes);
         b->Unlock();
         b->SetCurrentLength(bytes);
-        const LONGLONG t0 = LONGLONG(i) * 10000000 / FPS, t1 = LONGLONG(i + 1) * 10000000 / FPS;
+        const LONGLONG t0 = LONGLONG(i) * 10000000 / fps, t1 = LONGLONG(i + 1) * 10000000 / fps;
         if (FAILED(e = mf.sample(&one)) || FAILED(e = one->AddBuffer(b.p)) || FAILED(e = one->SetSampleTime(t0)) || FAILED(e = one->SetSampleDuration(t1 - t0)) || FAILED(e = out->WriteSample(stream, one.p))) return e;
     }
     return out->Finalize();
+}
+void paint(reel::Reader& r, const Way& way, int w, int h, std::vector<uint32_t>& film) {
+    G::Bitmap to(w, h, w * 4, PixelFormat32bppRGB, reinterpret_cast<BYTE*>(film.data())), from(r.w, r.h, r.w * 4, PixelFormat32bppRGB, reinterpret_cast<BYTE*>(r.px.data()));
+    G::Graphics g(&to);
+    g.Clear(G::Color(255, 255, 255));
+    g.SetInterpolationMode(G::InterpolationModeHighQualityBicubic);
+    g.SetPixelOffsetMode(G::PixelOffsetModeHighQuality);
+    const double k = min(double(w) / r.w, double(h) / r.h);
+    const G::RectF at(G::REAL((w - r.w * k) / 2), G::REAL((h - r.h * k) / 2), G::REAL(r.w * k), G::REAL(r.h * k));
+    G::ImageAttributes edge;
+    edge.SetWrapMode(G::WrapModeTileFlipXY);        // or the border turns grey
+    g.DrawImage(&from, at, 0, 0, G::REAL(r.w), G::REAL(r.h), G::UnitPixel, &edge);
+    if (!way.mark.empty()) {
+        g.SetSmoothingMode(G::SmoothingModeAntiAlias);
+        const G::REAL size = G::REAL(max(12, min(w, h) / 32));
+        G::FontFamily fam(L"Microsoft YaHei UI");
+        G::StringFormat f;
+        f.SetAlignment(G::StringAlignmentFar);
+        f.SetLineAlignment(G::StringAlignmentFar);
+        G::GraphicsPath p;
+        p.AddString(way.mark.c_str(), -1, &fam, G::FontStyleRegular, size, G::RectF(size / 2, size / 2, G::REAL(w) - size, G::REAL(h) - size), &f);
+        G::Pen dark(G::Color(110, 0, 0, 0), size / 7);
+        dark.SetLineJoin(G::LineJoinRound);
+        G::SolidBrush light(G::Color(235, 255, 255, 255));
+        g.DrawPath(&dark, &p);
+        g.FillPath(&light, &p);
+    }
+    g.Flush(G::FlushIntentionSync);
+}
+const wchar_t* finish(const std::wstring& path, const std::function<HRESULT(const Mf&, bool*)>& go) {
+    Mf mf;
+    if (!mf.load()) return L"这台电脑的 Windows 没有视频组件（N 版要先装「媒体功能包」）";
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    HRESULT e = mf.start(MF_VERSION, MFSTARTUP_LITE);
+    bool stopped = false;
+    if (SUCCEEDED(e)) { e = go(mf, &stopped); mf.stop(); }
+    if (SUCCEEDED(com)) CoUninitialize();
+    if (SUCCEEDED(e)) return nullptr;
+    DeleteFileW(path.c_str());
+    if (stopped) return L"停下了";
+    return e == HRESULT_FROM_WIN32(ERROR_DISK_FULL) ? L"磁盘满了" : e == E_ACCESSDENIED || e == HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION) ? L"文件写不进去，可能正被别的程序打开" : L"视频没能写成";
 }
 }  // namespace
 
@@ -152,16 +160,27 @@ int source_of(int i, int frames, const Way& way) {
 
 const wchar_t* write(const std::wstring& path, reel::Reader& r, const Way& way, std::function<bool(double)> step) {
     if (!r.frames()) return L"这段录像里还没有画面";
-    Mf mf;
-    if (!mf.load()) return L"这台电脑的 Windows 没有视频组件（N 版要先装「媒体功能包」）";
-    const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    HRESULT e = mf.start(MF_VERSION, MFSTARTUP_LITE);
-    bool stopped = false;
-    if (SUCCEEDED(e)) { e = encode(mf, path, r, way, step, &stopped); mf.stop(); }
-    if (SUCCEEDED(com)) CoUninitialize();
-    if (SUCCEEDED(e)) { if (step) step(1); return nullptr; }
-    DeleteFileW(path.c_str());
-    if (stopped) return L"停下了";
-    return e == HRESULT_FROM_WIN32(ERROR_DISK_FULL) ? L"磁盘满了" : e == E_ACCESSDENIED || e == HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION) ? L"文件写不进去，可能正被别的程序打开" : L"视频没能写成";
+    int w, h, shown = -1;
+    size_of(r, way, &w, &h);
+    const wchar_t* wrong = finish(path, [&](const Mf& mf, bool* stopped) {
+        return encode(mf, path, w, h, FPS, length_of(r.frames(), way), [&](int i, std::vector<uint32_t>* film) {
+            const int s = source_of(i, r.frames(), way);
+            if (s == shown || !r.show(s)) return false;
+            shown = s;
+            paint(r, way, w, h, *film);
+            return true;
+        }, step, stopped);
+    });
+    if (!wrong && step) step(1);
+    return wrong;
+}
+const wchar_t* write(const std::wstring& path, const Strip& s) {
+    return finish(path, [&](const Mf& mf, bool* stopped) {
+        return encode(mf, path, s.w, s.h, s.fps, s.count, [&](int i, std::vector<uint32_t>* film) {
+            const uint32_t* px = s.frame(i);
+            if (px) film->assign(px, px + film->size());
+            return px != nullptr;
+        }, nullptr, stopped);
+    });
 }
 }  // namespace movie

@@ -21,11 +21,11 @@ void Window::draw(Buffer& b) {
 void Window::button(G::Graphics& g, const RECT& r, const wchar_t* s, std::function<void()> go, bool on, bool can) {
     tab(g, L"", r, px(13), on);
     text(g, s, r, px(13), can ? ink() : mix(back(), ink(), 0.35));
-    buttons_.push_back({r, std::move(go), L"", can});
+    buttons_.push_back({r, std::move(go), L"", can, s});
 }
 void Window::button(G::Graphics& g, const RECT& r, icon::Id id, const wchar_t* name, std::function<void()> go, bool on, bool can) {
     icon::button(g, id, r, tools::window_dpi(self), on, can, PtInRect(&r, mouse_));
-    buttons_.push_back({r, std::move(go), name, can});
+    buttons_.push_back({r, std::move(go), name, can, L""});
 }
 int Window::row(G::Graphics& g, int x, int y, icon::Id id, const wchar_t* name, std::function<void()> go, bool on, bool can) {
     const int w = px(32);
@@ -34,6 +34,7 @@ int Window::row(G::Graphics& g, int x, int y, icon::Id id, const wchar_t* name, 
 }
 void Window::labeled(G::Graphics& g, const RECT& r, icon::Id id, const wchar_t* name, std::function<void()> go, bool on, bool can) {
     button(g, r, L"", std::move(go), on, can);
+    buttons_.back().label = name;
     const uint32_t color = can ? ink() : mix(back(), ink(), 0.35);
     icon::draw(g, id, {r.left + px(8), r.top, r.left + px(24), r.bottom}, px(16), color);
     text(g, name, {r.left + px(28), r.top, r.right - px(4), r.bottom}, px(12), color, 0);
@@ -41,7 +42,7 @@ void Window::labeled(G::Graphics& g, const RECT& r, icon::Id id, const wchar_t* 
 int Window::help(G::Graphics& g, int x, int y, const wchar_t* words) {
     const RECT r{x, y, x + px(26), y + px(26)};
     icon::draw(g, icon::HELP, r, px(16), PtInRect(&r, mouse_) ? ink() : soft());
-    buttons_.push_back({r, [] {}, words, true});
+    buttons_.push_back({r, [] {}, words, true, L""});
     return r.right + px(6);
 }
 int Window::button_at(POINT p) const { for (size_t i = 0; i < buttons_.size(); ++i) if (PtInRect(&buttons_[i].r, p)) return int(i); return -1; }
@@ -202,6 +203,18 @@ bool save_png(const std::wstring& path, const uint32_t* px, int w, int h, bool a
     G::Bitmap flat(w, h, PixelFormat24bppRGB);
     { G::Graphics g(&flat); g.DrawImage(&b, 0, 0, w, h); }
     return flat.Save(path.c_str(), &id, nullptr) == G::Ok;
+}
+std::string png(const uint32_t* px, int w, int h) {
+    CLSID id;
+    std::string out;
+    IStream* s = nullptr;
+    if (!encoder(L"image/png", &id) || CreateStreamOnHGlobal(nullptr, TRUE, &s) != S_OK) return out;
+    G::Bitmap b(w, h, w * 4, PixelFormat32bppARGB, reinterpret_cast<BYTE*>(const_cast<uint32_t*>(px)));
+    HGLOBAL m;
+    STATSTG size{};
+    if (b.Save(s, &id, nullptr) == G::Ok && s->Stat(&size, STATFLAG_NONAME) == S_OK && GetHGlobalFromStream(s, &m) == S_OK) { if (const void* p = GlobalLock(m)) { out.assign(static_cast<const char*>(p), size_t(size.cbSize.QuadPart)); GlobalUnlock(m); } }
+    s->Release();
+    return out;
 }
 bool save_jpeg(const std::wstring& path, const uint32_t* px, int w, int h, int quality) {
     CLSID id;

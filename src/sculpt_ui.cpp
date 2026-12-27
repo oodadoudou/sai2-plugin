@@ -802,7 +802,14 @@ private:
         else said = why == clay::TOO_FINE ? L"太密了，把密度调低一点。" : L"没有东西可以布线。";
         redraw();
     }
-    void place_it(bool split_) {
+    void renew_() {
+        auto what = std::make_shared<edits::Renew>(edits::NO_LAYER);
+        if (!IsWindowEnabled(host.owner)) { said = L"SAI2 正开着一个对话框，先把它关掉。"; return; }
+        if (!bridge::run([what] { *what = edits::renewable(); }, 10000) || *what == edits::NO_LAYER) said = L"先在 SAI2 里选中要换的 3D 图层。";
+        else if (*what == edits::LOCKED_LAYER) said = L"那个图层锁住了，先解锁。";
+        else place_it(*what == edits::SPLIT_LAYERS, true);
+    }
+    void place_it(bool split_, bool again_ = false) {
         if (cw < 1 || ch < 1) { said = L"SAI2 里还没有打开画布。"; ask_canvas(); return; }
         if (!IsWindowEnabled(host.owner)) { said = L"SAI2 正开着一个对话框，先把它关掉。"; return; }
         SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_WAIT)));
@@ -818,8 +825,8 @@ private:
             if (!stage.picture(v, vw, vh, view.frame, a, b, &(*all)[i].px)) { said = L"显卡没有画出来，再试一次。"; return; }
         }
         auto ok = std::make_shared<bool>(false);
-        const bool ran = bridge::run([=] { *ok = edits::new_layers(split_ ? L"3D 分层" : NAME[view.style], *all, a, b); }, 30000);
-        said = ran && *ok ? (split_ ? L"放进去三层了。" : L"放进画布了。") : L"现在放不进去：SAI2 正忙，或者画布换了。";
+        const bool ran = bridge::run([=] { *ok = again_ ? edits::renew(L"更新 3D 图层", *all, a, b) : edits::new_layers(split_ ? L"3D 分层" : NAME[view.style], *all, a, b); }, 30000);
+        said = ran && *ok ? again_ ? L"换好了。" : (split_ ? L"放进去三层了。" : L"放进画布了。") : L"现在放不进去：SAI2 正忙，或者画布换了。";
         ask_canvas();
     }
     void behind_() {
@@ -1009,6 +1016,7 @@ private:
         slider(g, {x, b.h - px(43), x + px(120), b.h - px(7)}, L"镜头", std::to_wstring(int(24 * powf(8.0f, lens) + 0.5f)) + L" mm", &lens);
         x += px(132);
         labeled(g, {x, by, x + px(86), by + px(26)}, icon::BACKDROP, L"垫画布", [this] { behind_(); }, onto, !broken);
+        labeled(g, {b.w - m - px(322), by, b.w - m - px(222), by + px(26)}, icon::REFRESH, L"更新图层", [this] { renew_(); }, false, !broken);
         labeled(g, {b.w - m - px(216), by, b.w - m - px(118), by + px(26)}, icon::LAYERS, L"分层放进", [this] { place_it(true); }, false, !broken);
         labeled(g, {b.w - m - px(112), by, b.w - m, by + px(26)}, icon::PLACE, L"放进画布", [this] { place_it(false); }, true, !broken);
     }

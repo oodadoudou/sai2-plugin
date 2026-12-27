@@ -70,6 +70,13 @@ struct Live {                           // how the picture is put together from 
     uintptr_t canvases;                     // the first open canvas; +0 of one leads to the next
 };
 
+struct Film {                           // showing, moving and wrapping whole layers
+    uintptr_t gather, gather_all;           // int(list doc+0x2c8, layer, 0); int(list, doc, 0x1ff8): the layers that are chosen
+    uintptr_t move;                         // void(doc, layer beside, int how): those gathered go above 0, below 1, into 2
+    uintptr_t add_beside;                   // Layer*(doc, layer below it, NewLayer*)
+    uintptr_t saved_mark, panel;            // void(doc): after what shows was changed
+};
+
 struct Act {                            // recorded actions
     uintptr_t dispatch_sites[27], dispatch; // int64(int command, void* from): what menus and keys do
     uintptr_t close_site;                   // OK and Cancel of a filter dialog jump to filters.close here
@@ -103,6 +110,7 @@ struct Host {
     Box box;
     Live live;
     Act act;
+    Film film;
 };
 extern const Host* host;                // null: unknown build, the plugin does nothing
 extern uintptr_t base;

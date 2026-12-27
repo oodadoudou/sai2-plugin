@@ -9,6 +9,8 @@ static uint32_t current = 0x4a78c8;
 static int canvas_w = 1200, canvas_h = 900;
 namespace bridge { void post(std::function<void()> w) { w(); } bool run(std::function<void()> w, DWORD) { w(); return true; } }
 namespace edits {
+Renew renewable() { return WHOLE_LAYER; }
+bool renew(const wchar_t* step, const std::vector<Fresh>& all, int w, int h) { return new_layers(step, all, w, h); }
 bool canvas_size(int* w, int* h) { *w = canvas_w; *h = canvas_h; return canvas_w > 0; }
 bool new_layer(const wchar_t* name, const std::vector<uint16_t>& px, int w, int h) {
     std::vector<uint32_t> p(size_t(w) * size_t(h));

@@ -20,6 +20,9 @@ public:
     void draw(tools::Buffer& b);        // for the screen, or a picture in a test
     static std::vector<Window*>& all();
     static void look_changed();
+#ifdef PLUGIN_DEV
+    bool click(const std::wstring& name) { for (const Button& b : buttons_) if ((b.name == name || b.label == name) && b.can) { const auto go = b.go; go(); again(); return true; } return false; }
+#endif
     static void close_all();            // development builds: their classes too
 
 protected:
@@ -55,7 +58,7 @@ private:
     int slot_, w_, h_, lw_, lh_;
     bool held_ = false;
     int busy_ = 0;          // in a button's work, which may wait in a file dialog: do not close under it
-    struct Button { RECT r; std::function<void()> go; std::wstring name; bool can; };
+    struct Button { RECT r; std::function<void()> go; std::wstring name; bool can; std::wstring label; };
     std::vector<Button> buttons_;
     POINT mouse_{-1, -1};
     int hot_ = -1;
@@ -70,6 +73,7 @@ struct Picture { int w = 0, h = 0; std::vector<uint32_t> px; };
 bool load(const std::wstring& path, int longest, Picture* out);
 bool paste(HWND owner, int longest, Picture* out);
 bool save_png(const std::wstring& path, const uint32_t* px, int w, int h, bool alpha);
+std::string png(const uint32_t* px, int w, int h);        // with transparency, in memory
 bool save_jpeg(const std::wstring& path, const uint32_t* px, int w, int h, int quality);
 extern const wchar_t PICTURES[];        // for form::file
 

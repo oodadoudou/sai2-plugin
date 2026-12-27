@@ -16,7 +16,7 @@ Size fit(void* doc, int longest) {
 }
 
 // The same steps as SAI2's own eyedropper for the merged colour, which works out a whole tile too.
-void tile(void* doc, int level, int tx, int ty, uint16_t* out) {
+void tile(void* doc, int level, int tx, int ty, uint16_t* out, bool bare) {
     void* desk = sai::at<void*>(sai::host->live.desk);
     in<int>(desk, 0x320) = 0xff;
     in<int>(desk, 0) = 0;
@@ -25,7 +25,7 @@ void tile(void* doc, int level, int tx, int ty, uint16_t* out) {
     in<int>(desk, 0xc) = ty;
     void* const before = in<void*>(desk, 0x3d0);
     in<void*>(desk, 0x3d0) = doc;
-    struct { uint64_t paper; uint16_t* px; uint8_t kind, mixed; } pile = {in<uint64_t>(doc, 0x40), in<uint16_t*>(desk, 0x3a8), 2, 0};
+    struct { uint64_t paper; uint16_t* px; uint8_t kind, mixed; } pile = {bare ? 0 : in<uint64_t>(doc, 0x40), in<uint16_t*>(desk, 0x3a8), 2, 0};
     for (void* l = in<void*>(doc, 0x268); l; l = in<void*>(l, 0x58)) in<void (*)(void*, void*, void*)>(l, 0x78)(&pile, l, desk);
     in<void*>(desk, 0x3d0) = before;
     if (pile.mixed) memcpy(out, pile.px, 8192);

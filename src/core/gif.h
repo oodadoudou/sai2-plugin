@@ -7,7 +7,7 @@
 namespace gif {
 class Writer {
 public:
-    Writer(int w, int h);                               // it goes round for ever
+    Writer(int w, int h, int rounds = 0);               // 0: it goes round for ever
     void add(const uint32_t* px, int hundredths);       // 0xAARRGGBB; less than half opaque: see-through
     std::string done();
 private:

@@ -77,12 +77,13 @@ void pack(std::string& o, const std::vector<uint8_t>& px) {     // LZW, codes of
 }
 }  // namespace
 
-Writer::Writer(int w, int h) : w_(w), h_(h) {
+Writer::Writer(int w, int h, int rounds) : w_(w), h_(h) {
     out_ = "GIF89a";
     put(out_, w); put(out_, h);
     out_ += char(0x70); out_ += char(0); out_ += char(0);
+    if (rounds == 1) return;
     out_ += "\x21\xff\x0bNETSCAPE2.0";
-    out_ += char(3); out_ += char(1); put(out_, 0); out_ += char(0);
+    out_ += char(3); out_ += char(1); put(out_, rounds > 1 ? rounds - 1 : 0); out_ += char(0);
 }
 
 void Writer::add(const uint32_t* px, int hundredths) {

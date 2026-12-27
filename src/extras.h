@@ -12,5 +12,8 @@ win::Window& cards();           // in a ready-made setting: film, record, ticket
 win::Window& flipbook();        // layers as frames, with onion skin
 win::Window& sculpt();          // clay in three dimensions
 void sculpt_unload();
+#ifdef PLUGIN_DEV
+std::wstring flip_write(const std::wstring& kind, const std::wstring& path, int longest, bool white, int rounds);
+#endif
 void before_unload();           // development builds: threads and helpers end
 }  // namespace extras

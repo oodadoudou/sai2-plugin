@@ -170,6 +170,18 @@ ECLIPSE eclipse
 FACE smile
 CENTRE crosshair
 LAYERS layers
+STEP_BACK step-back
+STEP_NEXT step-forward
+PINGPONG arrow-left-right
+ONCE arrow-right-to-line
+ACTIVITY activity
+LEAF leaf
+BELL bell
+PULSE heart-pulse
+BALLOON balloon
+VIBRATE vibrate
+FOLDER_PLUS folder-plus
+FRAME_PLUS between-vertical-start
 '''
 
 def numbers(s):

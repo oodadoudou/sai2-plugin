@@ -162,6 +162,12 @@ ToolSettings load_tools() {
     number("clay_weight", &s.clay_weight, 0, 100);
     number("clay_inner", &s.clay_inner, 0, 100);
     number("clay_shade", &s.clay_shade, 0, 0xffffff);
+    number("film_fps", &s.film_fps, 1, 30);
+    number("film_mode", &s.film_mode, 0, 2);
+    number("film_before", &s.film_before, 0, 3);
+    number("film_after", &s.film_after, 0, 3);
+    s.film_onion = line_value(text, "film_onion") != "0";
+    s.film_alone = line_value(text, "film_alone") != "0";
     s.clay_ink = line_value(text, "clay_ink") == "1";
     s.clay_cast = line_value(text, "clay_cast") != "0";
     number("gray", &s.gray_how, 0, 1);
@@ -188,6 +194,7 @@ bool save_tools(const ToolSettings& s) {
     auto line = [&](const char* format, auto... v) { snprintf(b, sizeof b, format, v...); all += b; };
     line("more_button=%d\n", int(s.more_button));
     line("mixing=%d\nmix_way=%d\n", int(s.mixing), s.mix_way);
+    line("film_fps=%d\nfilm_mode=%d\nfilm_before=%d\nfilm_after=%d\nfilm_onion=%d\nfilm_alone=%d\n", s.film_fps, s.film_mode, s.film_before, s.film_after, int(s.film_onion), int(s.film_alone));
     line("clay_style=%d\nclay_edge=%d\nclay_soft=%d\nclay_dark=%d\nclay_weight=%d\nclay_inner=%d\nclay_shade=%d\nclay_ink=%d\nclay_cast=%d\n", s.clay_style, s.clay_edge, s.clay_soft, s.clay_dark, s.clay_weight, s.clay_inner, s.clay_shade, int(s.clay_ink), int(s.clay_cast));
     line("output_button=%d\n", int(s.output_button));
     line("reel_on=%d\nreel_every=%d\n", int(s.reel_on), s.reel_every);

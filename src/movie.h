@@ -13,6 +13,8 @@ struct Way {
     std::wstring mark;              // small text in the corner
 };
 constexpr int FPS = 30;
+struct Strip { int w = 0, h = 0, fps = 12, count = 0; std::function<const uint32_t*(int)> frame; };      // even sizes; frame: null when it is the same as before
+const wchar_t* write(const std::wstring& path, const Strip& strip);
 void size_of(const reel::Reader& r, const Way& way, int* w, int* h);        // even numbers
 int length_of(int frames, const Way& way);                                  // in frames of the film
 int source_of(int i, int frames, const Way& way);                           // which recorded one is shown then

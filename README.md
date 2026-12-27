@@ -31,7 +31,7 @@ Shape a rough model, turn it to the angle you need and put it on the canvas as a
 - **Even it out** — one button lays the surface anew after big changes, as fine as you set it.
 - **Camera and light** — turn freely or jump to front, side, back, top and three-quarter views, change the lens from wide to long, and drag the light around.
 - **Four looks** — grey clay for light and shade, clean lines for tracing, full colour, or cel shading with a hard shadow. Shadow size, softness, colour and line weight are adjustable.
-- **Onto the canvas** — as one layer, or as flat colour, shadow and lines on three separate layers. Either way it is one undo step. Your canvas can also show behind the model while you work.
+- **Onto the canvas** — as one layer, or as flat colour, shadow and lines on three separate layers. Either way it is one undo step. To change the angle later, turn the model and click 「更新图层」 (update layer): the same layer is redrawn in place. Your canvas can also show behind the model while you work.
 - **Keep it** — save the project, or export OBJ or STL for other 3D programs. The last model is there again next time.
 
 <img src="assets/readme/screenshots/3d-looks.webp" width="100%" alt="The same head as grey clay, as lines and in cel shading">
@@ -82,11 +82,24 @@ Shape a rough model, turn it to the angle you need and put it on the canvas as a
 </p>
 
 - **Time-lapse** — records while you paint and exports MP4. Off until you turn it on.
-- **Animation** — every layer or folder is a frame, with onion skin and GIF export.
 - **Slices** — cut the canvas into a grid or along your own lines, as PNG or JPG.
 - **Showcase** — film, record, player, ticket, receipt and ring templates for posting.
 - **Mock-ups** — see the picture on a mug, pillow, badge, phone case, standee or wall print, turned to any side.
 - **Drawing diary** — time, strokes, undos and the brushes you used, by day.
+
+### Animation
+
+<p align="center">
+  <img src="assets/readme/screenshots/animation.webp" width="80%" alt="The animation window: preview, playback buttons and a timeline with two rows">
+</p>
+
+A folder with 「动画」 (animation) in its name is an animation, and each layer in it is a frame. Paint with SAI2's own brushes; the window follows.
+
+- **Timeline** — a thumbnail for every frame. Drag its right edge to hold it longer, drag the frame to move it. Several animations can run side by side, each on its own loop.
+- **The next drawing** — only the frame you are on shows, with the ones before and after it as red and blue onion skin.
+- **Playback** — 1 to 30 frames a second, looping, back and forth, or once.
+- **Motion** — turns one layer into flowing, swinging, breathing, floating or shaking frames. Choose how strong and how many; one undo takes it all back.
+- **Export** — GIF, APNG, MP4 or separate PNGs, with a clear background if you want one, in the size and number of loops you choose.
 
 ### Interface colours
 

@@ -6,6 +6,7 @@
 #include "actions.h"
 #include "actions_ui.h"
 #include "bridge.h"
+#include "cels.h"
 #include "core/area.h"
 #include "core/tag.h"
 #include "cursor.h"
@@ -394,6 +395,60 @@ LRESULT CALLBACK dev_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (what == 49) { timelapse_ui::toggle(); return 1; }       // windows belong to this thread
         bool ok = false;
         return bridge::run([&] { if (what == 0) ok = stamp(); if (what == 1) ok = frame::start(); if (what == 3) ok = cursor::show(POINT{700, 400}); if (what == 4) cursor::enable(false); if (what >= 20 && what < 28) { tool_settings.snap_turn = (what - 20) & 1; tool_settings.pick_unlocked = (what - 20) & 2; tool_settings.erase_locked = (what - 20) & 4; } if (what >= 1000 && what < 2000) ok = thumb::test(what - 1000); if (what == 40000) solo::test(-1); if (what > 40000 && what < 41000) ok = solo::test(what - 40000); if (what >= 41010 && what < 41012) tool_settings.snap_move = what - 41010; if (what == 51) actions::undo_last(); if (what == 52) actions::halt(); if (what >= 59 && what < 80) actions::record(what - 60); if (what >= 80 && what < 100) actions::play(what - 80); if (what == 40) ok = live::edit(); if (what == 41) recolor(); if (what >= 2000 && what < 40000) ok = add_live(what - 2000); }) && ok;
+    }
+    if (c->dwData == 13) {
+        const std::wstring name(static_cast<const wchar_t*>(c->lpData), c->cbData / 2);
+        return (name[0] == L'F' ? extras::flipbook() : extras::sculpt()).click(name.substr(1)) ? 1 : 0;
+    }
+    if (c->dwData == 14) {
+        const std::wstring all(static_cast<const wchar_t*>(c->lpData), c->cbData / 2);
+        const size_t cut = all.find(L'|');
+        return extras::flip_write(all.substr(0, cut), all.substr(cut + 1), 0, false, 0).rfind(L"存好了", 0) == 0;
+    }
+    if (c->dwData == 12 && c->cbData == 16) {
+        int v[4];
+        memcpy(v, c->lpData, 16);
+        bool ok = false;
+        const std::vector<uint32_t> one{uint32_t(v[1])};
+        cels::Sheet s;
+        win::Picture p;
+        cels::Parts parts;
+        LARGE_INTEGER t0, t1, f;
+        const bool ran = bridge::run([&] {
+            QueryPerformanceCounter(&t0);
+            switch (v[0]) {
+            case 0: cels::look(0, &s); ok = s.open; break;
+            case 1: ok = cels::show(one, v[1] == 0); break;
+            case 2: ok = cels::go(uint32_t(v[1]), L""); break;
+            case 3: ok = cels::start(); break;
+            case 4: ok = cels::add(uint32_t(v[1])); break;
+            case 5: ok = cels::copy(uint32_t(v[1])); break;
+            case 6: ok = cels::remove(uint32_t(v[1])); break;
+            case 7: ok = cels::move(uint32_t(v[1]), uint32_t(v[2]), v[3] != 0); break;
+            case 8: ok = cels::rename(uint32_t(v[1]), film::with_hold(std::to_wstring(v[1]), v[2])); break;
+            case 9: { film::Move m; m.way = v[2]; m.much = 1; ok = cels::animate(uint32_t(v[1]), m, v[3]); break; }
+            case 13: {
+                void* doc = sai::at<void*>(sai::host->filters.doc);
+                for (char* l = *reinterpret_cast<char**>(static_cast<char*>(doc) + 0x1d0); l; l = *reinterpret_cast<char**>(l)) { const int id = *reinterpret_cast<int*>(l + 0x200); l[0x20a] = id == v[1] || id == v[2] || id == v[3]; }
+                static_cast<char*>(doc)[0x292] = 1;
+                ok = cels::start();
+                break;
+            }
+            case 10: ok = cels::picture(one, v[2], &p); break;
+            case 11: ok = cels::alone(uint32_t(v[1]), v[2], &p); break;
+            case 12: ok = cels::parts(uint32_t(v[1]), one, v[2], &parts); if (ok) { p.w = parts.w; p.h = parts.h; p.px = v[3] ? parts.above : parts.below; } break;
+            }
+            QueryPerformanceCounter(&t1);
+        }, 30000);
+        QueryPerformanceFrequency(&f);
+        std::string out = "ok=" + std::to_string(int(ran && ok)) + " ms=" + std::to_string(double(t1.QuadPart - t0.QuadPart) * 1000 / double(f.QuadPart)) + "\n";
+        if (!v[0]) {
+            out += "track=" + std::to_string(s.track) + " cel=" + std::to_string(s.cel) + " chosen=" + std::to_string(s.chosen) + " mark=" + std::to_string(s.mark) + " rest=" + std::to_string(s.rest) + "\n";
+            for (const auto& t : s.tracks) { out += "T " + std::to_string(t.id) + "\n"; for (const auto& i : t.cels) out += "C " + std::to_string(i.id) + " " + std::to_string(i.hold) + " " + std::to_string(i.print) + "\n"; }
+        }
+        store::write_file(store::folder() + L"\\cels.txt", out);
+        if (!p.px.empty()) win::save_png(store::folder() + L"\\cels.png", p.px.data(), p.w, p.h, true);
+        return ran && ok;
     }
     if (c->dwData == 10 && c->cbData == 16) return bridge::run([&] { engine::fake_keys(static_cast<const int*>(c->lpData)); });
     if (c->dwData == 6 && c->cbData == 4) {       // 1 colour window, 2 grey window, 3 grey canvas
