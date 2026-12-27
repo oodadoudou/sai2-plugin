@@ -1,6 +1,6 @@
 #pragma once
 // Everything that depends on one exact SAI2 build. Build detection and the .text hash follow
-// SAI2-RefBoard (MIT, (c) 2026 lebepoho-design; docs/LICENSE-SAI2-RefBoard.txt).
+// SAI2-RefBoard (MIT, (c) 2026 lebepoho-design; licenses/SAI2-RefBoard.txt).
 #include <windows.h>
 #include <stdint.h>
 

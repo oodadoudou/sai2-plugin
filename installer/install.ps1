@@ -1,4 +1,4 @@
-﻿# SAI2 主题配色插件 安装 / 卸载。只用 Windows 自带的 PowerShell。
+﻿# SAI2 插件 安装 / 卸载。只用 Windows 自带的 PowerShell。
 # 做法参考 SAI2-RefBoard（MIT，(c) 2026 lebepoho-design）。
 param([ValidateSet('install', 'uninstall')][string]$Action = 'install', [string]$SaiDir)
 $ErrorActionPreference = 'Stop'

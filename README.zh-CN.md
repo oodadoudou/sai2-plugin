@@ -1,0 +1,139 @@
+<p align="center">
+  <img src="assets/readme/sai2-plugin-hero.svg" width="100%" alt="SAI2 Plugin">
+</p>
+<p align="center"><strong>在 PaintTool SAI Ver.2 里直接捏 3D、加滤镜、按明度取色。</strong></p>
+<p align="center">
+  <a href="https://github.com/oodadoudou/sai2-plugin/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/oodadoudou/sai2-plugin?style=flat-square"></a>
+  <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%2064--bit-lightgrey?style=flat-square">
+  <img alt="PaintTool SAI Ver.2 2026.10.19" src="https://img.shields.io/badge/PaintTool%20SAI%20Ver.2-2026.10.19-lightgrey?style=flat-square">
+</p>
+<p align="center"><a href="README.md">English</a> | 简体中文</p>
+
+<p align="center">
+  <img src="assets/readme/screenshots/3d.webp" width="100%" alt="3D 窗口，里面是一只上好色的小狐狸">
+</p>
+
+> [!IMPORTANT]
+> 非官方插件，SYSTEMAX 不提供支持。只认一个版本：2026-10-19 的 64 位汉化版 PaintTool SAI Ver.2。不支持英文和日文原版。
+
+---
+
+### 3D 模式
+
+捏一个大形，转到想要的角度，一键放进画布当新图层，照着画。
+
+- **从基本形开始**：球、方块、圆柱、人头，也可以打开 OBJ 模型。
+- **八种工具**：堆、膨胀、捏、抓、抹平、压平、刻线、上色，支持笔压、左右对称和撤销。
+- **重新布线**：大改之后点一下，表面重新变均匀，疏密自己定。
+- **镜头和灯光**：随便转，也可以直接跳到正、侧、背、上和 3/4 角度；镜头从广角到长焦，灯光拖着走。
+- **三种样子**：灰模看明暗，线条拿来描，颜色直接用。放进画布都是一个图层，一步撤销。
+- **存下来**：可以存工程，也可以导出 OBJ 给别的 3D 软件用。下次打开会接着上次的模型。
+
+<img src="assets/readme/screenshots/3d-looks.webp" width="100%" alt="同一只狐狸的灰模、线条和颜色">
+
+### 滤镜
+
+调色、模糊、特效、风格、漫画共 41 个，都能实时预览。「一览」会把滤镜并排套在你自己的画上，点哪个开哪个。
+
+<img src="assets/readme/screenshots/filters.webp" width="100%" alt="滤镜一览，示例是梵高的《夜间露天咖啡座》">
+
+- **调色**：保明度调色、色阶、曲线、色彩平衡、自然饱和度、渐变映射、色调分离、二值化、反相，能读 `.cube` 颜色表。
+- **模糊**：运动、缩放、旋转、路径、镜头、表面、移轴等。
+- **特效和风格**：锐化、泛光、马赛克、杂色、色像差、描边、木刻、油画、铅笔素描、浮雕、网点、暗角、鱼眼、波浪、画框。
+- **漫画**：集中线、速度线、分格、对话气泡，空图层上也能直接画。
+- **液化和穿透橡皮**：用笔推动、膨胀、缩小、旋转画面，或者一次擦穿好几个图层。
+- **可改图层**：描边和调色可以存成图层，随时回来改。
+
+### 颜色
+
+<p align="center">
+  <img src="assets/readme/screenshots/picker.webp" width="31%" alt="等明度色轮">
+  <img src="assets/readme/screenshots/palette.webp" width="44%" alt="从画里提取的八个颜色">
+</p>
+
+- **取色**：方形、三角、等明度三种色轮。用等明度色轮换色相，明暗不变。HSV、RGB、LCH 滑条可以同时开，还能用放大镜取屏幕上任何地方的颜色。
+- **色卡**：从画布或图片里提取主要颜色和占比，可以存下来、复制，或者变成渐变映射。
+- **灰度**：开一个灰度小窗，或者把整个画布变成灰度，方便看素描关系。只改显示，不动画。
+
+### 画画
+
+<p align="center">
+  <img src="assets/readme/screenshots/references.webp" width="50%" alt="参考图">
+</p>
+
+- **参考图**：把图片放在画布旁边，可以缩放、翻转、旋转、看灰度，也能直接从上面取色。
+- **笔刷**：批量改名、分组，导入 `.abr`、`.sut`、`.sutg`、`.brush`、`.brushset`，导出时带上笔尖和纹理。每次改动前自动备份 SAI2 的笔刷设置。
+- **动作**：录下一串操作，点一下或按快捷键就能重做。
+- **习惯**：一些小帮手，各有开关。移动图层时吸附中线、转画布时按固定角度停、按住图层只看这一层、鼠标处显示笔刷形状等。
+- **落笔声**：铅笔、蘸水笔、马克笔、毛笔，三档音量。
+
+### 成品
+
+<p align="center">
+  <img src="assets/readme/screenshots/showcase.webp" width="34%" alt="放进胶片框的画">
+  <img src="assets/readme/screenshots/mockup.webp" width="29%" alt="印在马克杯上的画">
+  <img src="assets/readme/screenshots/slice.webp" width="35%" alt="切成九张的画">
+</p>
+
+- **缩时**：边画边录，导出 MP4。默认关闭，要自己打开。
+- **动画**：一个图层或文件夹就是一帧，有洋葱皮，能导出 GIF。
+- **切图**：按格子或自己拖的线切开，存成 PNG 或 JPG。
+- **展示图**：胶片、唱片、播放器、车票、小票、环形，发图时直接套。
+- **打样**：看看画印在马克杯、抱枕、徽章、手机壳、立牌、挂画上的样子，可以转着看。
+- **绘画记录**：按天统计画了多久、多少笔、撤回几次、用了哪些笔刷。
+
+### 界面配色
+
+<p align="center">
+  <img src="assets/readme/screenshots/theme.webp" width="80%" alt="界面配色面板">
+</p>
+
+按部分改 SAI2 自己的界面颜色，边改边看；还能换字体。白天和夜间可以各用一套，也能导入、导出成文件。
+
+### 在哪里
+
+SAI2 菜单那一行的右边会多出六个按钮。
+
+| 按钮 | 里面 |
+| --- | --- |
+| 取色 | 色轮、屏幕取色 |
+| 颜色 | 色卡、灰度 |
+| 滤镜 | 全部滤镜、液化、可改图层、盖印、画布大小 |
+| 画画 | 参考图、笔刷、动作、3D、习惯、落笔声 |
+| 成品 | 缩时、动画、切图、展示图、打样、绘画记录 |
+| 配色 | 界面颜色、字体，以及显示哪些按钮 |
+
+<img src="assets/readme/screenshots/menus.webp" width="100%" alt="滤镜菜单和画画菜单">
+
+### 为什么用 SAI2 Plugin
+
+- **不改 SAI2**：不动 `sai2.exe`，也不碰授权文件。只多放一个 DLL，删掉就和原来一样。
+- **一步撤销**：滤镜和新图层都能一次撤回，也遵守选区和图层锁定。
+- **只认对的版本**：遇到其他版本什么都不做。
+- **不联网**：设置、色卡和录像都只留在你的电脑里。
+
+### 安装
+
+1. 从 [Releases](https://github.com/oodadoudou/sai2-plugin/releases/latest) 下载 `.zip` 并解压。
+2. 关掉 SAI2，双击**安装.cmd**。如果没有自动找到 SAI2，就选 `sai2.exe` 所在的文件夹。
+3. 打开 SAI2，菜单那一行会多出六个按钮。
+
+安装前会先检查版本，对不上就不改任何文件。不想用了，关掉 SAI2，双击**卸载.cmd**。
+
+万一 SAI2 打不开，按住 Shift 再打开它，插件就不会加载。
+
+### 从源码编译
+
+把 [Zig](https://ziglang.org/) 放到 `.devtools/zig/`，然后：
+
+```powershell
+tools\build.ps1 test       # 跑测试
+tools\build.ps1 ui         # 不开 SAI2，画出所有菜单和窗口
+tools\build.ps1 release    # 得到 build\mscms.dll
+```
+
+把 `build\mscms.dll` 和 `installer` 里的文件放在一起，就能安装自己编译的版本。
+
+自己的配色可以写进 `src/core/my_themes.inc`，写法和 `builtin.inc` 一样。Git 会忽略这个文件。
+
+加载方式参考了 [SAI2-RefBoard](https://github.com/lebepoho-design/SAI2-RefBoard)（[MIT](licenses/SAI2-RefBoard.txt)）。图标来自 [Lucide](https://lucide.dev)（[ISC](licenses/Lucide.txt)）。截图里的画是梵高的《夜间露天咖啡座》。

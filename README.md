@@ -1,47 +1,139 @@
-# SAI2 插件
+<p align="center">
+  <img src="assets/readme/sai2-plugin-hero.svg" width="100%" alt="SAI2 Plugin">
+</p>
+<p align="center"><strong>Sculpt in 3D, run filters and pick colours by lightness without leaving PaintTool SAI Ver.2.</strong></p>
+<p align="center">
+  <a href="https://github.com/oodadoudou/sai2-plugin/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/oodadoudou/sai2-plugin?style=flat-square"></a>
+  <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%2064--bit-lightgrey?style=flat-square">
+  <img alt="PaintTool SAI Ver.2 2026.10.19" src="https://img.shields.io/badge/PaintTool%20SAI%20Ver.2-2026.10.19-lightgrey?style=flat-square">
+</p>
+<p align="center">English | <a href="README.zh-CN.md">简体中文</a></p>
 
-给 PaintTool SAI Ver.2 加功能的插件，自己用着玩的项目，和 SYSTEMAX 官方没有关系。
+<p align="center">
+  <img src="assets/readme/screenshots/3d.webp" width="100%" alt="The 3D window with a small painted fox">
+</p>
 
-只认一个版本：**2026.10.19（64 位）**。别的版本它什么都不做。它不改 `sai2.exe`，也不碰授权文件。
+> [!IMPORTANT]
+> Unofficial and not supported by SYSTEMAX. It works with one build only: the Chinese-localised 64-bit PaintTool SAI Ver.2 of 2026-10-19. The original English and Japanese builds are not supported. The plug-in's own menus are in Chinese.
 
-## 有什么
+---
 
-- **换配色**：按界面的各个部分改颜色，可以保存、导入、导出，白天和夜间各一套
-- **滤镜**：保明度调色、色阶、曲线、色彩平衡、渐变映射、各种模糊、网点、描边、对话框、液化、穿透橡皮等，都能预览，一步撤销
-- **可再编辑的图层**：描边和调色存成图层，随时回来改
-- **自动动作**：录下一串操作，一键重做
-- **缩时录像、绘画记录**
-- **笔刷管理**：批量改名、分组、导入导出，能读 `.abr`、`.sut`、`.brush`、`.brushset`
-- **小窗口**：参考图、色卡、动画和洋葱皮、切图、打样、展示图、灰度
-- **3D 窗口**：从球、方块、圆柱、人头捏个大形，左右对称、笔压、上色、调灯光，看灰模、线条、颜色三种样子，一键放进画布当新图层；能打开和导出 OBJ
-- **画画习惯**：按住图层只看这一层、移动时吸附中线、旋转吸附、画画的声音等
+### 3D mode
 
-## 在哪
+Shape a rough model, turn it to the angle you need and put it on the canvas as a new layer to draw over.
 
-菜单行右边六个按钮：
+- **Start from a shape** — ball, cube, cylinder or head, or open an OBJ model.
+- **Eight tools** — build up, inflate, pinch, grab, smooth, flatten, crease and paint, with pen pressure, left-right symmetry and undo.
+- **Even it out** — one button lays the surface anew after big changes, as fine as you set it.
+- **Camera and light** — turn freely or jump to front, side, back, top and three-quarter views, change the lens from wide to long, and drag the light around.
+- **Three looks** — grey clay for light and shade, clean lines for tracing, or full colour. Each goes onto the canvas as one layer and one undo step.
+- **Keep it** — save the project, or export OBJ for other 3D programs. The last model is there again next time.
 
-| 按钮 | 里面 |
-|---|---|
-| 取色 | 等明度色轮、屏幕取色 |
-| 颜色 | 色卡、灰度 |
-| 滤镜 | 调色、模糊、特效、风格、漫画、液化 |
-| 画画 | 参考图、笔刷、动作、3D、习惯、落笔声 |
-| 成品 | 缩时、动画、切图、展示图、打样、绘画记录 |
-| 配色 | 界面颜色和字体，还有各按钮的开关 |
+<img src="assets/readme/screenshots/3d-looks.webp" width="100%" alt="The same fox as grey clay, as lines and in colour">
 
-## 编译
+### Filters
 
-把 [Zig](https://ziglang.org/) 放到 `.devtools/zig/`，然后：
+41 filters for colour, blur, effects, styles and comics, all with a live preview. The overview shows them side by side on your own picture; click one to open it.
+
+<img src="assets/readme/screenshots/filters.webp" width="100%" alt="The overview: filters applied to Van Gogh's Café Terrace at Night">
+
+- **Colour** — hue shift that keeps the lightness, levels, curves, colour balance, vibrance, gradient maps, posterise, threshold, invert and `.cube` colour tables.
+- **Blur** — motion, zoom, spin, path, lens, surface, tilt-shift and more.
+- **Effects and styles** — sharpen, glow, mosaic, grain, colour fringe, outline, woodcut, oil, pencil, emboss, halftone, vignette, fisheye, waves and frames.
+- **Comics** — focus lines, speed lines, panels and speech bubbles, also on an empty layer.
+- **Liquify and rub-through eraser** — push, swell, shrink and twirl with a brush, or erase through several layers at once.
+- **Editable layers** — keep an outline or a colour adjustment as a layer and change it later.
+
+### Colour
+
+<p align="center">
+  <img src="assets/readme/screenshots/picker.webp" width="31%" alt="The colour picker with the equal-lightness wheel">
+  <img src="assets/readme/screenshots/palette.webp" width="44%" alt="Eight colours taken from a painting">
+</p>
+
+- **Picker** — square, triangle or equal-lightness wheel, where hue can change while light and shade stay. HSV, RGB and LCH sliders can be open together, and a magnifier picks colours anywhere on the screen.
+- **Palette** — takes the main colours from the canvas or a picture, with their share. Keep them, copy them or turn them into a gradient map.
+- **Grey view** — a small grey copy of the canvas, or the whole canvas in grey, to check values. The picture itself never changes.
+
+### Painting
+
+<p align="center">
+  <img src="assets/readme/screenshots/references.webp" width="50%" alt="The reference board">
+</p>
+
+- **References** — a board for pictures beside the canvas: zoom, flip, turn, view in grey and pick colours from them.
+- **Brushes** — rename many at once, sort into groups, import `.abr`, `.sut`, `.sutg`, `.brush` and `.brushset`, and share your own with their tips and textures. SAI2's brush settings are backed up before every change.
+- **Actions** — record a series of steps and replay it with one click or a shortcut.
+- **Habits** — small helpers, each with its own switch: snap a moved layer to the middle of the canvas, turn the view in steps, hold a layer to see only that one, show the brush shape at the pointer, and more.
+- **Pen sounds** — pencil, nib, marker or brush, in three volumes.
+
+### Finished work
+
+<p align="center">
+  <img src="assets/readme/screenshots/showcase.webp" width="34%" alt="A painting in a film frame">
+  <img src="assets/readme/screenshots/mockup.webp" width="29%" alt="A painting on a mug">
+  <img src="assets/readme/screenshots/slice.webp" width="35%" alt="A painting cut into nine tiles">
+</p>
+
+- **Time-lapse** — records while you paint and exports MP4. Off until you turn it on.
+- **Animation** — every layer or folder is a frame, with onion skin and GIF export.
+- **Slices** — cut the canvas into a grid or along your own lines, as PNG or JPG.
+- **Showcase** — film, record, player, ticket, receipt and ring templates for posting.
+- **Mock-ups** — see the picture on a mug, pillow, badge, phone case, standee or wall print, turned to any side.
+- **Drawing diary** — time, strokes, undos and the brushes you used, by day.
+
+### Interface colours
+
+<p align="center">
+  <img src="assets/readme/screenshots/theme.webp" width="80%" alt="The panel for SAI2's interface colours">
+</p>
+
+Recolour SAI2's own interface part by part with a live preview, change its font, keep a set for light and one for dark, and import or export them as files.
+
+### Where to find it
+
+Six buttons sit at the right end of SAI2's menu row.
+
+| Button | Inside |
+| --- | --- |
+| 取色 Pick | Colour picker, screen picker |
+| 颜色 Colour | Palette, grey view |
+| 滤镜 Filters | All filters, liquify, editable layers, stamp visible, canvas size |
+| 画画 Paint | References, brushes, actions, 3D, habits, pen sounds |
+| 成品 Finish | Time-lapse, animation, slices, showcase, mock-ups, diary |
+| 配色 Theme | Interface colours, font, and which buttons to show |
+
+<img src="assets/readme/screenshots/menus.webp" width="100%" alt="The filter menu and the painting menu">
+
+### Why SAI2 Plugin
+
+- **SAI2 stays as it is** — `sai2.exe` and the licence file are never changed. One DLL is added, and removing it restores everything.
+- **One undo step** — filters and new layers can be taken back at once, and respect the selection and layer locks.
+- **Careful with versions** — with any other build it does nothing at all.
+- **Private** — it never goes online. Settings, palettes and recordings stay on your computer.
+
+### Installation
+
+1. Download the `.zip` from [Releases](https://github.com/oodadoudou/sai2-plugin/releases/latest) and extract it.
+2. Close SAI2, then double-click **安装.cmd** (install). If it does not find SAI2, choose the folder that contains `sai2.exe`.
+3. Open SAI2. The six buttons are in the menu row.
+
+The installer checks the build first and changes nothing if it does not match. To remove the plug-in, close SAI2 and double-click **卸载.cmd** (uninstall).
+
+If SAI2 ever has trouble starting, hold Shift while opening it: the plug-in then stays off.
+
+### Development
+
+Put [Zig](https://ziglang.org/) into `.devtools/zig/`, then:
 
 ```powershell
-tools\build.ps1 test
-tools\build.ps1 release
+tools\build.ps1 test       # the tests
+tools\build.ps1 ui         # pictures of every menu and window, without SAI2
+tools\build.ps1 release    # build\mscms.dll
 ```
 
-得到的 `build\mscms.dll` 和 `installer` 里的文件放在一起，关掉 SAI2，双击「安装」。「卸载」会把它删掉。
+To install your own build, copy `build\mscms.dll` next to the files in `installer`.
 
-想在配色列表里放自己的配色，建一个 `src/core/my_themes.inc`，写法和 `builtin.inc` 里的一样。这个文件不会进仓库。
+Colour sets of your own can go into `src/core/my_themes.inc`, written like those in `builtin.inc`. Git ignores that file.
 
-## 致谢
-
-插件的加载方式参考了 [SAI2-RefBoard](docs/LICENSE-SAI2-RefBoard.txt)（MIT）。图标来自 [Lucide](docs/LICENSE-lucide.txt)（ISC），用 `tools/icons.py` 转成线条数据。
+Loading follows [SAI2-RefBoard](https://github.com/lebepoho-design/SAI2-RefBoard) ([MIT](licenses/SAI2-RefBoard.txt)). Icons come from [Lucide](https://lucide.dev) ([ISC](licenses/Lucide.txt)). The painting in the screenshots is Van Gogh's *Café Terrace at Night*.
