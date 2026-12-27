@@ -34,7 +34,7 @@ int WINAPI wWinMain(HINSTANCE i, HINSTANCE, LPWSTR, int) {
     ShowWindow(top, SW_SHOWNOACTIVATE);
     static ToolSettings s = store::load_tools();
     tools::Host h;
-    h.owner = top; h.color = [] { return current; }; h.set_color = [](uint32_t v) { current = v; };
+    h.owner = top; h.color = [] { return current; }; h.second = [] { return 0xf7d117u; }; h.set_color = [](uint32_t v) { current = v; };
     h.look = [](int role) { theme::Theme t; return theme::color_of(t, role, base ? DARK_TABLE : LIGHT_TABLE); };
     h.canvas = [] { return canvas; };
     tools::init(i, h, &s);

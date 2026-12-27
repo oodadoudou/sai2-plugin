@@ -52,6 +52,7 @@ Shape a rough model, turn it to the angle you need and put it on the canvas as a
 </p>
 
 - **Picker** — square, triangle or equal-lightness wheel, where hue can change while light and shade stay. HSV, RGB and LCH sliders can be open together, and a magnifier picks colours anywhere on the screen.
+- **Mixing** — a strip runs from the foreground to the background colour; click any point to use it. Oil turns blue and yellow into green, watercolour gets deeper where colours overlap, and ink, light and even each blend their own way.
 - **Palette** — takes the main colours from the canvas or a picture, with their share. Keep them, copy them or turn them into a gradient map.
 - **Grey view** — a small grey copy of the canvas, or the whole canvas in grey, to check values. The picture itself never changes.
 
@@ -96,7 +97,7 @@ Six buttons sit at the right end of SAI2's menu row.
 
 | Button | Inside |
 | --- | --- |
-| 取色 Pick | Colour picker, screen picker |
+| 取色 Pick | Colour picker, mixing, screen picker |
 | 颜色 Colour | Palette, grey view |
 | 滤镜 Filters | All filters, liquify, editable layers, stamp visible, canvas size |
 | 画画 Paint | References, brushes, actions, 3D, habits, pen sounds |
@@ -136,4 +137,4 @@ To install your own build, copy `build\mscms.dll` next to the files in `installe
 
 Colour sets of your own can go into `src/core/my_themes.inc`, written like those in `builtin.inc`. Git ignores that file.
 
-Loading follows [SAI2-RefBoard](https://github.com/lebepoho-design/SAI2-RefBoard) ([MIT](licenses/SAI2-RefBoard.txt)). Icons come from [Lucide](https://lucide.dev) ([ISC](licenses/Lucide.txt)). The painting in the screenshots is Van Gogh's *Café Terrace at Night*.
+Loading follows [SAI2-RefBoard](https://github.com/lebepoho-design/SAI2-RefBoard) ([MIT](licenses/SAI2-RefBoard.txt)). Icons come from [Lucide](https://lucide.dev) ([ISC](licenses/Lucide.txt)). Oil mixing uses the maths of [spectral.js](https://github.com/rvanwijnen/spectral.js) ([MIT](licenses/spectral.js.txt)). The painting in the screenshots is Van Gogh's *Café Terrace at Night*.

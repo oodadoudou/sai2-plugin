@@ -365,7 +365,7 @@ LRESULT CALLBACK dev_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         int result = -1;
         return bridge::run([&] { result = filter_host::open(what); }) ? result + 1 : 0;
     }
-    if (beside && !(c->dwData == 6 && *static_cast<const int*>(c->lpData) == 4) && c->dwData != 3 && c->dwData != 5 && c->dwData != 7 && c->dwData != 9 && c->dwData < 10) return 0;
+    if (beside && !(c->dwData == 6 && (*static_cast<const int*>(c->lpData) == 4 || *static_cast<const int*>(c->lpData) == 1)) && c->dwData != 3 && c->dwData != 5 && c->dwData != 7 && c->dwData != 9 && c->dwData < 10) return 0;
     if (c->dwData == 1 && c->cbData == sizeof(engine::Table)) {     // raw colours into the table in use
         engine::Table t;
         memcpy(t, c->lpData, sizeof t);
@@ -424,6 +424,7 @@ DWORD WINAPI worker(void*) {
     tools::Host t;
     t.owner = h;
     t.color = engine::draw_color;
+    t.second = engine::second_color;
     t.set_color = set_draw_color;
     t.look = look;
     t.canvas = [] { return engine::canvas(main_window); };

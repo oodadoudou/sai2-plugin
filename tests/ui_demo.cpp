@@ -22,6 +22,7 @@ constexpr wchar_t DESK[] = L"Sai2PluginUiDemo";
 constexpr int OWNER_W = 1500, OWNER_H = 900, SETTLE = 500;
 std::wstring folder;
 int dark = 1;
+uint32_t drawing = 0x4a78c8, second = 0xf7d117;
 
 void picture(HWND h, const std::wstring& name) {
     RECT r;
@@ -82,6 +83,44 @@ int picked(std::vector<std::pair<UINT, WPARAM>> sent, POINT click = {-1, -1}) {
     pump(300);
     return answer;
 }
+bool mixes() {
+    tools::toggle_picker();
+    pump(200);
+    HWND h = of_class(L"Sai2ColorWindow");
+    if (!h) return false;
+    const auto shown = [&](tools::Buffer& b) { RECT r; GetClientRect(h, &r); if (b.size(r.right, r.bottom)) PrintWindow(h, b.dc, PW_CLIENTONLY); GdiFlush(); };
+    const int edge = MulDiv(8, tools::window_dpi(h), 96) + 3;
+    tools::Buffer b;
+    shown(b);
+    const uint32_t first = drawing, other = second;
+    int row = -1;
+    for (int y = b.h / 3; y < b.h; ++y) if ((b.px[y * b.w + edge] & 0xffffff) == first && (b.px[y * b.w + b.w - edge] & 0xffffff) == other) { row = y + 4; break; }
+    bool good = row > 0;
+    const auto click = [&](int x) { SendMessageW(h, WM_LBUTTONDOWN, 0, MAKELPARAM(x, row)); SendMessageW(h, WM_LBUTTONUP, 0, MAKELPARAM(x, row)); pump(200); };
+    if (good) {
+        const int x = b.w / 2;
+        const uint32_t there = b.px[row * b.w + x] & 0xffffff;
+        click(x);
+        good &= drawing == there && drawing != first;
+        click(b.w - edge);
+        good &= drawing == other;
+        click(edge);
+        good &= drawing == first;
+        click(x);
+        drawing = 0x2e8b57;
+        pump(1000);
+        shown(b);
+        good &= (b.px[row * b.w + edge] & 0xffffff) == 0x2e8b57;
+        second = 0x101010;
+        pump(1000);
+        shown(b);
+        good &= (b.px[row * b.w + b.w - edge] & 0xffffff) == 0x101010;
+    }
+    drawing = first;
+    second = other;
+    tools::toggle_picker();
+    return good;
+}
 int failures() {
     const std::pair<UINT, WPARAM> down{WM_KEYDOWN, VK_DOWN}, enter{WM_KEYDOWN, VK_RETURN}, escape{WM_KEYDOWN, VK_ESCAPE}, away{WM_ACTIVATE, WA_INACTIVE};
     const int unit = tools::window_dpi(main_window);
@@ -97,6 +136,7 @@ int failures() {
     board::pick(main_window, {1, 1, 2, 2}, {{board::Part::LIST, L"", {{1, icon::PLUS, L"一"}}}});
     const DWORD start = GetTickCount();
     bad |= (board::pick(main_window, {1, 1, 2, 2}, {{board::Part::LIST, L"", {{1, icon::PLUS, L"一"}}}}) != 0 || GetTickCount() - start > 100) << 6;
+    bad |= !mixes() << 7;
     return bad;
 }
 LRESULT CALLBACK owner_proc(HWND h, UINT m, WPARAM w, LPARAM l) { return DefWindowProcW(h, m, w, l); }
@@ -190,8 +230,9 @@ int WINAPI wWinMain(HINSTANCE i, HINSTANCE, LPWSTR line, int) {
     main_window = CreateWindowExW(0, c.lpszClassName, L"", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 40, 40, OWNER_W, OWNER_H, nullptr, nullptr, i, nullptr);
     tools::Host t;
     t.owner = main_window;
-    t.color = [] { return 0x4a78c8u; };
-    t.set_color = [](uint32_t) {};
+    t.color = [] { return drawing; };
+    t.second = [] { return second; };
+    t.set_color = [](uint32_t c) { drawing = c; };
     t.look = [](int role) { theme::Theme plain; return theme::color_of(plain, role, dark ? DARK_TABLE : LIGHT_TABLE); };
     t.canvas = [] { return HWND(nullptr); };
     tools::init(i, t, &tool_settings);

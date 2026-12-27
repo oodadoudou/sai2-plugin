@@ -9,6 +9,8 @@ struct ToolSettings {
     bool picker_button = true, gray_button = true, filter_button = true, more_button = true, output_button = true;  // what the menu row offers
     int wheel = 2;              // 0 square, 1 triangle, 2 constant lightness
     int groups = 1 | 4;         // sliders shown: 1 HSV, 2 RGB, 4 LCH
+    bool mixing = true;
+    int mix_way = 0;            // pigment::Way
     int gray_how = 0;           // color::Gray
     bool diary_strip = true;    // the drawing diary in the status bar
     bool tip_cursor = true;     // the brush picture under the mouse
@@ -32,6 +34,7 @@ namespace tools {
 struct Host {
     HWND owner = nullptr;
     std::function<uint32_t()> color;            // SAI2's drawing colour, 0x00RRGGBB
+    std::function<uint32_t()> second;           // the background colour
     std::function<void(uint32_t)> set_color;    // returns at once
     std::function<uint32_t(int)> look;          // colour of a theme::Role, to match SAI2
     std::function<HWND()> canvas;               // the window the drawing is shown in, or null

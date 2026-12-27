@@ -25,10 +25,10 @@ class Win:      # the same arithmetic as layout() in src/picker.cpp
     def px(s, v): return int(v * s.k + .5)
     def rows(s): g_ = groups(); return [i for i in range(9) if g_ >> (i // 3) & 1]
     def wheel(s):
-        w, h = size(s.h); n = s.rows(); y = h - (s.px(36) + s.px(40) + s.px(30) + len(n) * s.px(22) + len({i // 3 for i in n}) * s.px(5) + s.px(6)) + s.px(36)
+        w, h = size(s.h); n = s.rows(); y = h - (s.px(36) + s.px(40) + s.px(30) + len(n) * s.px(22) + len({i // 3 for i in n}) * s.px(5) + s.px(6) + s.px(56)) + s.px(36)
         s.y = y; out = min(w - 2 * s.px(8), y - s.px(36)) / 2 - 1; return w / 2, s.px(36) + (y - s.px(36)) / 2, out, out * .83
     def row(s, i):
-        s.wheel(); y = s.y + s.px(70); g_ = None
+        s.wheel(); y = s.y + s.px(126); g_ = None
         for j in s.rows():
             if g_ is not None and j // 3 != g_: y += s.px(5)
             g_ = j // 3

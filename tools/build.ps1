@@ -12,7 +12,7 @@ $libs = '-luser32', '-lgdi32', '-lgdiplus', '-lcomdlg32', '-lshell32', '-lole32'
 switch ($What) {
     'test' {
         & $zig c++ @common -o "$root\build\core_test.exe" "$root\tests\core_test.cpp" "$root\src\core\theme.cpp" "$root\src\sai.cpp"; if ($LASTEXITCODE) { exit 1 }
-        & $zig c++ @common -o "$root\build\color_test.exe" "$root\tests\color_test.cpp" "$root\src\core\color.cpp"; if ($LASTEXITCODE) { exit 1 }
+        & $zig c++ @common -o "$root\build\color_test.exe" "$root\tests\color_test.cpp" "$root\src\core\color.cpp" "$root\src\core\pigment.cpp"; if ($LASTEXITCODE) { exit 1 }
         & $zig c++ @common -o "$root\build\filter_test.exe" "$root\tests\filter_test.cpp" "$root\src\core\filters.cpp" "$root\src\core\lut.cpp" "$root\src\core\color.cpp"; if ($LASTEXITCODE) { exit 1 }
         & $zig c++ @common -o "$root\build\area_test.exe" "$root\tests\area_test.cpp" "$root\src\core\area.cpp" "$root\src\core\filters.cpp" "$root\src\core\lut.cpp" "$root\src\core\liquify.cpp"; if ($LASTEXITCODE) { exit 1 }
         & $zig c++ @common -o "$root\build\liquify_test.exe" "$root\tests\liquify_test.cpp" "$root\src\core\liquify.cpp"; if ($LASTEXITCODE) { exit 1 }
@@ -32,7 +32,7 @@ switch ($What) {
     }
     'dev' { if (-not $Out) { $Out = "$root\build\dev.dll" }; & $zig c++ @common -DPLUGIN_DEV -shared -o $Out @src @libs }
     'demo' { & $zig c++ @common -DPANEL_DEMO -municode -o "$root\build\panel_demo.exe" "$root\tests\panel_demo.cpp" $ui "$root\src\panel.cpp" "$root\src\store.cpp" "$root\src\core\theme.cpp" @libs }
-    'tools' { & $zig c++ @common -DPANEL_DEMO -municode -o "$root\build\tools_demo.exe" "$root\tests\tools_demo.cpp" "$root\src\picker.cpp" "$root\src\gray.cpp" $ui "$root\src\store.cpp" "$root\src\core\theme.cpp" "$root\src\core\color.cpp" @libs }
+    'tools' { & $zig c++ @common -DPANEL_DEMO -municode -o "$root\build\tools_demo.exe" "$root\tests\tools_demo.cpp" "$root\src\picker.cpp" "$root\src\gray.cpp" $ui "$root\src\store.cpp" "$root\src\core\theme.cpp" "$root\src\core\color.cpp" "$root\src\core\pigment.cpp" @libs }
     'sculpt' { & $zig c++ @common -DPLUGIN_DEV -municode -o "$root\build\sculpt_demo.exe" "$root\tests\sculpt_demo.cpp" "$root\src\sculpt_ui.cpp" "$root\src\stage.cpp" "$root\src\win.cpp" "$root\src\form.cpp" $ui "$root\src\store.cpp" (Get-ChildItem "$root\src\core\*.cpp").FullName @libs }
     'ui' { & $zig c++ @common -DPLUGIN_DEV -municode -o "$root\build\ui_demo.exe" "$root\tests\ui_demo.cpp" ($src | Where-Object { $_ -notmatch '\\src\\(main|filters|bridge)\.cpp$' }) @libs }
     'release' { & $zig c++ @common -shared -o "$root\build\mscms.dll" @src "$root\src\mscms.def" @libs }

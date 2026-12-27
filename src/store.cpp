@@ -140,6 +140,7 @@ ToolSettings load_tools() {
     s.gray_button = line_value(text, "gray_button") != "0";
     s.filter_button = line_value(text, "filter_button") != "0";
     s.more_button = line_value(text, "more_button") != "0";
+    s.mixing = line_value(text, "mixing") != "0";
     s.output_button = line_value(text, "output_button") != "0";
     s.reel_on = line_value(text, "reel_on") == "1";
     s.diary_strip = line_value(text, "diary_strip") != "0";
@@ -153,6 +154,7 @@ ToolSettings load_tools() {
     s.turn_frame = line_value(text, "turn_frame") != "0";
     number("wheel", &s.wheel, 0, 2);
     number("groups", &s.groups, 0, 7);
+    number("mix_way", &s.mix_way, 0, 4);
     number("gray", &s.gray_how, 0, 1);
     rect("picker_place", &s.picker);
     rect("gray_place", &s.gray);
@@ -176,6 +178,7 @@ bool save_tools(const ToolSettings& s) {
     std::string all = b;
     auto line = [&](const char* format, auto... v) { snprintf(b, sizeof b, format, v...); all += b; };
     line("more_button=%d\n", int(s.more_button));
+    line("mixing=%d\nmix_way=%d\n", int(s.mixing), s.mix_way);
     line("output_button=%d\n", int(s.output_button));
     line("reel_on=%d\nreel_every=%d\n", int(s.reel_on), s.reel_every);
     line("reels_place=%ld,%ld,%ld,%ld\n", s.reels.left, s.reels.top, s.reels.right, s.reels.bottom);

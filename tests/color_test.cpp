@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <vector>
 #include "../src/core/color.h"
+#include "../src/core/pigment.h"
 #include "../src/core/theme.h"
 using namespace color;
 static int failed, checks;
@@ -52,6 +53,32 @@ int main() {
         for (auto& x : px) x = seed = seed * 1664525 + 1013904223;
         LARGE_INTEGER f, a, z; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&a); gray_pixels(px.data(), px.size(), how); QueryPerformanceCounter(&z);
         printf("grey %d: %.1f ms\n", how, (z.QuadPart - a.QuadPart) * 1000.0 / f.QuadPart); CHECK(px[5] >> 24 == 255);
+    }
+    {
+        const auto apart = [](uint32_t a, uint32_t b) { int most = 0; for (int k = 0; k < 24; k += 8) most = std::max(most, abs(int(a >> k & 255) - int(b >> k & 255))); return most; };
+        const uint32_t some[] = {0, 0xffffff, 0x808080, 0xff0000, 0x00ff00, 0x0000ff, 0xffff00, 0x0a3f9e, 0xf7d117, 0xe8873a, 0x4a78c8, 0x101010, 0xf0a08c};
+        for (int way = 0; way < pigment::WAYS; ++way) for (uint32_t p : some) {
+            for (uint32_t q : some) {
+                CHECK(pigment::mix(p, q, 0, way) == p && pigment::mix(p, q, 1, way) == q && pigment::mix(p, q, -3, way) == p && pigment::mix(p, q, 9, way) == q);
+                for (int i = 0; i <= 1000; ++i) {
+                    const uint32_t c = pigment::mix(p, q, i / 1000.0, way);
+                    CHECK(c <= 0xffffff);
+                    for (double step : {-1e-9, 1e-9}) CHECK(apart(c, pigment::mix(p, q, i / 1000.0 + step, way)) <= 1);
+                }
+                if (way != pigment::OIL) CHECK(apart(pigment::mix(p, q, 0.3, way), pigment::mix(q, p, 0.7, way)) <= 1);
+            }
+            CHECK(pigment::mix(p, p, 0.5, way) == p);
+        }
+        const auto hue_of = [](int way, double t) { return to_lch(pigment::mix(0x0a3f9e, 0xf7d117, t, way)).h; };
+        CHECK(hue_of(pigment::OIL, 0.5) > 110 && hue_of(pigment::OIL, 0.5) < 160);
+        CHECK(hue_of(pigment::WATER, 0.5) > 110 && hue_of(pigment::WATER, 0.5) < 175);
+        const auto l = [](uint32_t a, uint32_t b, int way) { return to_lch(pigment::mix(a, b, 0.5, way)).l; };
+        CHECK(l(0xd8232a, 0x1c49a8, pigment::WATER) < l(0xd8232a, 0x1c49a8, pigment::INK));
+        CHECK(l(0xd8232a, 0x1c49a8, pigment::INK) < l(0xd8232a, 0x1c49a8, pigment::LIGHT));
+        CHECK(pigment::mix(0x000000, 0xffffff, 0.5, pigment::LIGHT) == 0xbcbcbc);
+        LARGE_INTEGER f, a, z; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&a); uint32_t sum = 0;
+        for (int i = 0; i < 1000; ++i) sum += pigment::mix(0x0a3f9e, 0xf7d117, i / 999.0, pigment::OIL);
+        QueryPerformanceCounter(&z); printf("1000 mixed colours: %.2f ms (%u)\n", (z.QuadPart - a.QuadPart) * 1000.0 / f.QuadPart, sum);
     }
     printf("%d checks, %d failed\n", checks, failed); return failed != 0;
 }

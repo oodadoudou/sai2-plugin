@@ -161,6 +161,7 @@ bool key_down(int vk) { return fake_async(vk) < 0; }
 bool key_down(int vk) { return GetAsyncKeyState(vk) < 0; }
 #endif
 
+uint32_t second_color() { return sai::at<volatile uint32_t>(sai::host->draw_color + 4) & 0xffffff; }
 uint32_t draw_color() { return sai::at<volatile uint32_t>(sai::host->draw_color) & 0xffffff; }
 
 void set_draw_color(uint32_t rgb) {

@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <vector>
 #include "core/color.h"
+#include "core/pigment.h"
 #include "store.h"
 
 namespace tools {
@@ -23,27 +24,30 @@ double hue, sat, val;           // kept apart from rgb: grey has no hue, black n
 Lch lch;                        // as asked for; what is shown is color::fit(lch)
 DWORD sent_at;                  // SAI2 has not answered yet
 bool sent;
-enum Drag { NONE, RING, INNER, SLIDER } drag;
+uint32_t ends[2];
+double mixed_at = -1;
+enum Drag { NONE, RING, INNER, SLIDER, MIX } drag;
 int drag_row;
 
 struct Row { int group; const wchar_t* name; double top; };     // top: the value at the right end
 const Row ROWS[] = {{0, L"H", 360}, {0, L"S", 100}, {0, L"V", 100}, {1, L"R", 255}, {1, L"G", 255}, {1, L"B", 255}, {2, L"L", 100}, {2, L"C", 40}, {2, L"H", 360}};
-constexpr int ROW_COUNT = 9;
+constexpr int ROW_COUNT = 9, MIXING = 3, TABS = 4;
 
 int dpi() { return window_dpi(self); }
 int px(double v) { return int(floor(v * dpi() / 96 + 0.5)); }
+bool mixing() { return settings->mixing; }
 bool row_on(int i) { return settings->groups >> ROWS[i].group & 1; }
 
 // ---- where things are
 struct Layout {
-    RECT wheel_tab[3], group_tab[3], swatch, hex, info, screen, row[ROW_COUNT], bar[ROW_COUNT], number[ROW_COUNT];
+    RECT wheel_tab[3], group_tab[TABS], way_tab[pigment::WAYS], end[2], ramp, swatch, hex, info, screen, row[ROW_COUNT], bar[ROW_COUNT], number[ROW_COUNT];
     double cx, cy, out, in, half;       // wheel; half: of the square, or of the slice
 };
 int fixed_height() {
     int rows = 0, groups = 0;
     for (int i = 0; i < ROW_COUNT; ++i) rows += row_on(i);
     for (int i = 0; i < 3; ++i) groups += settings->groups >> i & 1;
-    return px(36) + px(40) + px(30) + rows * px(22) + groups * px(5) + px(6);
+    return px(36) + px(40) + px(30) + rows * px(22) + groups * px(5) + px(6) + (mixing() ? px(56) : 0);
 }
 Layout layout() {
     Layout a{};
@@ -63,8 +67,16 @@ Layout layout() {
     a.screen = {c.right - pad - px(76), y + px(8), c.right - pad, y + px(34)};
     a.info = {pad + px(130), y + px(6), a.screen.left, y + px(36)};
     y += px(40);
-    for (int i = 0; i < 3; ++i) a.group_tab[i] = {pad + i * px(52), y + px(3), pad + i * px(52) + px(48), y + px(24)};
+    for (int i = 0; i < TABS; ++i) a.group_tab[i] = {pad + i * px(52), y + px(3), pad + i * px(52) + px(48), y + px(24)};
     y += px(30);
+    if (mixing()) {
+        for (int i = 0; i < pigment::WAYS; ++i) a.way_tab[i] = {pad + w * i / pigment::WAYS + (i ? px(2) : 0), y, pad + w * (i + 1) / pigment::WAYS, y + px(21)};
+        const int side = px(22), top = y + px(26);
+        a.end[0] = {pad, top, pad + side, top + side};
+        a.end[1] = {c.right - pad - side, top, c.right - pad, top + side};
+        a.ramp = {a.end[0].right + px(5), top, a.end[1].left - px(5), top + side};
+        y += px(56);
+    }
     int group = -1;
     for (int i = 0; i < ROW_COUNT; ++i) {
         if (!row_on(i)) continue;
@@ -101,9 +113,17 @@ void send() {
     host.set_color(rgb);
     repaint();
 }
-void set_rgb(uint32_t c) { rgb = c & 0xffffff; hsv_from_rgb(); lch_from_rgb(); send(); }
-void set_hsv() { rgb = theme::hsv_to_rgb(hue, sat, val); lch_from_rgb(); send(); }
-void set_lch() { rgb = color::from_lch(color::fit(lch)); hsv_from_rgb(); send(); }
+void unmixed() { ends[0] = rgb; mixed_at = -1; }
+void set_rgb(uint32_t c) { rgb = c & 0xffffff; hsv_from_rgb(); lch_from_rgb(); unmixed(); send(); }
+void set_hsv() { rgb = theme::hsv_to_rgb(hue, sat, val); lch_from_rgb(); unmixed(); send(); }
+void set_lch() { rgb = color::from_lch(color::fit(lch)); hsv_from_rgb(); unmixed(); send(); }
+void set_mix(double t) {
+    mixed_at = min(1.0, max(0.0, t));
+    rgb = pigment::mix(ends[0], ends[1], mixed_at, settings->mix_way);
+    hsv_from_rgb();
+    lch_from_rgb();
+    send();
+}
 
 double value(int i) {
     const Lch f = color::fit(lch);
@@ -254,11 +274,21 @@ void paint(Buffer& b) {
             for (int y = r.top; y < r.bottom && y < b.h; ++y) b.px[y * b.w + r.left + x] = ok ? c : checker(x, y - r.top);
         }
     }
+    if (mixing()) {
+        const int w = int(a.ramp.right - a.ramp.left);
+        for (int x = 0; x < w; ++x) {
+            const uint32_t c = pigment::mix(ends[0], ends[1], double(x) / max(1, w - 1), settings->mix_way);
+            for (int y = a.ramp.top; y < a.ramp.bottom && y < b.h; ++y) b.px[y * b.w + a.ramp.left + x] = c;
+        }
+    }
     G::Graphics g(b.dc);
     g.SetTextRenderingHint(G::TextRenderingHintClearTypeGridFit);
     static const wchar_t* const WHEELS[] = {L"方形", L"三角", L"等明度"};
-    static const wchar_t* const GROUPS[] = {L"HSV", L"RGB", L"LCH"};
-    for (int i = 0; i < 3; ++i) { tab(g, WHEELS[i], a.wheel_tab[i], size, settings->wheel == i); tab(g, GROUPS[i], a.group_tab[i], size, settings->groups >> i & 1); }
+    static const wchar_t* const GROUPS[] = {L"HSV", L"RGB", L"LCH", L"混色"};
+    static const wchar_t* const WAYS[] = {L"油彩", L"水彩", L"墨水", L"光", L"均匀"};
+    for (int i = 0; i < 3; ++i) tab(g, WHEELS[i], a.wheel_tab[i], size, settings->wheel == i);
+    for (int i = 0; i < TABS; ++i) tab(g, GROUPS[i], a.group_tab[i], size, i == MIXING ? mixing() : settings->groups >> i & 1);
+    if (mixing()) for (int i = 0; i < pigment::WAYS; ++i) tab(g, WAYS[i], a.way_tab[i], size, settings->mix_way == i);
     tab(g, L"屏幕取色", a.screen, size, false);
     G::SolidBrush now(argb(rgb)), was(argb(before)), field(argb(host.look(theme::FIELD)));
     G::Pen edge(argb(line));
@@ -266,6 +296,14 @@ void paint(Buffer& b) {
     g.FillRectangle(&now, INT(a.swatch.left), INT(a.swatch.top), half, h);
     g.FillRectangle(&was, INT(a.swatch.left) + half, INT(a.swatch.top), half, h);
     g.DrawRectangle(&edge, INT(a.swatch.left), INT(a.swatch.top), half * 2, h);
+    if (mixing()) {
+        for (int i = 0; i < 2; ++i) {
+            G::SolidBrush fill(argb(ends[i]));
+            g.FillRectangle(&fill, INT(a.end[i].left), INT(a.end[i].top), INT(a.end[i].right - a.end[i].left), INT(a.end[i].bottom - a.end[i].top));
+            g.DrawRectangle(&edge, INT(a.end[i].left), INT(a.end[i].top), INT(a.end[i].right - a.end[i].left - 1), INT(a.end[i].bottom - a.end[i].top - 1));
+        }
+        g.DrawRectangle(&edge, INT(a.ramp.left) - 1, INT(a.ramp.top) - 1, INT(a.ramp.right - a.ramp.left) + 1, INT(a.ramp.bottom - a.ramp.top) + 1);
+    }
     text(g, theme::to_hex(rgb), a.hex, size, ink, 0);
     if (a.info.right - a.info.left > px(50)) text(g, L"灰度 " + std::to_wstring(int(color::gray(rgb, color::Gray(settings->gray_how)) / 2.55 + 0.5)), a.info, size, ink, 0);
     for (int i = 0; i < ROW_COUNT; ++i) {
@@ -290,14 +328,14 @@ void paint(Buffer& b) {
     double x, y;
     inner_point(a, &x, &y);
     dot(x, y);
-    for (int i = 0; i < ROW_COUNT; ++i) {
-        if (!row_on(i)) continue;
-        const RECT r = a.bar[i];
-        const G::REAL at = G::REAL(r.left + min(1.0, value(i) / ROWS[i].top) * (r.right - r.left - 1));
+    const auto handle = [&](const RECT& r, double t) {
+        const G::REAL at = G::REAL(r.left + t * (r.right - r.left - 1));
         G::Pen black(argb(0x202020), G::REAL(px(4))), white(argb(0xffffff), G::REAL(px(2)));
         g.DrawLine(&black, at, G::REAL(r.top - px(2)), at, G::REAL(r.bottom + px(1)));
         g.DrawLine(&white, at, G::REAL(r.top - px(1)), at, G::REAL(r.bottom));
-    }
+    };
+    for (int i = 0; i < ROW_COUNT; ++i) if (row_on(i)) handle(a.bar[i], min(1.0, value(i) / ROWS[i].top));
+    if (mixing() && mixed_at >= 0) handle(a.ramp, mixed_at);
 }
 
 // ---- mouse
@@ -319,7 +357,7 @@ void drag_to(int x, int y) {
     } else if (drag == SLIDER) {
         const RECT r = a.bar[drag_row];
         set_value(drag_row, ROWS[drag_row].top * (x - r.left) / max(1L, r.right - r.left - 1));
-    }
+    } else if (drag == MIX) set_mix(double(x - a.ramp.left) / max(1L, a.ramp.right - a.ramp.left - 1));
 }
 
 void end_edit(bool take) {
@@ -482,9 +520,14 @@ void keep_height() {        // the wheel keeps its size when sliders come and go
 void press(int x, int y) {
     const POINT p{x, y};
     const Layout a = layout();
-    for (int i = 0; i < 3; ++i) {
-        if (PtInRect(&a.wheel_tab[i], p)) { settings->wheel = i; store::save_tools(*settings); repaint(); return; }
-        if (PtInRect(&a.group_tab[i], p)) { settings->groups ^= 1 << i; store::save_tools(*settings); keep_height(); repaint(); return; }
+    for (int i = 0; i < 3; ++i) if (PtInRect(&a.wheel_tab[i], p)) { settings->wheel = i; store::save_tools(*settings); repaint(); return; }
+    if (mixing()) {
+        for (int i = 0; i < pigment::WAYS; ++i) if (PtInRect(&a.way_tab[i], p)) { settings->mix_way = i; store::save_tools(*settings); if (mixed_at >= 0) set_mix(mixed_at); else repaint(); return; }
+        for (int i = 0; i < 2; ++i) if (PtInRect(&a.end[i], p)) { if (ends[i] != rgb) before = rgb; set_mix(i); return; }
+        if (PtInRect(&a.ramp, p)) drag = MIX;
+    }
+    for (int i = 0; i < TABS; ++i) {
+        if (PtInRect(&a.group_tab[i], p)) { if (i == MIXING) settings->mixing = !mixing(); else settings->groups ^= 1 << i; store::save_tools(*settings); keep_height(); repaint(); return; }
     }
     if (PtInRect(&a.screen, p)) { pick_screen(); return; }
     if (PtInRect(&a.hex, p)) { start_edit(-1, a.hex); return; }
@@ -510,7 +553,8 @@ void press(int x, int y) {
 }
 
 void look_at_sai() {        // follow what the user picks in SAI2 itself
-    const uint32_t c = host.color() & 0xffffff;
+    const uint32_t c = host.color() & 0xffffff, other = host.second() & 0xffffff;
+    if (other != ends[1] && drag != MIX) { ends[1] = other; if (c == rgb) unmixed(); repaint(); }
     if (sent) {
         if (c == rgb || GetTickCount() - sent_at > SETTLE_MS) sent = false;
         else return;
@@ -520,6 +564,7 @@ void look_at_sai() {        // follow what the user picks in SAI2 itself
     rgb = c;
     hsv_from_rgb();
     lch_from_rgb();
+    unmixed();
     repaint();
 }
 
@@ -530,6 +575,8 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         drag = NONE;
         sent = false;
         rgb = before = host.color() & 0xffffff;
+        ends[1] = host.second() & 0xffffff;
+        unmixed();
         hsv_from_rgb();
         lch_from_rgb();
         SetTimer(h, TICK, 80, nullptr);
@@ -572,7 +619,10 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
 
 void toggle_picker() {
     if (self) SendMessageW(self, WM_CLOSE, 0, 0);
-    else make_window(CLASS, L"取色", proc, settings->picker, 280, 560);
+    else {
+        make_window(CLASS, L"取色", proc, settings->picker, 280, 590);
+        if (self) keep_height();
+    }
     if (host.changed) host.changed();
 }
 bool picker_open() { return self != nullptr; }

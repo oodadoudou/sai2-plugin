@@ -52,6 +52,7 @@
 </p>
 
 - **取色**：方形、三角、等明度三种色轮。用等明度色轮换色相，明暗不变。HSV、RGB、LCH 滑条可以同时开，还能用放大镜取屏幕上任何地方的颜色。
+- **混色**：前景色和背景色之间拉出一条色带，点哪里用哪里。油彩会让蓝加黄变绿，水彩越叠越深，墨水、光和均匀各有各的过渡。
 - **色卡**：从画布或图片里提取主要颜色和占比，可以存下来、复制，或者变成渐变映射。
 - **灰度**：开一个灰度小窗，或者把整个画布变成灰度，方便看素描关系。只改显示，不动画。
 
@@ -96,7 +97,7 @@ SAI2 菜单那一行的右边会多出六个按钮。
 
 | 按钮 | 里面 |
 | --- | --- |
-| 取色 | 色轮、屏幕取色 |
+| 取色 | 色轮、混色、屏幕取色 |
 | 颜色 | 色卡、灰度 |
 | 滤镜 | 全部滤镜、液化、可改图层、盖印、画布大小 |
 | 画画 | 参考图、笔刷、动作、3D、习惯、落笔声 |
@@ -136,4 +137,4 @@ tools\build.ps1 release    # 得到 build\mscms.dll
 
 自己的配色可以写进 `src/core/my_themes.inc`，写法和 `builtin.inc` 一样。Git 会忽略这个文件。
 
-加载方式参考了 [SAI2-RefBoard](https://github.com/lebepoho-design/SAI2-RefBoard)（[MIT](licenses/SAI2-RefBoard.txt)）。图标来自 [Lucide](https://lucide.dev)（[ISC](licenses/Lucide.txt)）。截图里的画是梵高的《夜间露天咖啡座》。
+加载方式参考了 [SAI2-RefBoard](https://github.com/lebepoho-design/SAI2-RefBoard)（[MIT](licenses/SAI2-RefBoard.txt)）。图标来自 [Lucide](https://lucide.dev)（[ISC](licenses/Lucide.txt)）。油彩混色的算法来自 [spectral.js](https://github.com/rvanwijnen/spectral.js)（[MIT](licenses/spectral.js.txt)）。截图里的画是梵高的《夜间露天咖啡座》。
