@@ -25,17 +25,17 @@ std::vector<Row> rows;
 struct { bool down, moved; int row, y; } hold;
 enum { NEW, RECORD, PLAY, UNDO, MORE, BUTTONS };
 int hot = -1;
-std::wstring name_of(int i) { return i == NEW ? L"新建" : i == RECORD ? now.recording ? L"停止" : L"录制" : i == PLAY ? now.playing ? L"停止" : L"播放" : i == UNDO ? L"撤销这一遍" : L"更多"; }
+std::wstring name_of(int i) { return i == NEW ? L"新建" : i == RECORD ? now.recording ? L"停止" : L"录制" : i == PLAY ? now.playing ? L"停止" : L"播放" : i == UNDO ? L"撤销" : L"更多"; }
 
 int px(int v) { return MulDiv(v, window_dpi(self), 96); }
 int row_high() { return px(24); }
-int foot() { return px(72); }
+int foot() { return px(86); }
 RECT area() { RECT r; GetClientRect(self, &r); r.top = px(6); r.bottom -= foot(); return r; }
 RECT button(int i) {
     RECT r;
     GetClientRect(self, &r);
     const int gap = px(5), w = (r.right - px(16) - (BUTTONS - 1) * gap) / BUTTONS, x = px(8) + i * (w + gap);
-    return {x, r.bottom - px(36), x + w, r.bottom - px(8)};
+    return {x, r.bottom - px(50), x + w, r.bottom - px(8)};
 }
 void fetch() {
     list = actions::all();
@@ -104,7 +104,7 @@ void paint(Buffer& b) {
     const bool can = chosen >= 0 && !list[size_t(chosen)].steps.empty() && !now.recording && !now.playing;
     const icon::Id icons[BUTTONS] = {icon::PLUS, now.recording ? icon::STOP : icon::RECORD, now.playing ? icon::STOP : icon::PLAY, icon::UNDO, icon::MORE};
     const bool live[BUTTONS] = {!now.recording && !now.playing, now.recording || (chosen >= 0 && !now.playing), now.playing || can, now.can_undo && !now.recording && !now.playing, !now.recording && !now.playing};
-    for (int i = 0; i < BUTTONS; ++i) icon::button(g, icons[i], button(i), window_dpi(self), (i == RECORD && now.recording) || (i == PLAY && now.playing), live[i], hot == i);
+    for (int i = 0; i < BUTTONS; ++i) icon::tile(g, icons[i], name_of(i).c_str(), button(i), window_dpi(self), (i == RECORD && now.recording) || (i == PLAY && now.playing), live[i], hot == i);
 }
 
 // ---- what the menus do

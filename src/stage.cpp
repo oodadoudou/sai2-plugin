@@ -244,7 +244,7 @@ struct Stage::Inner {
     std::vector<uint32_t> picture_;
     int picture_w = 0, picture_h = 0;
     bool picture_new = false;
-    struct Shot { View view; int w, h, pw, ph; RECT part; std::vector<uint16_t> px; bool done = false, ok = false; } *shot = nullptr;
+    struct Shot { View view; int w, h, pw, ph; RECT part; std::vector<uint16_t> px; bool keep = false, quick = false, done = false, ok = false; } *shot = nullptr;
 
     // the thread's own
     ID3D11Device* dev = nullptr;
@@ -279,6 +279,11 @@ struct Stage::Inner {
     void draw(const Consts& k, const View& v, ID3D11RenderTargetView* to, int w, int h);
     void overlay(const View& v, int w, int h);
     bool shoot(Shot& s);
+    void let_go();
+    ID3D11Texture2D *shot_t = nullptr, *shot_back = nullptr;
+    ID3D11RenderTargetView* shot_v = nullptr;
+    int shot_n = 0;
+    bool held = false;
     void run();
     static DWORD WINAPI start(void* p) { static_cast<Inner*>(p)->run(); return 0; }
 };
@@ -376,7 +381,7 @@ bool Stage::Inner::begin() {
 
 void Stage::Inner::finish() {
     if (c) { c->ClearState(); c->Flush(); }
-    drop(screen); drop(chain);
+    drop(screen); drop(chain); drop(shot_v); drop(shot_t); drop(shot_back);
     drop(points); drop(faces); drop(consts); drop(lines); drop(which); drop(under_r); drop(under); drop(mark_r); drop(mark_t); drop(mark); drop(soft);
     drop(vs); drop(vs_lamp); drop(vs_all); drop(vs_line); drop(ps); drop(ps_all); drop(ps_line); drop(layout); drop(line_layout);
     drop(shade_d); drop(deep_d); drop(shade_r); drop(paint_r); drop(form_r); drop(paint_t); drop(form_t);
@@ -628,14 +633,17 @@ void Stage::Inner::overlay(const View& v, int w, int h) {
 }
 
 bool Stage::Inner::shoot(Shot& s) {
-    const int TILE = 512, RIM = 128, samples = 4;       // lines look a few pixels around themselves
-    ID3D11Texture2D *t = nullptr, *back = nullptr;
-    ID3D11RenderTargetView* v = nullptr;
+    const int TILE = s.quick ? 640 : 512, RIM = s.quick ? 64 : 128, samples = s.quick ? 2 : 4;       // lines look a few pixels around themselves
+    ID3D11Texture2D *&t = shot_t, *&back = shot_back;
+    ID3D11RenderTargetView*& v = shot_v;
     D3D11_TEXTURE2D_DESC d{};
+    const bool fresh = shot_n != TILE + 2 * RIM;
+    if (fresh) { drop(v); drop(t); drop(back); shot_n = 0; }
     d.Width = d.Height = TILE + 2 * RIM; d.MipLevels = d.ArraySize = 1; d.SampleDesc.Count = 1; d.Format = DXGI_FORMAT_R16G16B16A16_UNORM; d.BindFlags = D3D11_BIND_RENDER_TARGET;
-    bool ok = SUCCEEDED(dev->CreateTexture2D(&d, nullptr, &t)) && SUCCEEDED(dev->CreateRenderTargetView(t, nullptr, &v));
+    bool ok = !fresh || (SUCCEEDED(dev->CreateTexture2D(&d, nullptr, &t)) && SUCCEEDED(dev->CreateRenderTargetView(t, nullptr, &v)));
     d.BindFlags = 0; d.Usage = D3D11_USAGE_STAGING; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-    ok = ok && SUCCEEDED(dev->CreateTexture2D(&d, nullptr, &back));
+    ok = ok && (!fresh || SUCCEEDED(dev->CreateTexture2D(&d, nullptr, &back)));
+    if (ok) shot_n = TILE + 2 * RIM;
     if (ok) s.px.assign(size_t(s.pw) * size_t(s.ph) * 4, 0);
     for (int y = 0; ok && y < s.ph; y += TILE) for (int x = 0; ok && x < s.pw; x += TILE) {
         const RECT tile{x - RIM, y - RIM, x + TILE + RIM, y + TILE + RIM};
@@ -658,11 +666,17 @@ bool Stage::Inner::shoot(Shot& s) {
         }
         c->Unmap(back, 0);
     }
-    drop(v); drop(t); drop(back);
-    // The large targets are only for this.
+    held = ok && s.keep;
+    if (!held) let_go();
+    return ok;
+}
+void Stage::Inner::let_go() {
+    drop(shot_v); drop(shot_t); drop(shot_back);
+    shot_n = 0;
+    held = false;
     drop(paint_t); drop(form_t); drop(mark_t); drop(paint_r); drop(form_r); drop(mark_r); drop(deep_d); drop(paint); drop(form); drop(mark); drop(deep);
     gw = gh = 0;
-    return ok;
+    c->ClearState(); c->Flush();
 }
 
 void Stage::Inner::run() {
@@ -684,6 +698,7 @@ void Stage::Inner::run() {
             if (want) { go = true; want = false; v = view; w_ = w; h_ = h; }
         }
         if (s) { s->ok = shoot(*s); s->done = true; SetEvent(taken); }
+        if (go && held && !s) let_go();
         if (go && chain && w_ > 0 && h_ > 0 && resize(w_, h_)) {
             Consts k;
             const RECT all_{0, 0, w_, h_};
@@ -779,9 +794,9 @@ void Stage::update(clay::Work& w) {
     std::fill(w.stale.begin(), w.stale.end(), uint8_t(0));
     if (w.stale.size() != m.near_.size()) w.stale.assign(m.near_.size(), 0);
 }
-bool Stage::picture(const View& v, int w, int h, const RECT& part, int pw, int ph, std::vector<uint16_t>* px) {
+bool Stage::picture(const View& v, int w, int h, const RECT& part, int pw, int ph, std::vector<uint16_t>* px, bool keep, bool quick) {
     if (!in || pw < 1 || ph < 1 || part.right <= part.left) return false;
-    Inner::Shot s{v, w, h, pw, ph, part, {}};
+    Inner::Shot s{v, w, h, pw, ph, part, {}, keep, quick};
     { std::lock_guard<std::mutex> hold(in->lock); if (in->dead) return false; in->shot = &s; }
     ResetEvent(in->taken);
     SetEvent(in->wake);

@@ -37,16 +37,16 @@ int hot = -1;
 std::wstring name_of(int i) { return i == RECORD ? seen.on ? L"停止录制" : L"开始录制" : i == EXPORT ? film ? L"停止导出" : L"导出 MP4" : i == EXPORT_ALL ? L"全部导出" : i == REMOVE ? L"删除" : L"更多"; }
 int px(int v) { return MulDiv(v, window_dpi(self), 96); }
 RECT client() { RECT r; GetClientRect(self, &r); return r; }
-RECT list_area() { const RECT c = client(); return {px(8), px(8), px(218), c.bottom - px(46)}; }
+RECT list_area() { const RECT c = client(); return {px(8), px(8), px(218), c.bottom - px(60)}; }
 RECT picture() { const RECT c = client(); return {px(228), px(8), c.right - px(8), c.bottom - px(108)}; }
 RECT slider() { const RECT c = client(); return {px(272), c.bottom - px(100), c.right - px(68), c.bottom - px(76)}; }
 RECT play_button() { const RECT c = client(); return {px(228), c.bottom - px(100), px(262), c.bottom - px(74)}; }
 RECT speed_button() { const RECT c = client(); return {c.right - px(58), c.bottom - px(100), c.right - px(8), c.bottom - px(76)}; }
 RECT button(int i) {
     const RECT c = client();
-    constexpr int WIDE = 34, GAP = 6;
+    constexpr int WIDE = 56, GAP = 5;
     const int x = px(8) + i * px(WIDE + GAP);
-    return {x, c.bottom - px(38), x + px(WIDE), c.bottom - px(10)};
+    return {x, c.bottom - px(52), x + px(WIDE), c.bottom - px(10)};
 }
 int row_high() { return px(46); }
 void again() { if (self) InvalidateRect(self, nullptr, FALSE); }
@@ -134,7 +134,7 @@ void paint(Buffer& b) {
     text(g, line, {px(228), q.bottom + px(4), b.w - px(8), q.bottom + px(26)}, px(12), soft, 0);
     const icon::Id icons[BUTTONS] = {seen.on ? icon::STOP : icon::RECORD, film ? icon::CLOSE : icon::EXPORT, icon::EXPORT_ALL, icon::TRASH, icon::MORE};
     const bool can[BUTTONS] = {true, film || n > 0, !film && !items.empty(), !film && !chosen.empty(), true};
-    for (int i = 0; i < BUTTONS; ++i) icon::button(g, icons[i], button(i), window_dpi(self), i == RECORD && seen.on, can[i], hot == i);
+    for (int i = 0; i < BUTTONS; ++i) icon::tile(g, icons[i], name_of(i).c_str(), button(i), window_dpi(self), i == RECORD && seen.on, can[i], hot == i);
 }
 
 bool ask_way(movie::Way* way, int frames) {

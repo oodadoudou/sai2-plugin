@@ -119,7 +119,7 @@ private:
         const int m = px(10);
         int x = m, y = m;
         for (int i = 0; i < 6; ++i) x = row(g, x, y, GROUPS[i], [this, i] { group = i; scroll = 0; }, group == i);
-        x = row(g, x + px(8), y, icon::REFRESH, L"重新读画布", [this] { fetch(); });
+        x = named(g, x + px(8), y, icon::REFRESH, L"重读画布", [this] { fetch(); });
         const RECT area = {m, y + px(34), b.w - m, b.h - px(30)};
         cells.clear();
         std::vector<Thumb*> show;

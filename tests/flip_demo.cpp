@@ -20,7 +20,9 @@ void close() {}
 namespace {
 namespace GP = Gdiplus;
 constexpr wchar_t DESK[] = L"Sai2PluginFlipDemo";
-constexpr int W = 960, H = 640;
+int W = 960, H = 640;
+bool bare = false;
+std::wstring art;
 int failed, checks;
 void check(bool ok, const char* what) { ++checks; if (!ok) { ++failed; printf("failed: %s\n", what); } }
 
@@ -59,14 +61,21 @@ void body(GP::Graphics& g, const Page& p) {
         for (int i = 0; i < 5; ++i) { const float a = p.jump * 1.2f + float(i) * 1.26f, r = 16 + 8 * sinf(a * 3); g.FillEllipse(&star, 480 + 330 * cosf(a) - r, 280 + 190 * sinf(a) - r, r * 2, r * 2); }
     }
 }
+void paint(GP::Graphics& g, const std::wstring& name) {
+    GP::Bitmap b((art + L"\\" + name + L".png").c_str());
+    g.SetInterpolationMode(GP::InterpolationModeNearestNeighbor);
+    g.SetPixelOffsetMode(GP::PixelOffsetModeHalf);
+    g.DrawImage(&b, GP::Rect(0, 0, W, H), 0, 0, INT(b.GetWidth()), INT(b.GetHeight()), GP::UnitPixel);
+}
 win::Picture draw(const std::vector<uint32_t>& ids, bool ground) {
     win::Picture o;
     o.w = W; o.h = H; o.px.assign(size_t(W) * H, 0);
     GP::Bitmap b(W, H, W * 4, PixelFormat32bppARGB, reinterpret_cast<BYTE*>(o.px.data()));
     GP::Graphics g(&b);
     g.SetSmoothingMode(GP::SmoothingModeAntiAlias);
-    if (ground) { GP::SolidBrush sky(GP::Color(255, 220, 236, 244)), grass(GP::Color(255, 178, 212, 160)); g.FillRectangle(&sky, 0, 0, W, 430); g.FillRectangle(&grass, 0, 430, W, 210); }
-    for (const film::Track& t : tracks) for (const film::Cel& c : t.cels) if (std::count(ids.begin(), ids.end(), c.id)) body(g, *page(c.id));
+    if (ground && !art.empty()) paint(g, L"back");
+    else if (ground) { GP::SolidBrush sky(GP::Color(255, 220, 236, 244)), grass(GP::Color(255, 178, 212, 160)); g.FillRectangle(&sky, 0, 0, W, 430); g.FillRectangle(&grass, 0, 430, W, 210); }
+    for (const film::Track& t : tracks) for (const film::Cel& c : t.cels) if (std::count(ids.begin(), ids.end(), c.id)) { if (art.empty()) body(g, *page(c.id)); else { wchar_t n[40]; swprintf(n, 40, L"%ls_%02d", t.name.substr(0, t.name.find(L' ')) == L"池塘" ? L"pond" : t.name[0] == L'小' ? L"cat" : L"fly", _wtoi(c.name.c_str())); paint(g, n); } }
     return o;
 }
 void shrink(win::Picture* p, int longest) {
@@ -96,7 +105,7 @@ void look(uint64_t known, Sheet* o) {
 }
 bool show(const std::vector<uint32_t>& ids, bool all) { for (Page& p : pages) p.on = all || std::count(ids.begin(), ids.end(), p.cel.id); return true; }
 bool go(uint32_t id, const std::wstring&) { chosen = id; return true; }
-bool picture(const std::vector<uint32_t>& ids, int longest, win::Picture* o) { *o = draw(ids, true); shrink(o, longest); return true; }
+bool picture(const std::vector<uint32_t>& ids, int longest, win::Picture* o) { *o = draw(ids, !bare); shrink(o, longest); return true; }
 bool alone(uint32_t id, int longest, win::Picture* o) { *o = draw({id}, false); shrink(o, longest); return true; }
 bool parts(uint32_t id, const std::vector<uint32_t>&, int longest, Parts* o) {
     win::Picture under = draw({}, true), own = draw({id}, false);
@@ -121,6 +130,12 @@ bool move(uint32_t id, uint32_t beside, bool above) {
     return true;
 }
 bool rename(uint32_t id, const std::wstring& name) { int t, c; if (!place(id, &t, &c)) return false; film::Cel& e = tracks[size_t(t)].cels[size_t(c)]; e.hold = film::hold_of(name, &e.name); ++version; return true; }
+bool spread(const wchar_t*, const std::wstring&, int, const std::function<bool(int, std::vector<uint16_t>*)>&) { return true; }
+std::vector<uint32_t> named(const std::wstring&) { return {}; }
+std::vector<uint32_t> hide(const std::vector<uint32_t>&) { return {}; }
+void unhide(const std::vector<uint32_t>&) {}
+void veil(const std::vector<uint32_t>&) {}
+void lift() {}
 bool animate(uint32_t id, const film::Move&, int count) { int t, c; if (!place(id, &t, &c)) return false; for (int i = 1; i < count; ++i) fresh(t, size_t(c + i), sinf(float(i) / float(count) * 3.14f), 0, std::to_wstring(i + 1), 1); return true; }
 }  // namespace cels
 
@@ -163,10 +178,11 @@ int WINAPI wWinMain(HINSTANCE i, HINSTANCE, LPWSTR line, int) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     folder = line;
     if (folder.rfind(L"go ", 0)) {
-        HDESK desk = CreateDesktopW(DESK, nullptr, nullptr, 0, GENERIC_ALL, nullptr);
+        const std::wstring own = DESK + std::to_wstring(GetCurrentProcessId());
+        HDESK desk = CreateDesktopW(own.c_str(), nullptr, nullptr, 0, GENERIC_ALL, nullptr);
         wchar_t me[1024];
         GetModuleFileNameW(nullptr, me, 1024);
-        std::wstring call = L"\"" + std::wstring(me) + L"\" go " + folder, name = DESK;
+        std::wstring call = L"\"" + std::wstring(me) + L"\" go " + folder, name = own;
         STARTUPINFOW s{};
         s.cb = sizeof s; s.lpDesktop = &name[0]; s.dwFlags = STARTF_USESTDHANDLES; s.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE); s.hStdError = GetStdHandle(STD_ERROR_HANDLE);
         PROCESS_INFORMATION p{};
@@ -176,6 +192,7 @@ int WINAPI wWinMain(HINSTANCE i, HINSTANCE, LPWSTR line, int) {
         return int(code);
     }
     dark = folder[3] == L'd';
+    if (folder[3] == L'c') { art = folder.substr(4); W = 768; H = 480; }
     folder = folder.substr(4);
     g_module = i;
     main_window = CreateWindowExW(0, L"STATIC", L"", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 40, 40, 1400, 900, nullptr, nullptr, i, nullptr);
@@ -190,6 +207,18 @@ int WINAPI wWinMain(HINSTANCE i, HINSTANCE, LPWSTR line, int) {
     win::Window& w = extras::flipbook();
     w.show();
     pump(400);
+    if (!art.empty()) {
+        tracks = {{next_id++, L"池塘 动画", {}}, {next_id++, L"小猫 动画", {}}, {next_id++, L"蝴蝶 动画", {}}};
+        for (int k = 0; k < 48; ++k) for (int n = 0; n < 3; ++n) fresh(n, size_t(k), 0, 0, std::to_wstring(k + 1), 1);
+        chosen = tracks[1].cels[15].id; ++version;
+        pump(6000);
+        shot(L"小猫窗口");
+        check(extras::flip_write(L"GIF", folder + L"\\kitten.gif", 0, false, 0).rfind(L"存好了", 0) == 0, "written");
+        w.close();
+        printf("%d checks, %d failed\n", checks, failed);
+        fflush(stdout);
+        return failed ? 1 : 0;
+    }
     shot(L"空");
     hit(L"新建动画");
     check(wraps == 1 && tracks.size() == 1, "wrapped");
@@ -251,11 +280,16 @@ int WINAPI wWinMain(HINSTANCE i, HINSTANCE, LPWSTR line, int) {
         check(said.rfind(L"存好了", 0) == 0, "written");
         pump(60);
     }
+    bare = true;
+    check(extras::flip_write(L"GIF", folder + L"\\cut.gif", 0, false, 0, 1).find(L"960 × 640") == std::wstring::npos, "cut to what is drawn");
+    check(extras::flip_write(L"GIF", folder + L"\\sticker.gif", 240, false, 0, 3).find(L"240 × 240") != std::wstring::npos, "a sticker");
+    bare = false;
+    check(extras::flip_write(L"GIF", folder + L"\\twice.gif", -2, false, 0).find(std::to_wstring(W * 2) + L" × " + std::to_wstring(H * 2)) != std::wstring::npos, "twice as large");
     shot(L"导出后");
     chosen = tracks[0].cels[0].id; ++version;
     pump(300);
     hit(L"动一动");
-    for (const wchar_t* n : {L"飘动", L"摆动", L"呼吸", L"浮动", L"抖动"}) { hit(n); pump(350); shot(n); }
+    for (const wchar_t* n : {L"飘动", L"摆动", L"呼吸", L"浮动", L"抖动", L"弹跳", L"转圈", L"淡入淡出"}) { hit(n); pump(350); shot(n); }
     hit(L"呼吸");
     hit(L"生成");
     check(tracks[0].cels.size() == 6 + 11, "eleven more");

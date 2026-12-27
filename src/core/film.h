@@ -29,12 +29,14 @@ enum Mode { LOOP, BACK_AND_FORTH, ONCE, MODES };
 std::vector<int> order(int shots, int mode);
 int delay(int from, int to, int fps);
 
-enum Way { FLOW, SWING, BREATHE, FLOAT, SHAKE, WAYS };
+enum Way { FLOW, SWING, BREATHE, FLOAT, SHAKE, BOUNCE, TURNING, FADE, WAYS };
+inline bool rooted(int way) { return way != SHAKE && way != TURNING && way != FADE; }
 enum Side { BELOW, ABOVE, LEFT, RIGHT, SIDES };
 struct Move { int way = FLOW; float much = 0.5f; int side = BELOW; };
 struct Box { float x0 = 0, y0 = 0, x1 = 0, y1 = 0; bool empty() const { return x1 <= x0 || y1 <= y0; } };
 struct Spot { float x, y; };
 Spot source(const Move& m, const Box& b, float t, Spot to);
+float strength(const Move& m, float t);
 Box bounds(const uint16_t* px, int w, int h);
 void warp(const uint16_t* px, int w, int h, const Box& b, const Move& m, float t, uint16_t* out);
 void warp_rows(const uint16_t* px, int w, int h, const Box& b, const Move& m, float t, uint16_t* out, int from, int to);

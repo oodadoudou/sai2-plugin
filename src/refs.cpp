@@ -239,9 +239,9 @@ private:
         }
         int x = px(8);
         const int y = b.h - px(31);
-        x = row(g, x, y, icon::PLUS, L"添加图片", [this] { open_files(); });
-        x = row(g, x, y, icon::PASTE, L"粘贴", [this] { paste_one(); });
-        x = row(g, x, y, icon::FIT, L"看全部", [this] { all_in(); }, false, !items.empty());
+        x = named(g, x, y, icon::PLUS, L"添加", [this] { open_files(); });
+        x = named(g, x, y, icon::PASTE, L"粘贴", [this] { paste_one(); });
+        x = named(g, x, y, icon::FIT, L"看全部", [this] { all_in(); }, false, !items.empty());
         x = help(g, x, y, L"滚轮缩放，Ctrl+滚轮只缩放一张\nAlt+左键取色，空格拖动平移");
         text(g, said, {x + px(4), y, b.w - px(6), y + px(26)}, px(12), soft(), 0);
     }

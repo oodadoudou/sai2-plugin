@@ -97,12 +97,24 @@ Spot source(const Move& m, const Box& b, float t, Spot p) {
         const float by = m.much * 0.25f * side * rise * away;
         return upright ? Spot{p.x, p.y - by} : Spot{p.x - by, p.y};
     }
+    case BOUNCE: {
+        const float u = (t - 0.2f) / 0.6f, up = u > 0 && u < 1 ? 4 * u * (1 - u) : 0, ground = u <= 0 ? sinf(TURN / 2 * std::max(0.0f, t) / 0.2f) : u >= 1 ? sinf(TURN / 2 * std::min(1.0f, t - 0.8f) / 0.2f) : 0;
+        const float along = 1 - m.much * 0.4f * ground + (u > 0 && u < 1 ? m.much * 0.16f * sinf(TURN * u) * sinf(TURN * u) : 0), across = 1 / sqrtf(along), by = m.much * 0.8f * side * up * away;
+        return upright ? Spot{cx + (p.x - cx) / across, root + (p.y - by - root) / along} : Spot{root + (p.x - by - root) / along, cy + (p.y - cy) / across};
+    }
+    case TURNING: {
+        const float c = cosf(TURN * t), k = sinf(TURN * t), x = p.x - cx, y = p.y - cy;
+        return {cx + x * c + y * k, cy - x * k + y * c};
+    }
+    case FADE: return p;
     default: {
         const float a = m.much * 0.05f * sinf(TURN * 4 * t), far_ = m.much * 0.06f * side, x = p.x - cx - far_ * (0.7f * sinf(TURN * 3 * t) + 0.3f * sinf(TURN * 7 * t)), y = p.y - cy - far_ * (0.7f * sinf(TURN * 5 * t) + 0.3f * sinf(TURN * 2 * t)), c = cosf(a), k = sinf(a);
         return {cx + x * c + y * k, cy - x * k + y * c};
     }
     }
 }
+
+float strength(const Move& m, float t) { return m.way == FADE ? 1 - m.much * (1 - cosf(TURN * t)) / 2 : 1; }
 
 Box bounds(const uint16_t* px, int w, int h) {
     int x0 = w, y0 = h, x1 = 0, y1 = 0;
@@ -117,7 +129,7 @@ Box bounds(const uint16_t* px, int w, int h) {
     return {float(x0), float(y0), float(x1), float(y1)};
 }
 void warp_rows(const uint16_t* px, int w, int h, const Box& b, const Move& m, float t, uint16_t* out, int from, int to) {
-    const float slack = 3;
+    const float slack = 3, force = strength(m, t);
     for (int y = from; y < to; ++y) {
         uint16_t* o = out + size_t(y) * size_t(w) * 4;
         memset(o, 0, size_t(w) * 8);
@@ -145,6 +157,7 @@ void warp_rows(const uint16_t* px, int w, int h, const Box& b, const Move& m, fl
             const float a = std::min(16384.0f, std::max(0.0f, sum[3]));
             o[3] = uint16_t(a + 0.5f);
             if (o[3]) for (int n = 0; n < 3; ++n) o[n] = uint16_t(std::min(a, std::max(0.0f, sum[n])) + 0.5f);
+            if (force < 1) for (int n = 0; n < 4; ++n) o[n] = uint16_t(float(o[n]) * force + 0.5f);
         }
     }
 }

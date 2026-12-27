@@ -2,12 +2,16 @@
 #include <memory>
 #include "board.h"
 #include "bridge.h"
+#include "cels.h"
 #include "core/clay.h"
+#include "core/model_in.h"
 #include "edits.h"
 #include "extras.h"
 #include "form.h"
+#include "onto.h"
 #include "stage.h"
 #include "store.h"
+#include "view.h"
 
 // A lump of clay beside the canvas: shaped, painted, lit, and put on the canvas as a layer.
 namespace {
@@ -17,15 +21,15 @@ using clay::V;
 const wchar_t VIEW[] = L"Sai2PluginClayView";
 constexpr long long LARGEST = 800ll << 20;     // bytes of a file that is opened
 constexpr UINT_PTR BEGIN = 1, KEEP = 2;
-constexpr UINT CANVAS = WM_APP + 1;             // to the picture: how large SAI2's canvas is
+constexpr UINT CANVAS = WM_APP + 1, NUMBER = WM_APP + 2;             // to the picture: how large SAI2's canvas is
 enum Own { MOVE = clay::TOOLS, TUBES, SPIN, CUTS, HANDS };
 struct Name { icon::Id icon; const wchar_t* name; };
-const Name TILES[] = {{icon::HEAP, L"堆"}, {icon::SWELL, L"膨胀"}, {icon::PINCH, L"捏"}, {icon::GRAB, L"抓"}, {icon::SMOOTH, L"抹平"}, {icon::FLATTEN, L"压平"}, {icon::CREASE, L"刻线"}, {icon::OIL, L"上色"}, {icon::PULL, L"拉长"}, {icon::MASK, L"遮罩"}, {icon::MOVE, L"移动"}, {icon::TUBE, L"管子"}, {icon::LATHE, L"车削"}, {icon::CUT, L"剪切"}};
+const Name TILES[] = {{icon::HEAP, L"堆"}, {icon::SWELL, L"膨胀"}, {icon::PINCH, L"捏"}, {icon::GRAB, L"抓"}, {icon::SMOOTH, L"抹平"}, {icon::FLATTEN, L"压平"}, {icon::CREASE, L"刻线"}, {icon::OIL, L"上色"}, {icon::PULL, L"拉长"}, {icon::MASK, L"遮罩"}, {icon::MOVE, L"移动"}, {icon::TUBE, L"管子"}, {icon::LATHE, L"陶轮"}, {icon::CUT, L"剪切"}};
 const Name SHAPES_[] = {{icon::SPHERE, L"球"}, {icon::CUBE, L"方块"}, {icon::CYLINDER, L"圆柱"}, {icon::HEAD, L"人头"}, {icon::FACE, L"漫画头"}, {icon::CONE, L"圆锥"}, {icon::RING, L"圆环"}, {icon::PILL, L"胶囊"}, {icon::PLATE, L"平板"}};
-const wchar_t KINDS[] = L"3D 工程和模型 (*.clay;*.obj)\0*.clay;*.obj\0\0";
+const wchar_t KINDS[] = L"3D 工程和模型 (*.clay;*.obj;*.fbx;*.glb;*.gltf;*.stl;*.ply)\0*.clay;*.obj;*.fbx;*.glb;*.gltf;*.stl;*.ply\0\0";
 Name kind_of(int k) {
     if (k >= 0 && k < clay::SHAPES) return SHAPES_[k];
-    return k == clay::TUBE ? Name{icon::TUBE, L"管子"} : k == clay::LATHE ? Name{icon::LATHE, L"车削"} : k == clay::SHELL ? Name{icon::SHELL, L"外壳"} : Name{icon::BOX, L"模型"};
+    return k == clay::TUBE ? Name{icon::TUBE, L"管子"} : k == clay::LATHE ? Name{icon::LATHE, L"陶轮"} : k == clay::SHELL ? Name{icon::SHELL, L"外壳"} : Name{icon::BOX, L"模型"};
 }
 enum Handle { NONE, FREE, MOVE_X, MOVE_Y, MOVE_Z, TURN_X, TURN_Y, TURN_Z, TURN_V, GROW, GROW_X, GROW_Y, GROW_Z };
 float wrap(float a) { while (a > 3.14159265f) a -= 6.2831853f; while (a < -3.14159265f) a += 6.2831853f; return a; }
@@ -147,7 +151,7 @@ private:
     }
     void ask_canvas() {
         HWND to = pic;
-        bridge::post([to] { int a = 0, b = 0; if (!edits::canvas_size(&a, &b)) a = b = 0; PostMessageW(to, CANVAS, WPARAM(a), b); });
+        bridge::post([to] { cels::lift(); int a = 0, b = 0; if (!edits::canvas_size(&a, &b)) a = b = 0; PostMessageW(to, CANVAS, WPARAM(a), b); PostMessageW(to, NUMBER, WPARAM(edits::model_number()), 0); });
     }
     void redraw() {
         if (!pic || broken || vw < 8 || vh < 8) return;
@@ -576,11 +580,7 @@ private:
         case TURN: if (moved) stage::turn(&view.look, dx * 0.009f, dy * 0.009f); last = p; break;
         case SHIFT_: view.look.x += dx / (float(vh) / 2); view.look.y -= dy / (float(vh) / 2); last = p; break;
         case LIGHT: {                                       // like turning a ball that has the lamp on it
-            V l = clay::unit({view.look.light[0], view.look.light[1], view.look.light[2]});
-            const float a = dx * 0.009f, b = dy * 0.009f;
-            l = {l.x * cosf(a) + l.z * sinf(a), l.y, l.z * cosf(a) - l.x * sinf(a)};
-            l = {l.x, l.y * cosf(b) - l.z * sinf(b), l.z * cosf(b) + l.y * sinf(b)};
-            view.look.light[0] = l.x; view.look.light[1] = l.y; view.look.light[2] = l.z;
+            grab_light(dx * 0.009f, dy * 0.009f);
             last = p;
             break;
         }
@@ -769,7 +769,8 @@ private:
         int holes = 0;
         if (!store::read_file(p, &d, LARGEST)) { said = L"这个文件打不开，或者太大了（最多 800 MB）。"; return; }
         const bool own = clay::load(d, &m, &l);
-        if (!own && !clay::read_obj(d, &m, &holes)) { said = L"看不懂这个文件，或者它太大了（最多四百万个三角形）。"; return; }
+        const clay::Came how = own ? clay::READ : clay::read_model(d, &m, &holes);
+        if (how != clay::READ) { said = how == clay::HUGE_ ? L"模型太大了，最多四百万个三角形。" : how == clay::SQUEEZED ? L"这种压缩过或分成几个文件的 GLB 打不开，换成 FBX 或 OBJ 再试。" : L"看不懂这个文件。能开 OBJ、FBX、GLB、STL、PLY。"; return; }
         if (more) {
             std::vector<clay::Piece> in;
             for (int k = 0; k < int(m.parts.size()); ++k) in.push_back(m.piece(k));
@@ -799,7 +800,7 @@ private:
         if (w.active >= int(w.m.parts.size())) return;
         const clay::Why why = clay::remesh(w.m.only({w.active}), detail(), &m);
         if (why == clay::FINE) { clay::Piece p = m.piece(0); p.part.kind = w.m.parts[size_t(w.active)].kind; w.splice(w.active, 1, {p}, w.active); said = L"重新布好了。"; }
-        else said = why == clay::TOO_FINE ? L"太密了，把密度调低一点。" : L"没有东西可以布线。";
+        else said = why == clay::TOO_FINE ? L"太细了，把精细度调低一点。" : L"没有东西可以重铺。";
         redraw();
     }
     void renew_() {
@@ -808,6 +809,165 @@ private:
         if (!bridge::run([what] { *what = edits::renewable(); }, 10000) || *what == edits::NO_LAYER) said = L"先在 SAI2 里选中要换的 3D 图层。";
         else if (*what == edits::LOCKED_LAYER) said = L"那个图层锁住了，先解锁。";
         else place_it(*what == edits::SPLIT_LAYERS, true);
+    }
+    static constexpr uint32_t MARK = 0x31443353;
+    struct Kept { uint32_t mark = MARK, size = sizeof(Kept); uint64_t model = 0; clay::Look look; int style = 0, inked = 0, cast = 0, shade = 0; float edge = 0, soft = 0, dark = 0, weight = 0, inner = 0; };
+    static std::wstring shelf(const wchar_t* name) {
+        const std::wstring f = store::folder();
+        if (f.empty()) return f;
+        CreateDirectoryW((f + L"\\3d").c_str(), nullptr);
+        CreateDirectoryW((f + L"\\3d\\" + name).c_str(), nullptr);
+        return f + L"\\3d\\" + name + L"\\";
+    }
+    static std::wstring model_file(uint64_t id) { wchar_t n[40]; swprintf(n, 40, L"%016llx.clay", static_cast<unsigned long long>(id)); return shelf(L"models") + n; }
+    template <class F> static void each_file(const std::wstring& where, F f) {
+        WIN32_FIND_DATAW d;
+        const HANDLE h = FindFirstFileW((where + L"*").c_str(), &d);
+        if (h == INVALID_HANDLE_VALUE) return;
+        do if (!(d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) f(d); while (FindNextFileW(h, &d));
+        FindClose(h);
+    }
+    static void tidy(uint64_t in_use) {
+        struct Old { std::wstring name; uint64_t when, size; };
+        std::vector<Old> all;
+        uint64_t sum = 0;
+        const std::wstring where = shelf(L"models");
+        each_file(where, [&](const WIN32_FIND_DATAW& d) { all.push_back({d.cFileName, uint64_t(d.ftLastWriteTime.dwHighDateTime) << 32 | d.ftLastWriteTime.dwLowDateTime, uint64_t(d.nFileSizeHigh) << 32 | d.nFileSizeLow}); sum += all.back().size; });
+        std::sort(all.begin(), all.end(), [](const Old& a, const Old& b) { return a.when < b.when; });
+        for (const Old& o : all) { if (sum <= uint64_t(2) << 30) break; if (where + o.name == model_file(in_use)) continue; if (DeleteFileW((where + o.name).c_str())) sum -= o.size; }
+    }
+    uint64_t print() {
+        if (print_count == w.count && print_) return print_;
+        const std::string d = clay::save(w.m, clay::Look());
+        uint64_t h = 14695981039346656037ull ^ d.size();
+        for (size_t i = 0; i + 8 <= d.size(); i += 8) { uint64_t v; memcpy(&v, &d[i], 8); h = (h ^ v) * 0x9e3779b97f4a7c15ull; h ^= h >> 29; }
+        const std::wstring p = model_file(h);
+        if (GetFileAttributesW(p.c_str()) == INVALID_FILE_ATTRIBUTES) { if (!store::write_file(p, d)) return 0; tidy(h); }
+        print_ = h; print_count = w.count;
+        return h;
+    }
+    int remember() {
+        Kept k;
+        k.model = print();
+        if (!k.model) return 0;
+        k.look = view.look; k.style = view.style; k.inked = view.inked; k.cast = view.cast; k.shade = int(view.shade);
+        k.edge = edge_; k.soft = soft_; k.dark = dark_; k.weight = weight_; k.inner = inner_;
+        const std::wstring where = shelf(L"layers");
+        int most = 0;
+        each_file(where, [&](const WIN32_FIND_DATAW& d) { most = max(most, _wtoi(d.cFileName)); });
+        return store::write_file(where + std::to_wstring(most + 1) + L".3d", std::string(reinterpret_cast<const char*>(&k), sizeof k)) ? most + 1 : 0;
+    }
+    void recall(int number) {
+        std::string d;
+        Kept k;
+        if (number < 1 || !store::read_file(shelf(L"layers") + std::to_wstring(number) + L".3d", &d, 4096) || d.size() != sizeof k) { said = L"没有找到这个图层的模型。"; return; }
+        memcpy(&k, d.data(), sizeof k);
+        const float* f = &k.edge;
+        for (int i = 0; i < 5; ++i) if (!(f[i] >= 0 && f[i] <= 1)) k.mark = 0;
+        if (k.mark != MARK || k.size != sizeof k || k.style < 0 || k.style >= stage::STYLES) { said = L"没有找到这个图层的模型。"; return; }
+        SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_WAIT)));
+        if (print() != k.model) {
+            clay::Mesh m;
+            clay::Look l;
+            if (!store::read_file(model_file(k.model), &d, LARGEST) || !clay::load(d, &m, &l)) { said = L"没有找到这个图层的模型。"; return; }
+            w.replace(std::move(m));
+        }
+        view.look = k.look; view.style = k.style; view.inked = k.inked != 0; view.cast = k.cast != 0; view.shade = uint32_t(k.shade) & 0xffffff;
+        edge_ = k.edge; soft_ = k.soft; dark_ = k.dark; weight_ = k.weight; inner_ = k.inner;
+        lens = min(1.0f, max(0.0f, log2f(view.look.lens / 24) / 3));
+        said = L"取回来了，模型和角度都是当时的。";
+        redraw();
+    }
+    void recall_() {
+        auto n = std::make_shared<int>(0);
+        if (bridge::run([n] { *n = edits::model_number(); }, 10000) && *n) recall(*n); else said = L"先在 SAI2 里选中 3D 窗口放进去的图层。";
+    }
+
+    void grab_light(float a, float b) {
+        V l = clay::unit({view.look.light[0], view.look.light[1], view.look.light[2]});
+        l = {l.x * cosf(a) + l.z * sinf(a), l.y, l.z * cosf(a) - l.x * sinf(a)};
+        l = {l.x, l.y * cosf(b) - l.z * sinf(b), l.z * cosf(b) + l.y * sinf(b)};
+        view.look.light[0] = l.x; view.look.light[1] = l.y; view.look.light[2] = l.z;
+    }
+    void on_canvas() {
+        if (cw < 1 || ch < 1) { said = L"SAI2 里还没有打开画布。"; ask_canvas(); return; }
+        if (!IsWindowEnabled(host.owner)) { said = L"SAI2 正开着一个对话框，先把它关掉。"; return; }
+        struct Found { edits::Renew kind = edits::NO_LAYER; int number = 0; std::vector<uint32_t> hidden; onto::Place at; bool ok = false; };
+        auto f = std::make_shared<Found>();
+        const int a = cw, b = ch;
+        bridge::run([=] {
+            int x = 0, y = 0;
+            if (!edits::ready() || !edits::canvas_size(&x, &y) || x != a || y != b) return;
+            f->at.over = view::window();
+            f->ok = f->at.over && IsWindowVisible(f->at.over) && view::to_client(0, 0, &f->at.origin) && view::to_client(float(a), 0, &f->at.right) && view::to_client(0, float(b), &f->at.down);
+            f->kind = edits::renewable();
+            f->number = edits::model_number();
+        }, 10000);
+        if (!f->ok) { said = L"SAI2 正忙，等一下再点。"; return; }
+        if (f->kind == edits::LOCKED_LAYER) { said = L"那个图层锁住了，先解锁。"; return; }
+        if (f->number && f->number != number_put) recall(f->number);
+        redraw();
+        if (f->kind != edits::NO_LAYER) bridge::run([f] { f->hidden = cels::hide(edits::model_layers()); }, 10000);
+        const clay::Look was = view.look;
+        onto::Act act;
+        act.paint = [this](int pw, int ph, bool quick, std::vector<uint32_t>* px) {
+            std::vector<uint16_t> deep;
+            stage::View v = view;
+            v.pass = stage::WHOLE;
+            if (!stage.picture(v, vw, vh, view.frame, pw, ph, &deep, quick, quick)) return false;
+            px->resize(size_t(pw) * size_t(ph));
+            for (size_t i = 0; i < px->size(); ++i) { const uint16_t* q = &deep[i * 4]; const auto c = [](int v) { return uint32_t(min(255, (v * 255 + 8192) >> 14)); }; (*px)[i] = c(q[3]) << 24 | c(q[2]) << 16 | c(q[1]) << 8 | c(q[0]); }
+            return true;
+        };
+        act.move = [this](int how, float dx, float dy) {
+            const float fw = float(view.frame.right - view.frame.left), fh = float(view.frame.bottom - view.frame.top);
+            if (how == onto::TURN) stage::turn(&view.look, dx * fw * 0.009f, dy * fh * 0.009f);
+            else if (how == onto::SLIDE) { view.look.x += dx * fw / (float(vh) / 2); view.look.y -= dy * fh / (float(vh) / 2); }
+            else grab_light(dx * fw * 0.009f, dy * fh * 0.009f);
+        };
+        act.grow = [this](float by) { const float z = min(20.0f, max(0.3f, view.look.zoom * by)); view.look.x *= z / view.look.zoom; view.look.y *= z / view.look.zoom; view.look.zoom = z; };
+        act.reset = [this, was] { view.look = was; };
+        act.done = [this, was, f](bool keep) {
+            if (!f->hidden.empty()) bridge::run([f] { cels::unhide(f->hidden); }, 10000);
+            ShowWindow(self, SW_SHOWNOACTIVATE);
+            if (keep) place_it(f->kind == edits::SPLIT_LAYERS, f->kind != edits::NO_LAYER); else view.look = was;
+            redraw();
+            again();
+        };
+        ShowWindow(self, SW_HIDE);
+        if (!onto::start(host.owner, f->at, cw, ch, act)) { act.done(false); said = L"画布现在太小或者看不见，放大一点再试。"; }
+    }
+    void spin_(const RECT& r) {
+        board::Part all{board::Part::COLUMN};
+        for (int n : {8, 12, 16, 24, 36}) all.items.push_back({n, icon::FILM, L"转一圈 " + std::to_wstring(n) + L" 张"});
+        const int n = board::pick_under(self, r, {all});
+        if (n > 0) spin(n);
+    }
+    void spin(int n) {
+        if (cw < 1 || ch < 1) { said = L"SAI2 里还没有打开画布。"; ask_canvas(); return; }
+        if (!IsWindowEnabled(host.owner)) { said = L"SAI2 正开着一个对话框，先把它关掉。"; return; }
+        MEMORYSTATUSEX mem{};
+        mem.dwLength = sizeof mem;
+        GlobalMemoryStatusEx(&mem);
+        if (double(cw) * ch * 8 * (n * 0.4 + 2) > double(mem.ullAvailPageFile) * 0.7) { said = L"画布太大，电脑剩下的内存放不下这么多张。"; return; }
+        SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_WAIT)));
+        redraw();
+        auto ok = std::make_shared<bool>(false);
+        const int a = cw, b = ch;
+        const bool ran = bridge::run([=] {
+            int x = 0, y = 0;
+            if (!edits::canvas_size(&x, &y) || x != a || y != b) return;
+            const auto was = edits::model_layers();
+            *ok = cels::spread(L"3D 转一圈", L"转圈", n, [=](int i, std::vector<uint16_t>* px) {
+                stage::View v = view;
+                v.pass = stage::WHOLE;
+                stage::turn(&v.look, 6.2831853f * float(i) / float(n), 0);
+                return stage.picture(v, vw, vh, view.frame, a, b, px, true);
+            });
+            if (*ok) cels::veil(was);
+        }, 180000);
+        said = ran && *ok ? L"转好了，在动画窗口里播放。" : L"现在放不进去：SAI2 正忙，或者画布换了。";
+        if (ran && *ok) extras::flipbook().show();
     }
     void place_it(bool split_, bool again_ = false) {
         if (cw < 1 || ch < 1) { said = L"SAI2 里还没有打开画布。"; ask_canvas(); return; }
@@ -819,13 +979,16 @@ private:
         static const wchar_t* const NAME[] = {L"3D 灰模", L"3D 线条", L"3D 颜色", L"3D 赛璐璐"};
         if (split_) *all = {{L"3D 底色", {}}, {L"3D 影子", {}}, {L"3D 线条", {}}}; else *all = {{NAME[view.style], {}}};
         const int only[] = {stage::FLAT, stage::SHADE, stage::INK};
+        const int number = remember();
+        if (number) for (edits::Fresh& f : *all) f.name += L" " + std::to_wstring(number);
         for (size_t i = 0; i < all->size(); ++i) {
             stage::View v = view;
             v.pass = split_ ? only[i] : stage::WHOLE;
-            if (!stage.picture(v, vw, vh, view.frame, a, b, &(*all)[i].px)) { said = L"显卡没有画出来，再试一次。"; return; }
+            if (!stage.picture(v, vw, vh, view.frame, a, b, &(*all)[i].px, true)) { said = L"显卡没有画出来，再试一次。"; return; }
         }
         auto ok = std::make_shared<bool>(false);
         const bool ran = bridge::run([=] { *ok = again_ ? edits::renew(L"更新 3D 图层", *all, a, b) : edits::new_layers(split_ ? L"3D 分层" : NAME[view.style], *all, a, b); }, 30000);
+        if (ran && *ok) number_put = number;
         said = ran && *ok ? again_ ? L"换好了。" : (split_ ? L"放进去三层了。" : L"放进画布了。") : L"现在放不进去：SAI2 正忙，或者画布换了。";
         ask_canvas();
     }
@@ -901,9 +1064,9 @@ private:
         x += px(88);
         x = row(g, x, y, icon::UNDO, L"撤销", [this] { step(true); }, false, w.can_undo());
         x = row(g, x, y, icon::REDO, L"重做", [this] { step(false); }, false, w.can_redo()) + px(10);
-        slider(g, {x, px(4), x + px(150), px(40)}, L"密度", std::to_wstring(detail()), &dense);
+        slider(g, {x, px(4), x + px(150), px(40)}, L"精细度", std::to_wstring(detail()), &dense);
         x += px(158);
-        labeled(g, {x, y, x + px(98), y + px(26)}, icon::MESH, L"重新布线", [this] { anew(); });
+        labeled(g, {x, y, x + px(98), y + px(26)}, icon::MESH, L"重铺表面", [this] { anew(); });
         const std::wstring many = L"三角形 " + (w.m.tri.size() < 30000 ? std::to_wstring(w.m.tri.size() / 3) : std::to_wstring(w.m.tri.size() / 30000) + L" 万");
         text(g, many, {b.w - m - side, y, b.w - m, y + px(26)}, px(12), soft(), 2);
 
@@ -969,7 +1132,7 @@ private:
         ry = b.h - low - looks + px(6);
         text(g, L"画面", {rx, ry, rx + rw, ry + px(20)}, px(12), soft(), 0);
         ry += px(22);
-        static const struct { int style; icon::Id i; const wchar_t* n; } LOOKS[] = {{stage::GREY, icon::SPHERE, L"灰模"}, {stage::COLOR, icon::COLORS, L"颜色"}, {stage::CEL, icon::CONTRAST, L"赛璐璐"}, {stage::LINES, icon::PENCIL, L"线条"}};
+        static const struct { int style; icon::Id i; const wchar_t* n; } LOOKS[] = {{stage::GREY, icon::SPHERE, L"灰模"}, {stage::COLOR, icon::COLORS, L"颜色"}, {stage::CEL, icon::CONTRAST, L"赛璐璐"}, {stage::LINES, icon::NIB, L"线稿"}};
         for (int i = 0; i < 4; ++i) { const int ax = rx + (i % 2) * (half_ + g4), ay = ry + (i / 2) * px(29); labeled(g, {ax, ay, ax + half_, ay + px(26)}, LOOKS[i].i, LOOKS[i].n, [this, i] { view.style = LOOKS[i].style; redraw(); }, view.style == LOOKS[i].style); }
         ry += px(62);
         auto line = [&](int h) { const RECT r{rx, ry, rx + rw, ry + px(h)}; ry += px(h + 3); return r; };
@@ -986,7 +1149,7 @@ private:
             g.FillRectangle(&now, INT(c.left + px(8)), INT(c.top + px(6)), px(14), px(14));
             text(g, L"影色", {c.left + px(28), c.top, c.right, c.bottom}, px(12), ink(), 0);
         }
-        if (view.style != stage::LINES) { const RECT r = line(26); labeled(g, {r.left, r.top, r.left + half_, r.bottom}, icon::PENCIL, L"描线", [this] { view.inked = !view.inked; redraw(); }, view.inked); }
+        if (view.style != stage::LINES) { const RECT r = line(26); labeled(g, {r.left, r.top, r.left + half_, r.bottom}, icon::PENCIL, L"加描线", [this] { view.inked = !view.inked; redraw(); }, view.inked); }
         if (lined) {
             const RECT r = line(34);
             slider(g, {r.left, r.top, r.left + half_, r.bottom}, L"粗细", percent(weight_), &weight_);
@@ -1004,7 +1167,7 @@ private:
             text(g, broken ? L"显卡画面打不开。更新一下显卡驱动再试。" : L"正在准备 ...", at_, px(13), soft());
         }
 
-        text(g, said, {m + rail + px(32), b.h - low + px(4), b.w - m, b.h - low + px(24)}, px(12), soft(), 0);
+        text(g, said, {m + rail + px(32), b.h - low + px(4), b.w - m - px(226), b.h - low + px(24)}, px(12), soft(), 0);
         help(g, m + rail, b.h - low + px(3), L"拖空白处或右键拖动：转　滚轮：放大　空格拖动：平移\nShift：抹平　Ctrl：反向　[ ]：大小\n移动 G　遮罩 M　管子 T　剪切 C　对称 X　正面 F　灯光 L\n管子：拖圆点改形状，Ctrl 拖圆点改粗细\n剪切：画一圈切掉，画一条线切成两半");
         x = m;
         const int by = b.h - px(38);
@@ -1016,7 +1179,13 @@ private:
         slider(g, {x, b.h - px(43), x + px(120), b.h - px(7)}, L"镜头", std::to_wstring(int(24 * powf(8.0f, lens) + 0.5f)) + L" mm", &lens);
         x += px(132);
         labeled(g, {x, by, x + px(86), by + px(26)}, icon::BACKDROP, L"垫画布", [this] { behind_(); }, onto, !broken);
-        labeled(g, {b.w - m - px(322), by, b.w - m - px(222), by + px(26)}, icon::REFRESH, L"更新图层", [this] { renew_(); }, false, !broken);
+        const int right = b.w - m, top_ = by - px(31);
+        labeled(g, {right - px(216), top_, right - px(118), top_ + px(26)}, icon::IMPORT, L"取回模型", [this] { recall_(); }, false, !broken && number_ > 0);
+        labeled(g, {right - px(112), top_, right, top_ + px(26)}, icon::ROTATE, L"画布上转", [this] { on_canvas(); }, false, !broken);
+        x += px(92);
+        const RECT film_{x, by, x + px(74), by + px(26)};
+        labeled(g, film_, icon::FILM, L"转一圈", [this, film_] { spin_(film_); }, false, !broken);
+        labeled(g, {right - px(322), by, right - px(222), by + px(26)}, icon::REFRESH, L"更新图层", [this] { renew_(); }, false, !broken);
         labeled(g, {b.w - m - px(216), by, b.w - m - px(118), by + px(26)}, icon::LAYERS, L"分层放进", [this] { place_it(true); }, false, !broken);
         labeled(g, {b.w - m - px(112), by, b.w - m, by + px(26)}, icon::PLACE, L"放进画布", [this] { place_it(false); }, true, !broken);
     }
@@ -1028,6 +1197,7 @@ private:
         case WM_PAINT: ValidateRect(h, nullptr); redraw(); return 0;
         case WM_SETCURSOR: SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(doing == TURN || doing == SHIFT_ ? IDC_SIZEALL : tool == MOVE ? IDC_ARROW : IDC_CROSS))); return TRUE;
         case CANVAS: if (int(a) != cw || int(b) != ch) { cw = int(a); ch = int(b); redraw(); } return 0;
+        case NUMBER: if (int(a) != number_) { number_ = int(a); again(); } return 0;
         case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_RBUTTONDOWN: case WM_RBUTTONDBLCLK: case WM_MBUTTONDOWN:
             SetCapture(h);
             begin_hand(p, m == WM_MBUTTONDOWN ? 2 : m == WM_RBUTTONDOWN || m == WM_RBUTTONDBLCLK, a & MK_SHIFT, a & MK_CONTROL, 1);
@@ -1072,6 +1242,9 @@ private:
         return DefWindowProcW(h, m, a, b);
     }
     ULONGLONG asked = 0;
+    int number_ = 0, number_put = 0;
+    uint64_t print_ = 0;
+    unsigned print_count = 0;
     static constexpr UINT WM_TABLET_QUERY = 0x02cc;
 };
 LRESULT CALLBACK Sculpt::view_proc(HWND h, UINT m, WPARAM a, LPARAM b) {
@@ -1080,4 +1253,4 @@ LRESULT CALLBACK Sculpt::view_proc(HWND h, UINT m, WPARAM a, LPARAM b) {
 }
 }  // namespace
 win::Window& extras::sculpt() { static Sculpt w; return w; }
-void extras::sculpt_unload() { UnregisterClassW(VIEW, tools::module_); }
+void extras::sculpt_unload() { onto::unload(); UnregisterClassW(VIEW, tools::module_); }

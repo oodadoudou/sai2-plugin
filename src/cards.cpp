@@ -253,11 +253,12 @@ private:
             g.FillRectangle(&holes, left, top, pw, ph);
             g.DrawImage(&to, left, top, pw, ph);
         }
-        text(g, said, {m, b.h - px(66), b.w - m, b.h - px(44)}, px(12), soft(), 0);
+        if (p.px.empty()) text(g, said, area, px(13), soft());
+        else text(g, said, {m, b.h - px(66), b.w - m, b.h - px(44)}, px(12), soft(), 0);
         x = m; y = b.h - px(38);
-        x = row(g, x, y, icon::REFRESH, L"重新读画布", [this] { fetch(); });
-        x = row(g, x, y, icon::TEXT, L"改文字", [this] { words(); });
-        x = row(g, x, y, icon::EXPORT, L"保存图片", [this] { save(); }, false, !p.px.empty());
+        x = named(g, x, y, icon::REFRESH, L"重读画布", [this] { fetch(); });
+        x = named(g, x, y, icon::TEXT, L"改文字", [this] { words(); });
+        x = named(g, x, y, icon::EXPORT, L"导出图片", [this] { save(); }, false, !p.px.empty());
     }
 };
 }  // namespace

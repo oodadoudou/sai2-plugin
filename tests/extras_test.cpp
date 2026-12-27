@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <vector>
 #include "../src/core/gif.h"
-#include "../src/core/mock.h"
 #include "../src/core/palette.h"
 #include "../src/core/pen_noise.h"
 static int failed, checks;
@@ -88,7 +87,6 @@ int main(int argc, char** argv) {
     // ---- moving pictures
     {
         const int w = 131, h = 77;
-        gif::Writer g(w, h);
         std::vector<std::vector<uint32_t>> in;
         for (int f = 0; f < 5; ++f) {
             std::vector<uint32_t> px(size_t(w * h));
@@ -99,9 +97,11 @@ int main(int argc, char** argv) {
                 else if (hypotf(float(x - 20 - f * 30), float(y - 38)) < 14) c = 0xff2060c0u;
                 px[size_t(y * w + x)] = c;
             }
-            in.push_back(px); g.add(px.data(), 7 + f);
+            in.push_back(px);
         }
-        const std::string file = g.done();
+        std::vector<gif::Frame> all;
+        for (int f = 0; f < 5; ++f) all.push_back({in[size_t(f)].data(), 7 + f});
+        const std::string file = gif::make(w, h, all);
         int rw = 0, rh = 0; std::vector<std::vector<uint32_t>> out; std::vector<int> wait;
         CHECK(read_gif(file, &rw, &rh, &out, &wait)); CHECK(rw == w && rh == h && out.size() == 5);
         for (size_t f = 0; f < out.size() && f < in.size(); ++f) {
@@ -113,23 +113,31 @@ int main(int argc, char** argv) {
         }
         CHECK(file.find("NETSCAPE2.0") != std::string::npos);
         if (argc > 1) if (FILE* o = fopen(argv[1], "wb")) { fwrite(file.data(), 1, file.size(), o); fclose(o); }
-        gif::Writer one(1, 1); const uint32_t dot = 0xff010203; one.add(&dot, 5); out.clear(); wait.clear(); CHECK(read_gif(one.done(), &rw, &rh, &out, &wait) && out.size() == 1 && far_(out[0][0], dot) <= 2);
+        const uint32_t dot = 0xff010203; out.clear(); wait.clear(); CHECK(read_gif(gif::make(1, 1, {{&dot, 5}}), &rw, &rh, &out, &wait) && out.size() == 1 && far_(out[0][0], dot) <= 2);
     }
-    // ---- printed on things
     {
-        const int w = 64, h = 48;
-        std::vector<uint32_t> px(size_t(w * h), 0xffff0000u);
-        for (int kind = 0; kind < mock::KINDS; ++kind) for (int turn = 0; turn < 4; ++turn) {
-            mock::Shot s; s.kind = kind; s.yaw = float(turn) * 1.4f; s.pitch = float(turn) * 0.3f - 0.1f;
-            std::vector<uint32_t> a(160 * 160, 1), b(160 * 160, 2);
-            mock::render(s, px.data(), w, h, 160, 160, 0, 160, false, a.data());
-            for (int y = 0; y < 160; y += 7) mock::render(s, px.data(), w, h, 160, 160, y, std::min(160, y + 7), false, b.data());
-            CHECK(a == b);                          // in pieces it is the same
-            int red = 0; for (uint32_t c : a) { red += int(c >> 16 & 255) > 90 && int(c >> 8 & 255) < 70 && int(c & 255) < 70; CHECK(c >> 24 == 0); }
-            if (turn == 0) CHECK(red > 1500);       // seen from the front the picture is there
+        const int w = 200, h = 120;
+        std::vector<std::vector<uint32_t>> in(12, std::vector<uint32_t>(size_t(w * h)));
+        for (int f = 0; f < 12; ++f) for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
+            uint32_t c = y < 80 ? 0xfffdeedd : 0xfff7dcc4;
+            if (x < 40 && y < 40) c = 0xff000000u | uint32_t(x * 6) << 16 | uint32_t(y * 6) << 8 | uint32_t(x + y);
+            const float d = hypotf(float(x - 60 - f * 6), float(y - 70));
+            if (d < 21) { const float k = std::min(1.0f, 21 - d); uint32_t m = 0xff; for (int s = 16; s >= 0; s -= 8) m = m << 8 | uint32_t(float(0x3060c0 >> s & 255) * k + float(c >> s & 255) * (1 - k)); c = m; }
+            in[size_t(f)][size_t(y * w + x)] = c;
         }
-        mock::Shot s; std::vector<uint32_t> o(40 * 40);
-        for (int kind = 0; kind < mock::KINDS; ++kind) { s.kind = kind; for (int q = 0; q < 3; ++q) { const int a = q == 1 ? 3000 : 1, b = q == 2 ? 3000 : 1; std::vector<uint32_t> thin(3000, 0x80ffffffu); mock::render(s, thin.data(), a, b, 40, 40, 0, 40, true, o.data()); } }     // silly shapes: no crash
+        std::vector<gif::Frame> all;
+        for (const auto& i : in) all.push_back({i.data(), 8});
+        const std::string file = gif::make(w, h, all, 3);
+        int rw = 0, rh = 0; std::vector<std::vector<uint32_t>> out; std::vector<int> wait;
+        CHECK(read_gif(file, &rw, &rh, &out, &wait) && out.size() == 12);
+        int flat = 0, moved = 0; double sum = 0;
+        for (size_t f = 0; f < out.size(); ++f) for (size_t i = 0; i < in[f].size(); ++i) {
+            sum += far_(in[f][i], out[f][i]);
+            if ((in[f][i] == 0xfffdeedd || in[f][i] == 0xfff7dcc4) && (out[f][i] & 0xffffff) != (in[f][i] & 0xffffff)) ++flat;
+            if (f && in[f][i] == in[f - 1][i] && out[f][i] != out[f - 1][i]) ++moved;
+        }
+        CHECK(flat == 0); CHECK(moved == 0); CHECK(sum / double(12 * w * h) < 3);
+        printf("flat art: %zu bytes, mean %.2f\n", file.size(), sum / double(12 * w * h));
     }
     // ---- the pen
     for (int kind = 0; kind < PenNoise::KINDS; ++kind) {

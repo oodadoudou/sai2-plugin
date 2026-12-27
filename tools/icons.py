@@ -182,7 +182,9 @@ BALLOON balloon
 VIBRATE vibrate
 FOLDER_PLUS folder-plus
 FRAME_PLUS between-vertical-start
+HOP own
 '''
+OWN = {'HOP': 'M3 21L21 21M4 17C5.5 5 12.5 5 14 17C14.8 11.5 18.6 11.5 20 17'}
 
 def numbers(s):
     return [float(x) for x in re.findall(r'[-+]?(?:\d*\.\d+|\d+\.?)(?:e[-+]?\d+)?', s)]
@@ -304,6 +306,6 @@ def main():
         for line in NAMES.split('\n'):
             if line:
                 name, source = line.split()
-                f.write(f'ICON({name}, "' + ''.join(op + ' '.join(short(n) for n in v) for op, v in read(folder, source)) + '")\n')
+                f.write(f'ICON({name}, "' + (OWN.get(name) or ''.join(op + ' '.join(short(n) for n in v) for op, v in read(folder, source))) + '")\n')
 
 main()

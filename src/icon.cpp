@@ -57,6 +57,14 @@ void button(G::Graphics& g, Id id, const RECT& r, int dpi, bool on, bool can, bo
     draw(g, id, r, MulDiv(16, dpi, 96), can ? ink : tools::mix(panel, ink, 0.35));
 }
 
+void tile(G::Graphics& g, Id id, const wchar_t* name, const RECT& r, int dpi, bool on, bool can, bool hover) {
+    const auto px = [dpi](int v) { return MulDiv(v, dpi, 96); };
+    const uint32_t panel = tools::host.look(theme::PANEL), ink = tools::host.look(theme::TEXT), color = can ? ink : tools::mix(panel, ink, 0.35);
+    button(g, NONE, r, dpi, on, can, hover);
+    draw(g, id, {r.left, r.top + px(3), r.right, r.top + px(23)}, px(16), color);
+    tools::text(g, name, {r.left, r.top + px(22), r.right, r.bottom - px(2)}, px(11), color);
+}
+
 Id of_filter(const char* id) {
     static const struct { const char* id; Id icon; } MAP[] = {
         {"plugin.tone", SLIDERS}, {"plugin.levels", LEVELS}, {"plugin.curves", CURVE}, {"plugin.balance", BALANCE}, {"plugin.vibrance", DROPLET},

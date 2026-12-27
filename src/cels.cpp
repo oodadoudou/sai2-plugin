@@ -123,9 +123,20 @@ bool leads_to(const Tree& t, int i, int to) { return i < to && t.n[size_t(i)].en
 void only_cels(const Tree& t, const std::vector<uint32_t>& ids) {
     for (int k : t.tracks) each_cel(t, k, [&](int i) { eye(t.n[size_t(i)].layer) = std::count(ids.begin(), ids.end(), id_of(t.n[size_t(i)].layer)) ? 1 : 0; });
 }
+void set_eyes(const std::vector<std::pair<void*, uint8_t>>& change) {
+    quietly([&](void* d) {
+        for (const auto& c : change) eye(c.first) = c.second;
+        call<void(void*)>(sai::host->edits.finish[0])(d);
+        call<void(void*)>(at().saved_mark)(d);
+        call<void(void*)>(sai::host->edits.finish[2])(d);
+        call<void(void*)>(sai::host->edits.finish[4])(d);
+        call<void(void*)>(at().panel)(d);
+    });
+}
 }  // namespace
 
 void look(uint64_t known, Sheet* out) {
+    lift();
     void* doc = doc_now();
     if (!can() || !doc) { out->same = doc && known; return; }
     const Tree t = tree(doc);
@@ -184,16 +195,22 @@ bool show(const std::vector<uint32_t>& ids, bool all) {
         if ((eye(l) != 0) != (want != 0)) change.push_back({l, want});
     });
     if (change.empty()) return true;
-    quietly([&](void* d) {
-        for (const auto& c : change) eye(c.first) = c.second;
-        call<void(void*)>(sai::host->edits.finish[0])(d);
-        call<void(void*)>(at().saved_mark)(d);
-        call<void(void*)>(sai::host->edits.finish[2])(d);
-        call<void(void*)>(sai::host->edits.finish[4])(d);
-        call<void(void*)>(at().panel)(d);
-    });
+    set_eyes(change);
     return true;
 }
+namespace {
+std::vector<uint32_t> set_eye(const std::vector<uint32_t>& ids, uint8_t to) {
+    std::vector<uint32_t> done;
+    if (!can()) return done;
+    const Tree t = tree(doc_now());
+    std::vector<std::pair<void*, uint8_t>> change;
+    for (uint32_t id : ids) { const int i = find(t, id); if (i >= 0 && (eye(t.n[size_t(i)].layer) != 0) != (to != 0)) { change.push_back({t.n[size_t(i)].layer, to}); done.push_back(id); } }
+    if (!change.empty()) set_eyes(change);
+    return done;
+}
+}  // namespace
+std::vector<uint32_t> hide(const std::vector<uint32_t>& ids) { return set_eye(ids, 0); }
+void unhide(const std::vector<uint32_t>& ids) { set_eye(ids, 1); }
 bool go(uint32_t id, const std::wstring& hint) {
     if (!can()) return false;
     const Tree t = tree(doc_now());
@@ -206,6 +223,13 @@ bool go(uint32_t id, const std::wstring& hint) {
     return true;
 }
 
+std::vector<uint32_t> named(const std::wstring& part) {
+    std::vector<uint32_t> o;
+    if (!can()) return o;
+    const Tree t = tree(doc_now());
+    for (int i = 0; i < int(t.n.size()); ++i) if (name_of(t.n[size_t(i)].layer).find(part) != std::wstring::npos) { o.push_back(id_of(t.n[size_t(i)].layer)); i = t.n[size_t(i)].end - 1; }
+    return o;
+}
 bool picture(const std::vector<uint32_t>& ids, int longest, win::Picture* out) {
     if (!can()) return false;
     void* doc = doc_now();
@@ -272,8 +296,8 @@ void put_into(void* doc, void* layer, void* folder) {
     call<int(void*, void*, int)>(at().gather)(list_of(doc), layer, 0);
     call<void(void*, void*, int)>(at().move)(doc, folder, 2);
 }
-void* wrap(void* doc, void* layer, bool all) {
-    std::wstring name = film::as_track(L"");
+void* wrap(void* doc, void* layer, bool all, const std::wstring& own = L"") {
+    std::wstring name = film::as_track(own);
     const Tree t = tree(doc);
     if (!t.tracks.empty()) name += L" " + std::to_wstring(t.tracks.size() + 1);
     if (all) call<int(void*, void*, int)>(at().gather_all)(list_of(doc), doc, 0x1ff8); else call<int(void*, void*, int)>(at().gather)(list_of(doc), layer, 0);
@@ -407,5 +431,49 @@ bool animate(uint32_t id, const film::Move& m, int count) {
         }
         make_current(d, old);
     });
+}
+bool spread(const wchar_t* step, const std::wstring& name, int count, const std::function<bool(int, std::vector<uint16_t>*)>& make) {
+    if (!can() || count < 1) return false;
+    void* doc = doc_now();
+    void* cur = in<void*>(doc, 0x230);
+    if (!cur) return false;
+    const Tree t = tree(doc);
+    int me = find(t, id_of(cur));
+    while (me >= 0 && t.n[size_t(me)].up >= 0) me = t.n[size_t(me)].up;
+    if (me < 0) return false;
+    void* const beside = t.n[size_t(me)].layer;
+    const RECT r = in<RECT>(doc, 0x20);
+    const int w = r.right - r.left, h = r.bottom - r.top;
+    int made = 0;
+    return edits::work(step, [&](void* d) {
+        std::vector<uint16_t> px;
+        void *last = beside, *first = nullptr;
+        for (int i = 0; i < count; ++i) {
+            if (!make(i, &px) || px.size() != size_t(w) * size_t(h) * 4) return;
+            void* l = add_beside(d, last, PIXELS, false, std::to_wstring(i + 1));
+            if (!l) return;
+            edits::write_pixels(d, l, px.data(), w, h);
+            if (!first) { first = l; if (!wrap(d, l, false, name)) return; }
+            last = l;
+            ++made;
+        }
+        make_current(d, first);
+    }) && made == count;
+}
+namespace {
+struct Veil { void* doc = nullptr; uint32_t with = 0; std::vector<uint32_t> ids; } veiled;
+}
+void veil(const std::vector<uint32_t>& ids) {
+    veiled = {};
+    if (ids.empty() || !can()) return;
+    void* doc = doc_now();
+    void* cur = in<void*>(doc, 0x230);
+    if (cur) veiled = {doc, id_of(cur), hide(ids)};
+}
+void lift() {
+    if (veiled.ids.empty() || !can() || doc_now() != veiled.doc || find(tree(veiled.doc), veiled.with) >= 0) return;
+    const auto ids = std::move(veiled.ids);
+    veiled = {};
+    unhide(ids);
 }
 }  // namespace cels

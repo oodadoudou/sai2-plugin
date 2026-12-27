@@ -107,7 +107,7 @@ bool new_layers(const wchar_t* step, const std::vector<Fresh>& layers, int w, in
             n.area = in<RECT>(doc, 0x20);
             void* layer = call<void*(void*, NewLayer*)>(at().add_layer)(doc, &n);
             if (!layer) return;
-            name_layer(doc, layer, f.name);
+            name_layer(doc, layer, f.name.c_str());
             call<void(void*, void*)>(at().make_current)(doc, layer);
             write_pixels(doc, layer, f.px.data(), w, h);
             ++written;
@@ -129,6 +129,20 @@ std::vector<void*> models(void* doc) {
     return {cur};
 }
 }  // namespace
+int model_number() {
+    if (!ready()) return 0;
+    const auto to = models(sai::at<void*>(sai::host->filters.doc));
+    if (to.empty()) return 0;
+    const wchar_t* n = in<const wchar_t*>(to[0], 0x278);
+    const wchar_t* space = wcsrchr(n, L' ');
+    const int v = space && space > n + 3 ? _wtoi(space + 1) : 0;
+    return v > 0 && v < 10000000 ? v : 0;
+}
+std::vector<uint32_t> model_layers() {
+    std::vector<uint32_t> id;
+    if (ready()) for (void* l : models(sai::at<void*>(sai::host->filters.doc))) id.push_back(in<uint32_t>(l, 0x200));
+    return id;
+}
 Renew renewable() {
     if (!ready()) return NO_LAYER;
     const auto to = models(sai::at<void*>(sai::host->filters.doc));
@@ -141,7 +155,13 @@ bool renew(const wchar_t* step, const std::vector<Fresh>& layers, int w, int h) 
     if (renewable() < WHOLE_LAYER) return false;
     const auto to = models(sai::at<void*>(sai::host->filters.doc));
     if (to.size() != layers.size()) return false;
-    return work(step, [&](void* doc) { for (size_t i = 0; i < to.size(); ++i) write_pixels(doc, to[i], layers[i].px.data(), w, h); });
+    return work(step, [&](void* doc) {
+        for (size_t i = 0; i < to.size(); ++i) {
+            const wchar_t* old = in<const wchar_t*>(to[i], 0x278);
+            if (!old || layers[i].name != old) name_layer(doc, to[i], layers[i].name.c_str());
+            write_pixels(doc, to[i], layers[i].px.data(), w, h);
+        }
+    });
 }
 
 // SAI2's own "canvas size" with the numbers already filled in.

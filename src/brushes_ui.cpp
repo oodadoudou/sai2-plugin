@@ -33,19 +33,19 @@ std::map<std::string, brushes::Gray> tips;      // small ones, by the brush's te
 enum { RENAME, MOVE, COPY, REMOVE, IMPORT, EXPORT, BACK, MORE, HELP, NEW_GROUP, NAME_GROUP, NO_GROUP, BUTTONS };
 int hot = -1;
 std::wstring name_of(int i) {
-    static const wchar_t* const NAMES[BUTTONS] = {L"改名", L"移动到分组", L"复制到分组", L"删除", L"导入", L"导出", L"撤销一步", L"更多", L"Ctrl 或 Shift 多选，拖到左边移动分组。\n改动在重开 SAI2 时生效，会先自动备份。", L"新分组", L"分组改名", L"解散分组"};
+    static const wchar_t* const NAMES[BUTTONS] = {L"改名", L"移到分组", L"复制到", L"删除", L"导入", L"导出", L"撤销", L"更多", L"Ctrl 或 Shift 多选，拖到左边移动分组。\n改动在重开 SAI2 时生效，会先自动备份。", L"新分组", L"改组名", L"解散"};
     return NAMES[i];
 }
 int px(int v) { return MulDiv(v, window_dpi(self), 96); }
 RECT client() { RECT r; GetClientRect(self, &r); return r; }
-RECT groups_area() { const RECT c = client(); return {px(8), px(8), px(178), c.bottom - px(74)}; }
-RECT tools_area() { const RECT c = client(); return {px(186), px(42), c.right - px(8), c.bottom - px(74)}; }
+RECT groups_area() { const RECT c = client(); return {px(8), px(8), px(178), c.bottom - px(88)}; }
+RECT tools_area() { const RECT c = client(); return {px(186), px(42), c.right - px(8), c.bottom - px(88)}; }
 RECT search_area() { const RECT c = client(); return {px(214), px(8), c.right - px(8), px(34)}; }
 RECT button(int i) {
     const RECT c = client();
-    constexpr int WIDE = 34, GAP = 6;
+    constexpr int WIDE = 54, GAP = 4;
     const int x = i < NEW_GROUP ? px(186) + i * px(WIDE + GAP) : px(8) + (i - NEW_GROUP) * px(WIDE + GAP);
-    return {x, c.bottom - px(66), x + px(WIDE), c.bottom - px(38)};
+    return {x, c.bottom - px(80), x + px(i == HELP ? 26 : WIDE), c.bottom - px(38)};
 }
 int row_high() { return px(40); }
 int group_high() { return px(26); }
@@ -164,7 +164,7 @@ void paint(Buffer& b) {
     const bool can[BUTTONS] = {ok && some, ok && some, ok && some, ok && some, ok, ok && !shown.empty(), ok && brushbox::can_step_back(), ok, true, ok, ok && gg, ok && gg};
     for (int i = 0; i < BUTTONS; ++i) {
         if (i == HELP) icon::draw(g, ICONS[i], button(i), px(16), hot == i ? ink : soft);
-        else icon::button(g, ICONS[i], button(i), window_dpi(self), false, can[i], hot == i);
+        else icon::tile(g, ICONS[i], name_of(i).c_str(), button(i), window_dpi(self), false, can[i], hot == i);
     }
     const RECT c = client();
     const std::wstring back = there ? brushbox::restoring() : L"";

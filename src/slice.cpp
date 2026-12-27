@@ -99,16 +99,16 @@ private:
         int x = m, y = m;
         const bool free_ = !job;
         const int cols = int(down.size()) + 1, rows = int(across.size()) + 1;
-        icon::draw(g, icon::COLUMNS, {x, y, x + px(24), y + px(26)}, px(16), soft()); x += px(28);
+        icon::draw(g, icon::COLUMNS, {x, y, x + px(20), y + px(26)}, px(16), soft()); text(g, L"列", {x + px(22), y, x + px(38), y + px(26)}, px(12), soft(), 0); x += px(42);
         x = row(g, x, y, icon::MINUS, L"少一列", [=] { even(cols - 1, rows); }, false, free_ && cols > 1);
         text(g, std::to_wstring(cols), {x - px(4), y, x + px(22), y + px(26)}, px(13), ink()); x += px(24);
         x = row(g, x, y, icon::PLUS, L"多一列", [=] { even(cols + 1, rows); }, false, free_ && cols < 30);
-        icon::draw(g, icon::ROWS, {x + px(6), y, x + px(30), y + px(26)}, px(16), soft()); x += px(34);
+        icon::draw(g, icon::ROWS, {x + px(8), y, x + px(28), y + px(26)}, px(16), soft()); text(g, L"行", {x + px(30), y, x + px(46), y + px(26)}, px(12), soft(), 0); x += px(50);
         x = row(g, x, y, icon::MINUS, L"少一行", [=] { even(cols, rows - 1); }, false, free_ && rows > 1);
         text(g, std::to_wstring(rows), {x - px(4), y, x + px(22), y + px(26)}, px(13), ink()); x += px(24);
         x = row(g, x, y, icon::PLUS, L"多一行", [=] { even(cols, rows + 1); }, false, free_ && rows < 30);
-        x = row(g, x + px(6), y, icon::NINE, L"九宫格", [=] { even(3, 3); }, false, free_);
-        x = row(g, x, y, icon::EVEN, L"分均匀", [=] { even(cols, rows); }, false, free_);
+        x = named(g, x + px(6), y, icon::NINE, L"九宫格", [=] { even(3, 3); }, false, free_);
+        x = named(g, x, y, icon::EVEN, L"分均匀", [=] { even(cols, rows); }, false, free_);
         const RECT area = {m, y + px(34), b.w - m, b.h - px(74)};
         shown = {};
         if (!small_.px.empty()) {
@@ -128,12 +128,13 @@ private:
         }
         const std::vector<int> cx = cuts(down, max(1, full_w)), cy = cuts(across, max(1, full_h));
         const std::wstring size = small_.px.empty() ? L"" : std::to_wstring(full_w) + L" × " + std::to_wstring(full_h) + L"　" + std::to_wstring((cx.size() - 1) * (cy.size() - 1)) + L" 张";
-        text(g, said.empty() ? size : said, {m, b.h - px(68), b.w - m, b.h - px(46)}, px(12), soft(), 0);
+        if (small_.px.empty()) text(g, said, area, px(13), soft());
+        else text(g, said.empty() ? size : said, {m, b.h - px(68), b.w - m, b.h - px(46)}, px(12), soft(), 0);
         x = m; y = b.h - px(38);
         x = row(g, x, y, L"PNG", [this] { jpeg = false; }, !jpeg, free_);
         x = row(g, x, y, L"JPG", [this] { jpeg = true; }, jpeg, free_);
-        x = row(g, x + px(8), y, icon::REFRESH, L"重新读画布", [this] { fetch(); }, false, free_);
-        x = row(g, x, y, icon::EXPORT, L"导出", [this] { save(); }, false, free_ && !small_.px.empty());
+        x = named(g, x + px(8), y, icon::REFRESH, L"重读画布", [this] { fetch(); }, false, free_);
+        x = named(g, x, y, icon::EXPORT, L"导出", [this] { save(); }, false, free_ && !small_.px.empty());
         help(g, x, y, L"拖线改位置，右键去掉一条线");
     }
 };

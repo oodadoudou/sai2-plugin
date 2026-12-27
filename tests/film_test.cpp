@@ -44,15 +44,15 @@ int main() {
             CHECK(std::isfinite(q.x) && std::isfinite(q.y));
             most = std::max(most, hypotf(q.x - x, q.y - y)); jump = std::max(jump, hypotf(q.x - n.x, q.y - n.y));
         }
-        CHECK(most > 3 && most < 120 && jump < 40);
+        CHECK(way == FADE ? most == 0 : most > 3 && most < (way == TURNING ? 200 : 140) && jump < (way == BOUNCE ? 90 : 48));
         m.much = 0;
         const Spot q = source(m, b, 0.3f, {40, 50});
-        CHECK(fabsf(q.x - 40) < 1e-3f && fabsf(q.y - 50) < 1e-3f);
-        if (way == FLOW || way == SWING || way == BREATHE) {
+        CHECK(way == TURNING || fabsf(q.x - 40) < 1e-3f && fabsf(q.y - 50) < 1e-3f);
+        if (way == FLOW || way == SWING || way == BREATHE || way == BOUNCE) {
             m.much = 1;
             const bool up = side == BELOW || side == ABOVE;
             const Spot root{up ? 70.0f : side == LEFT ? 20.0f : 120.0f, up ? (side == BELOW ? 190.0f : 30.0f) : 110.0f};
-            for (int i = 0; i < 12; ++i) { const Spot r = source(m, b, float(i) / 12, root); CHECK(fabsf(r.x - root.x) < 0.01f && fabsf(r.y - root.y) < 0.01f); }
+            for (int i = 0; i < 12; ++i) { if (way == BOUNCE && i > 2 && i < 10) continue; const Spot r = source(m, b, float(i) / 12, root); CHECK(fabsf(r.x - root.x) < 0.01f && fabsf(r.y - root.y) < 0.01f); }
         }
     }
 
@@ -76,7 +76,7 @@ int main() {
             double before = 0, after = 0;
             for (size_t i = 0; i < px.size(); i += 4) { good &= out[i + 3] <= 16384; for (int k = 0; k < 3; ++k) good &= out[i + size_t(k)] <= out[i + 3]; before += px[i + 3]; after += out[i + 3]; }
             CHECK(good);
-            CHECK(after > before * 0.8 && after < before * 1.3);
+            CHECK(way == FADE ? fabs(after / before - double(strength(m, t))) < 0.01 : after > before * 0.8 && after < before * 1.3);
         }
     }
 

@@ -256,7 +256,7 @@ void fill_choices() {
         if (choices[i] == cur()) at = int(i);
     }
     if (at < 0) {   // edited: shown as itself, not as the preset it came from
-        SendMessageW(c, CB_ADDSTRING, 0, LPARAM((cur().name + L" *").c_str()));
+        SendMessageW(c, CB_ADDSTRING, 0, LPARAM((cur().name.empty() ? std::wstring(L"没存的配色") : cur().name + L"（改过）").c_str()));
         at = int(choices.size());
     }
     SendMessageW(c, CB_SETCURSEL, at, 0);

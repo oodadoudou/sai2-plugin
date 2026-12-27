@@ -24,11 +24,12 @@ constexpr UINT_PTR WATCH = 1, PLAY = 2;
 constexpr int LOOK_EVERY = 5, SKIN = 1300, THUMB = 150, AT_ONCE = 6, FASTEST = 30, TOP_PX = 18, ROW_PX = 58, SIDE_PX = 86, EDGE_PX = 6;
 constexpr size_t ROOM = size_t(200) << 20;
 const wchar_t SHEET[] = L"Sai2PluginOnion";
-const wchar_t* const WAY_NAMES[] = {L"飘动", L"摆动", L"呼吸", L"浮动", L"抖动"};
-const icon::Id WAY_ICONS[] = {icon::LEAF, icon::BELL, icon::PULSE, icon::BALLOON, icon::VIBRATE};
+const wchar_t* const WAY_NAMES[] = {L"飘动", L"摆动", L"呼吸", L"浮动", L"抖动", L"弹跳", L"转圈", L"淡入淡出"};
+const icon::Id WAY_ICONS[] = {icon::LEAF, icon::BELL, icon::PULSE, icon::BALLOON, icon::VIBRATE, icon::HOP, icon::ROTATE, icon::SUN_DIM};
 const wchar_t* const SIDE_NAMES[] = {L"下", L"上", L"左", L"右"};
 
-struct Want { uint64_t key; std::vector<uint32_t> ids; int longest; bool alone; };
+struct Want { uint64_t key; std::vector<uint32_t> ids; int longest; bool alone; film::Box part{0, 0, 1, 1}; };
+enum { CUT_OFF = 1, SQUARE = 2 };
 struct Post { int turn = 0; bool looked = false; cels::Sheet sheet; std::vector<std::pair<uint64_t, Shown>> made; };
 
 uint64_t key_of(std::initializer_list<uint64_t> v) { uint64_t h = 14695981039346656037ull; for (uint64_t x : v) { h = (h ^ x) * 0x9e3779b97f4a7c15ull; h ^= h >> 29; } return h; }
@@ -42,6 +43,23 @@ void over(uint32_t* to, const uint32_t* from, size_t n) {
         for (int s = 16; s >= 0; s -= 8) o = o << 8 | ((c >> s & 255) * a * 255 + (b >> s & 255) * ba * (255 - a) + all / 2) / all;
         to[i] = o;
     }
+}
+Picture cut(const Picture& p, int x, int y, int w, int h) {
+    Picture o;
+    o.w = w; o.h = h; o.px.assign(size_t(w) * size_t(h), 0);
+    for (int r = max(0, -y); r < h && y + r < p.h; ++r) { const int a = max(0, -x), b = min(w, p.w - x); if (b > a) memcpy(&o.px[size_t(r) * size_t(w) + size_t(a)], &p.px[size_t(y + r) * size_t(p.w) + size_t(x + a)], size_t(b - a) * 4); }
+    return o;
+}
+RECT drawn(const Picture& p) {
+    RECT r = {p.w, p.h, 0, 0};
+    for (int y = 0; y < p.h; ++y) for (int x = 0; x < p.w; ++x) if (p.px[size_t(y) * size_t(p.w) + size_t(x)] >> 24) { r.left = min(r.left, LONG(x)); r.right = max(r.right, LONG(x + 1)); r.top = min(r.top, LONG(y)); r.bottom = max(r.bottom, LONG(y + 1)); }
+    return r;
+}
+Picture larger(const Picture& p, int by) {
+    Picture o;
+    o.w = p.w * by; o.h = p.h * by; o.px.resize(size_t(o.w) * size_t(o.h));
+    for (int y = 0; y < o.h; ++y) for (int x = 0; x < o.w; ++x) o.px[size_t(y) * size_t(o.w) + size_t(x)] = p.px[size_t(y / by) * size_t(p.w) + size_t(x / by)];
+    return o;
 }
 Picture scaled(const Picture& p, int longest) {
     const double k = double(longest) / max(p.w, p.h);
@@ -76,7 +94,7 @@ private:
     std::atomic<bool> waiting{false};
     std::mutex lock;
     std::vector<Post> inbox;
-    bool playing = false;
+    bool playing = false, chase = false;
     int64_t since = 0;
     int turn = 0;
     int from_ = 0;
@@ -126,6 +144,30 @@ private:
         for (size_t i = 0; i < s.cel.size(); ++i) h = key_of({h, s.cel[i] < 0 ? 0 : now.tracks[i].cels[size_t(s.cel[i])].print});
         return h;
     }
+    std::unordered_map<uint64_t, film::Box> reach;
+    film::Box zone(const film::Track& t) {
+        film::Box z{1, 1, 0, 0};
+        for (const film::Cel& c : t.cels) {
+            const uint64_t k = thumb_key(c);
+            auto i = reach.find(k);
+            if (i == reach.end()) {
+                const auto p = kept.find(k);
+                if (p == kept.end()) return {0, 0, 1, 1};
+                const Picture& q = *p->second.first;
+                const RECT r = drawn(q);
+                if (reach.size() > 5000) reach.clear();
+                i = reach.emplace(k, r.right ? film::Box{float(r.left) / float(q.w), float(r.top) / float(q.h), float(r.right) / float(q.w), float(r.bottom) / float(q.h)} : film::Box{1, 1, 0, 0}).first;
+            }
+            const film::Box& b = i->second;
+            z = {min(z.x0, b.x0), min(z.y0, b.y0), max(z.x1, b.x1), max(z.y1, b.y1)};
+        }
+        if (z.empty()) return {0, 0, 1, 1};
+        z = {floorf(z.x0 * 24 - 0.3f) / 24, floorf(z.y0 * 24 - 0.3f) / 24, ceilf(z.x1 * 24 + 0.3f) / 24, ceilf(z.y1 * 24 + 0.3f) / 24};
+        z = {max(0.0f, z.x0), max(0.0f, z.y0), min(1.0f, z.x1), min(1.0f, z.y1)};
+        return max(z.x1 - z.x0, z.y1 - z.y0) > 0.75f ? film::Box{0, 0, 1, 1} : z;
+    }
+    static bool whole(const film::Box& z) { return z.x0 <= 0 && z.y0 <= 0 && z.x1 >= 1 && z.y1 >= 1; }
+    uint64_t near_key(const film::Cel& c, const film::Box& z) const { return key_of({c.print, 11, uint64_t(now.w), uint64_t(z.x0 * 24 + 0.5f), uint64_t(z.y0 * 24 + 0.5f), uint64_t(z.x1 * 24 + 0.5f), uint64_t(z.y1 * 24 + 0.5f)}); }
     uint64_t thumb_key(const film::Cel& c) const { return key_of({c.print, 7, uint64_t(now.w)}); }
     uint64_t skin_key(const film::Cel& c) const { return key_of({c.print, 9, uint64_t(now.w)}); }
     Shown kept_picture(uint64_t k) { const auto i = kept.find(k); if (i == kept.end()) return nullptr; i->second.second = ++age; return i->second.first; }
@@ -153,6 +195,7 @@ private:
         if ((now.chosen != last_chosen || first) && now.track >= 0 && now.cel >= 0 && !playing) {
             const film::Track& t = now.tracks[size_t(now.track)];
             if (t.at(tick_) != now.cel) tick_ = t.start(now.cel);
+            chase = true;
         }
         last_chosen = now.chosen;
         if (!playing && !moving) see();
@@ -186,6 +229,7 @@ private:
             ask(key(plan[size_t(at)]), ids(plan[size_t(at)]), preview(), false);
             if (settings->film_onion && !playing) for (const auto& o : around()) ask(skin_key(*o.first), {o.first->id}, SKIN, true);
             for (const film::Track& t : now.tracks) for (const film::Cel& c : t.cels) ask(thumb_key(c), {c.id}, THUMB, true);
+            for (const film::Track& t : now.tracks) { const film::Box z = zone(t); if (!whole(z)) for (const film::Cel& c : t.cels) { ask(near_key(c, z), {c.id}, int(THUMB / max(z.x1 - z.x0, z.y1 - z.y0)), true); if (!w.empty() && w.back().key == near_key(c, z)) w.back().part = z; } }
             for (int i = 1; i < n; ++i) { const film::Shot& s = plan[size_t((at + i) % n)]; ask(key(s), ids(s), preview(), false); }
         } else if (now.open) ask(key_of({now.rest, 5}), {}, 720, false);
         return w;
@@ -204,7 +248,10 @@ private:
             p.looked = p.sheet.open && !p.sheet.same;
             if (p.sheet.same || p.sheet.mark == mark) for (const Want& i : w) {
                 auto pic = std::make_shared<Picture>();
-                if (i.alone ? cels::alone(i.ids[0], i.longest, pic.get()) : cels::picture(i.ids, i.longest, pic.get())) p.made.push_back({i.key, pic});
+                if (i.alone ? cels::alone(i.ids[0], i.longest, pic.get()) : cels::picture(i.ids, i.longest, pic.get())) {
+                    if (!whole(i.part)) { const int x = int(i.part.x0 * float(pic->w)), y = int(i.part.y0 * float(pic->h)); *pic = cut(*pic, x, y, max(1, int(ceilf(i.part.x1 * float(pic->w))) - x), max(1, int(ceilf(i.part.y1 * float(pic->h))) - y)); }
+                    p.made.push_back({i.key, pic});
+                }
             }
             { std::lock_guard<std::mutex> hold(lock); inbox.push_back(std::move(p)); }
             waiting = false;
@@ -404,33 +451,65 @@ private:
     void save() {
         play(false);
         if (!any()) return;
-        std::vector<form::Field> f{{L"格式", L"GIF"}, {L"长边", L"画布大小"}, {L"背景", L"透明"}, {L"播放", L"一直循环"}};
+        std::vector<form::Field> f{{L"格式", L"GIF"}, {L"大小", L"画布大小"}, {L"范围", L"整张画布"}, {L"背景", L"透明"}, {L"播放", L"一直循环"}};
         f[0].choice = {L"GIF", L"APNG", L"MP4", L"一张张 PNG"};
-        f[1].choice = {L"画布大小", L"1080", L"800", L"500", L"320", L"128"};
-        f[2].choice = {L"透明", L"白色"};
-        f[3].choice = {L"一直循环", L"1 次", L"2 次", L"3 次", L"4 次"};
+        f[1].choice = {L"画布大小", L"表情 240 × 240", L"长边 1080", L"长边 800", L"长边 500", L"长边 320", L"长边 128"};
+        for (int k : {8, 4, 2}) if (max(now.w, now.h) * k <= 2048) f[1].choice.insert(f[1].choice.begin() + 1, L"放大 " + std::to_wstring(k) + L" 倍");
+        f[2].choice = {L"整张画布", L"只留画的部分"};
+        f[3].choice = {L"透明", L"白色"};
+        f[4].choice = {L"一直循环", L"1 次", L"2 次", L"3 次", L"4 次"};
         if (!form::ask(self, L"导出动画", &f)) return;
         const std::wstring kind = f[0].value;
-        const int longest = _wtoi(f[1].value.c_str()), rounds = _wtoi(f[3].value.c_str());
-        const bool film_ = kind == L"MP4", many = kind == L"一张张 PNG", white = film_ || f[2].value == L"白色";
+        const std::wstring& size = f[1].value;
+        const size_t digit = size.find_first_of(L"0123456789");
+        const int number = digit == std::wstring::npos ? 0 : _wtoi(size.c_str() + digit), longest = size[0] == L'放' ? -number : number, rounds = _wtoi(f[4].value.c_str());
+        const int how = (f[2].value == L"只留画的部分" ? CUT_OFF : 0) | (size[0] == L'表' ? SQUARE : 0);
+        const bool film_ = kind == L"MP4", many = kind == L"一张张 PNG", white = film_ || f[3].value == L"白色";
         std::wstring path = kind == L"GIF" ? L"动画.gif" : film_ ? L"动画.mp4" : L"动画.png";
         if (many ? !form::folder(self, L"每一帧存成一张 PNG，放在哪个文件夹", &path)
                  : !form::file(self, true, L"导出动画", kind == L"GIF" ? L"GIF 动画 (*.gif)\0*.gif\0\0" : film_ ? L"MP4 视频 (*.mp4)\0*.mp4\0\0" : L"APNG 动画 (*.png)\0*.png\0\0", kind == L"GIF" ? L"gif" : film_ ? L"mp4" : L"png", &path)) return;
-        write(kind, path, longest, white, rounds);
+        write(kind, path, longest, white, rounds, how);
     }
-    void write(const std::wstring& kind, const std::wstring& path, int longest, bool white, int rounds) {
+    void write(const std::wstring& kind, const std::wstring& path, int longest, bool white, int rounds, int how) {
         SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_WAIT)));
         sync();
         if (!any()) return;
         const bool many = kind == L"一张张 PNG", film_ = kind == L"MP4";
         std::vector<Picture> pics;
+        RECT part{0, 0, now.w, now.h};
+        if (film_) {
+            const double k = min(1.0, min(3840.0 / max(1, now.w), 2160.0 / max(1, now.h)));
+            if (k < 1) longest = min(longest > 0 ? longest : INT_MAX, int(max(now.w, now.h) * k));
+        }
+        {
+            const double big = max(1, max(now.w, now.h)), small_ = longest > 0 ? min(1.0, longest / big) : 1.0;
+            MEMORYSTATUSEX mem{};
+            mem.dwLength = sizeof mem;
+            GlobalMemoryStatusEx(&mem);
+            if (double(now.w) * now.h * 4 * (small_ * small_ * double(plan.size()) + 3) > double(mem.ullAvailPageFile) * 0.6) { said = L"画布太大，换小一点的尺寸再导出。"; return; }
+        }
+        if (how & CUT_OFF) {
+            part = {now.w, now.h, 0, 0};
+            for (const film::Shot& s : plan) {
+                const auto v = ids(s);
+                auto p = std::make_shared<Picture>();
+                auto ok = std::make_shared<bool>(false);
+                if (!bridge::run([=] { *ok = cels::picture(v, 1 << 30, p.get()); }, 60000) || !*ok) { said = L"没有读到画布，再试一次。"; return; }
+                const RECT d = drawn(*p);
+                if (d.right) part = {min(part.left, d.left), min(part.top, d.top), max(part.right, d.right), max(part.bottom, d.bottom)};
+            }
+            if (!part.right) part = {0, 0, now.w, now.h};
+        }
         for (const film::Shot& s : plan) {
             const auto v = ids(s);
             auto p = std::make_shared<Picture>();
             auto ok = std::make_shared<bool>(false);
-            const int most = longest ? longest : 1 << 30;
+            const int most = longest > 0 && !(how & CUT_OFF) ? longest : 1 << 30;
             if (!bridge::run([=] { *ok = cels::picture(v, most, p.get()); }, 60000) || !*ok) { said = L"没有读到画布，再试一次。"; return; }
-            Picture q = scaled(*p, longest);
+            if (how & CUT_OFF) *p = cut(*p, part.left, part.top, part.right - part.left, part.bottom - part.top);
+            const int up = how & SQUARE && longest > 0 ? longest / max(1, max(p->w, p->h)) : -longest;
+            Picture q = up > 1 ? larger(*p, up) : scaled(*p, longest);
+            if (how & SQUARE) q = cut(q, (q.w - longest) / 2, (q.h - longest) / 2, longest, longest);
             if (white) { std::vector<uint32_t> o(q.px.size(), 0xffffffff); over(o.data(), q.px.data(), o.size()); q.px.swap(o); }
             pics.push_back(std::move(q));
         }
@@ -460,10 +539,10 @@ private:
         } else {
             std::string all;
             if (kind == L"GIF") {
-                gif::Writer g(w, h, rounds);
+                std::vector<gif::Frame> all_;
                 int t = 0;
-                for (int i : run) { const int n = plan[size_t(i)].ticks; g.add(pics[size_t(i)].px.data(), film::delay(t, t + n, fps())); t += n; }
-                all = g.done();
+                for (int i : run) { const int n = plan[size_t(i)].ticks; all_.push_back({pics[size_t(i)].px.data(), film::delay(t, t + n, fps())}); t += n; }
+                all = gif::make(w, h, all_, rounds);
             } else {
                 std::vector<std::string> one(pics.size()), pngs;
                 std::vector<int> ticks;
@@ -586,7 +665,7 @@ private:
         G::SolidBrush paper(G::Color(255, 255, 255));
         g.FillRectangle(&paper, x, y, w, h);
         G::Bitmap pic(p.w, p.h, p.w * 4, PixelFormat32bppARGB, reinterpret_cast<BYTE*>(p.px.data()));
-        g.SetInterpolationMode(playing ? G::InterpolationModeBilinear : G::InterpolationModeHighQualityBilinear);
+        g.SetInterpolationMode(k >= 2 && p.w == now.w ? G::InterpolationModeNearestNeighbor : playing ? G::InterpolationModeBilinear : G::InterpolationModeHighQualityBilinear);
         g.SetPixelOffsetMode(G::PixelOffsetModeHalf);
         G::ImageAttributes edge;
         edge.SetWrapMode(G::WrapModeTileFlipXY);
@@ -598,6 +677,7 @@ private:
         const int left = strip.left + px(SIDE_PX), u = px(unit), rows = int(now.tracks.size());
         G::SolidBrush floor(argb(mix(back(), ink(), 0.05))), line(argb(host.look(theme::BORDER))), accent(argb(host.look(theme::ACCENT)));
         g.FillRectangle(&floor, INT(strip.left), INT(strip.top), INT(strip.right - strip.left), INT(strip.bottom - strip.top));
+        if (chase) { chase = false; follow(); }
         down = max(0, min(down, rows - 1));
         scroll = max(0, min(scroll, max(0, length * u - px(80))));
         g.SetClip(G::Rect(left, strip.top, strip.right - left, strip.bottom - strip.top));
@@ -613,6 +693,7 @@ private:
             const int top = strip.top + px(TOP_PX) + (row - down) * px(ROW_PX) + px(2), h = px(ROW_PX) - px(4), n = track.length();
             if (top >= strip.bottom || !n) continue;
             const int playing_cel = track.at(tick_);
+            const film::Box z = zone(track);
             for (int t = 0; t < length;) {
                 const int cel = track.at(t);
                 const film::Cel& c = track.cels[size_t(cel)];
@@ -625,17 +706,19 @@ private:
                 const bool on = first && row == active && cel == playing_cel;
                 G::SolidBrush paper(first ? G::Color(255, 255, 255) : G::Color(120, 255, 255, 255));
                 g.FillRectangle(&paper, INT(r.left), INT(r.top), INT(r.right - r.left), INT(r.bottom - r.top));
-                if (Shown p = kept_picture(thumb_key(c))) {
-                    const int th = h - px(15), tw = max(1, th * p->w / max(1, p->h));
+                Shown p = whole(z) ? nullptr : kept_picture(near_key(c, z));
+                if (p || (p = kept_picture(thumb_key(c)))) {
+                    const int most_h = h - px(15), most_w = max(px(20), min(u, int(r.right - r.left)) - px(2)), th = whole(z) || p->w * most_h <= p->h * most_w ? most_h : max(1, most_w * p->h / p->w), tw = max(1, th * p->w / max(1, p->h));
                     G::Bitmap pic(p->w, p->h, p->w * 4, PixelFormat32bppARGB, reinterpret_cast<BYTE*>(p->px.data()));
                     G::ColorMatrix faint = {{{1, 0, 0, 0, 0}, {0, 1, 0, 0, 0}, {0, 0, 1, 0, 0}, {0, 0, 0, first ? 1.0f : 0.35f, 0}, {0, 0, 0, 0, 1}}};
                     G::ImageAttributes a;
                     a.SetColorMatrix(&faint);
-                    g.SetInterpolationMode(G::InterpolationModeHighQualityBilinear);
+                    g.SetInterpolationMode(th >= p->h ? G::InterpolationModeNearestNeighbor : G::InterpolationModeHighQualityBilinear);
+                    g.SetPixelOffsetMode(G::PixelOffsetModeHalf);
                     G::GraphicsState keep_ = g.Save();
                     g.IntersectClip(G::Rect(r.left, r.top, r.right - r.left, r.bottom - r.top));
                     const int room = min(u, int(r.right - r.left)), tx = r.left + (room - tw) / 2;
-                    g.DrawImage(&pic, G::Rect(tx, r.top + px(1), tw, th), 0, 0, p->w, p->h, G::UnitPixel, &a);
+                    g.DrawImage(&pic, G::Rect(tx, r.top + px(1) + (most_h - th) / 2, tw, th), 0, 0, p->w, p->h, G::UnitPixel, &a);
                     g.Restore(keep_);
                 }
                 const uint32_t bar = on ? host.look(theme::ACCENT) : mix(back(), ink(), first ? 0.16 : 0.07);
@@ -664,12 +747,13 @@ private:
         int x = m;
         for (int i = 0; i < film::WAYS; ++i) x = tag(g, x, y, WAY_ICONS[i], WAY_NAMES[i], [this, i] { move_.way = i; fresh_frames(); }, move_.way == i);
         y += px(36); x = m;
-        const bool rooted = move_.way != film::SHAKE;
-        text(g, move_.way == film::FLOAT ? L"从" : L"固定", {x, y, x + px(34), y + px(26)}, px(12), rooted ? soft() : mix(back(), ink(), 0.35), 0); x += px(34);
+        const bool rooted = film::rooted(move_.way), much = move_.way != film::TURNING;
+        text(g, move_.way == film::FLOAT || move_.way == film::BOUNCE ? L"从" : L"固定", {x, y, x + px(34), y + px(26)}, px(12), rooted ? soft() : mix(back(), ink(), 0.35), 0); x += px(34);
         for (int i = 0; i < film::SIDES; ++i) x = row(g, x, y, SIDE_NAMES[i], [this, i] { move_.side = i; fresh_frames(); }, rooted && move_.side == i, rooted);
         x += px(12);
         much_ = {x, y - px(5), x + px(130), y + px(27)}; x += px(146);
-        slider(g, much_, L"幅度", std::to_wstring(int(move_.much * 100 + 0.5f)), move_.much);
+        slider(g, much_, L"幅度", much ? std::to_wstring(int(move_.much * 100 + 0.5f)) : L"一整圈", much ? move_.much : 1.0f);
+        if (!much) much_ = {};
         count_ = {x, y - px(5), x + px(130), y + px(27)}; x += px(146);
         slider(g, count_, L"张数", std::to_wstring(count), float(count - 4) / 20);
         const int w = px(76);
@@ -689,6 +773,7 @@ private:
         else p = kept_picture(key_of({now.rest, 5}));
         if (p) last_picture = p;
         if (last_picture && now.open) picture(g, *last_picture);
+        else text(g, now.open ? L"正在读画布 ..." : L"先在 SAI2 里新建或打开一张画布", screen, px(13), soft());
 
         const bool ready = moving || any();
         int x = m;
@@ -705,12 +790,12 @@ private:
         const int n = moving ? count : length;
         int right = b.w - m;
         if (!moving) {
-            const int after = right - px(32), before = after - px(38);
+            const int after = right - px(40), before = after - px(46);
             const bool on = settings->film_onion;
-            button(g, {after, bar, right, bar + px(26)}, std::to_wstring(settings->film_after).c_str(), [] { settings->film_after = (settings->film_after + 1) % 4; }, false, on);
-            button(g, {before, bar, before + px(32), bar + px(26)}, std::to_wstring(settings->film_before).c_str(), [] { settings->film_before = (settings->film_before + 1) % 4; }, false, on);
+            button(g, {after, bar, right, bar + px(26)}, (L"后 " + std::to_wstring(settings->film_after)).c_str(), [] { settings->film_after = (settings->film_after + 1) % 4; }, false, on);
+            button(g, {before, bar, before + px(40), bar + px(26)}, (L"前 " + std::to_wstring(settings->film_before)).c_str(), [] { settings->film_before = (settings->film_before + 1) % 4; }, false, on);
             G::SolidBrush red(G::Color(on ? 255 : 90, 190, 60, 66)), blue(G::Color(on ? 255 : 90, 60, 96, 196));
-            g.FillRectangle(&red, before + px(4), bar + px(22), px(24), px(2)); g.FillRectangle(&blue, after + px(4), bar + px(22), px(24), px(2));
+            g.FillRectangle(&red, before + px(4), bar + px(22), px(32), px(2)); g.FillRectangle(&blue, after + px(4), bar + px(22), px(32), px(2));
             const int onion = before - px(6) - px(80);
             labeled(g, {onion, bar, onion + px(80), bar + px(26)}, icon::ONION, L"洋葱皮", [] { settings->film_onion = !settings->film_onion; }, on);
             const int alone = onion - px(6) - px(92);
@@ -718,7 +803,7 @@ private:
             right = alone - px(6);
         }
         wchar_t time[64];
-        if (n) swprintf(time, 64, L"%d / %d　%.1f 秒", tick_ + 1, n, double(n) / fps()); else time[0] = 0;
+        if (n) swprintf(time, 64, L"%d / %d　%.1f 秒", tick_ + 1, n, double(n) / fps()); else wcscpy(time, now.open && !moving && now.tracks.empty() ? L"点「新建动画」开始" : L"");
         text(g, said.empty() ? time : said, {x, bar, right, bar + px(26)}, px(12), said.empty() ? soft() : ink(), 0);
 
         if (moving) { motion(g, m, b.h - low + px(4), b.w - m); return; }
@@ -745,7 +830,7 @@ private:
     }
 #ifdef PLUGIN_DEV
 public:
-    std::wstring test_write(const std::wstring& kind, const std::wstring& path, int longest, bool white, int rounds) { write(kind, path, longest, white, rounds); return said; }
+    std::wstring test_write(const std::wstring& kind, const std::wstring& path, int longest, bool white, int rounds, int how) { write(kind, path, longest, white, rounds, how); return said; }
 #endif
 };
 Flip& flip() { static Flip w; return w; }
@@ -753,5 +838,5 @@ Flip& flip() { static Flip w; return w; }
 win::Window& extras::flipbook() { return flip(); }
 void extras::before_unload() { flip().drop_sheet(); }
 #ifdef PLUGIN_DEV
-std::wstring extras::flip_write(const std::wstring& kind, const std::wstring& path, int longest, bool white, int rounds) { return flip().test_write(kind, path, longest, white, rounds); }
+std::wstring extras::flip_write(const std::wstring& kind, const std::wstring& path, int longest, bool white, int rounds, int how) { return flip().test_write(kind, path, longest, white, rounds, how); }
 #endif

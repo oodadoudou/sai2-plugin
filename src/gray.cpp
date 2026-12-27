@@ -158,8 +158,8 @@ LRESULT CALLBACK small_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             g.SetTextRenderingHint(G::TextRenderingHintClearTypeGridFit);
             g.Clear(argb(host.look(theme::PANEL)));
             const double size = 12.0 * window_dpi(h) / 96;
-            tab(g, L"明度", tab_rect(h, 0), size, settings->gray_how == 0);
-            tab(g, L"亮度", tab_rect(h, 1), size, settings->gray_how == 1);
+            tab(g, L"人眼明暗", tab_rect(h, 0), size, settings->gray_how == 0);
+            tab(g, L"黑白照片", tab_rect(h, 1), size, settings->gray_how == 1);
             const RECT body{0, strip(h), r.right, r.bottom};
             const RECT at = picture();
             if (shown.px) BitBlt(b.dc, at.left, at.top, shown.w, shown.h, shown.dc, 0, 0, SRCCOPY);

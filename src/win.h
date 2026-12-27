@@ -34,6 +34,7 @@ protected:
     int row(G::Graphics& g, int x, int y, const wchar_t* text, std::function<void()> go, bool on = false, bool can = true);
     void button(G::Graphics& g, const RECT& r, icon::Id id, const wchar_t* name, std::function<void()> go, bool on = false, bool can = true);
     int row(G::Graphics& g, int x, int y, icon::Id id, const wchar_t* name, std::function<void()> go, bool on = false, bool can = true);
+    int named(G::Graphics& g, int x, int y, icon::Id id, const wchar_t* name, std::function<void()> go, bool on = false, bool can = true);
     void labeled(G::Graphics& g, const RECT& r, icon::Id id, const wchar_t* name, std::function<void()> go, bool on = false, bool can = true);
     int help(G::Graphics& g, int x, int y, const wchar_t* words);
     uint32_t back() const { return tools::host.look(theme::PANEL); }

@@ -1,6 +1,7 @@
 #pragma once
 #include <windows.h>
 #include <stdint.h>
+#include <functional>
 #include <string>
 #include <vector>
 #include "core/film.h"
@@ -32,4 +33,10 @@ bool remove(uint32_t id);
 bool move(uint32_t id, uint32_t beside, bool above);
 bool rename(uint32_t id, const std::wstring& name);
 bool animate(uint32_t id, const film::Move& move, int count);
+bool spread(const wchar_t* step, const std::wstring& name, int count, const std::function<bool(int, std::vector<uint16_t>*)>& make);
+std::vector<uint32_t> named(const std::wstring& part);
+std::vector<uint32_t> hide(const std::vector<uint32_t>& ids);
+void unhide(const std::vector<uint32_t>& ids);
+void veil(const std::vector<uint32_t>& ids);
+void lift();
 }  // namespace cels

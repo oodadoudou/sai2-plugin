@@ -14,7 +14,7 @@ constexpr int MOST = 32;
 
 class Palette : public win::Window {
 public:
-    Palette() : Window(L"Sai2PluginPalette", L"色卡", ToolSettings::PALETTE, 400, 460, 340, 300) {}
+    Palette() : Window(L"Sai2PluginPalette", L"色卡", ToolSettings::PALETTE, 490, 460, 480, 300) {}
 private:
     std::vector<palette::Swatch> now;
     win::Picture source;
@@ -117,15 +117,15 @@ private:
     void paint(G::Graphics& g, Buffer& b) override {
         const int m = px(10);
         int y = m, x = m;
-        x = row(g, x, y, icon::PICKER, L"从画布取", [this] { from_canvas(); });
-        x = row(g, x, y, icon::IMAGE, L"从图片取", [this] { std::wstring p; if (form::file(self, false, L"选一张图片", win::PICTURES, L"png", &p)) from_file(p); });
-        x = row(g, x, y, icon::PASTE, L"粘贴图片", [this] { win::Picture p; if (win::paste(self, 700, &p)) { source = std::move(p); from = L"来自剪贴板"; said.clear(); work_out(); } else said = L"剪贴板里没有图片。"; });
+        x = named(g, x, y, icon::PICKER, L"从画布", [this] { from_canvas(); });
+        x = named(g, x, y, icon::IMAGE, L"从图片", [this] { std::wstring p; if (form::file(self, false, L"选一张图片", win::PICTURES, L"png", &p)) from_file(p); });
+        x = named(g, x, y, icon::PASTE, L"粘贴", [this] { win::Picture p; if (win::paste(self, 700, &p)) { source = std::move(p); from = L"来自剪贴板"; said.clear(); work_out(); } else said = L"剪贴板里没有图片。"; });
         x += px(8);
         x = row(g, x, y, icon::MINUS, L"少取几个", [this] { want = max(2, want - 1); work_out(); }, false, !source.px.empty() && want > 2);
         text(g, std::to_wstring(source.px.empty() ? int(now.size()) : want), {x - px(4), y, x + px(26), y + px(26)}, px(13), ink());
         x += px(28);
         x = row(g, x, y, icon::PLUS, L"多取几个", [this] { want = min(MOST, want + 1); work_out(); }, false, !source.px.empty() && want < MOST);
-        x = row(g, x + px(8), y, icon::INK, L"加入前景色", [this] { if (now.size() < MOST) now.push_back({host.color(), 0}); });
+        x = named(g, x + px(8), y, icon::INK, L"加前景色", [this] { if (now.size() < MOST) now.push_back({host.color(), 0}); });
         y += px(34);
         const RECT area = {m, y, b.w - m, b.h - px(72)};
         cells.clear();
@@ -153,9 +153,9 @@ private:
         text(g, said.empty() ? from : said, {m, y, b.w - m, y + px(22)}, px(12), soft(), 0);
         y += px(28); x = m;
         const int at = x;
-        x = row(g, x, y, icon::CARDS, L"我的色卡", [this, at, y] { mine({at, y}); });
-        x = row(g, x, y, icon::BLEND, L"做成渐变映射", [this] { to_gradient(); }, false, now.size() > 1);
-        x = row(g, x, y, icon::EXPORT, L"存成图片", [this] { export_picture(); }, false, !now.empty());
+        x = named(g, x, y, icon::CARDS, L"我的色卡", [this, at, y] { mine({at, y}); });
+        x = named(g, x, y, icon::BLEND, L"渐变映射", [this] { to_gradient(); }, false, now.size() > 1);
+        x = named(g, x, y, icon::EXPORT, L"导出图片", [this] { export_picture(); }, false, !now.empty());
         help(g, x, y, L"点色块换前景色，右键有更多");
     }
 };

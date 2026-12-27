@@ -1,4 +1,5 @@
 #include "../src/main.cpp"
+#include <shlobj.h>
 #include <functional>
 #include "tables.inc"
 
@@ -15,6 +16,18 @@ bool open(HWND) { return false; }
 void post(std::function<void()>) {}
 bool run(std::function<void()>, DWORD) { return false; }
 void close() {}
+}
+
+namespace win {
+bool canvas(int longest, Picture* out, std::wstring* name, int* full_w, int* full_h) {
+    wchar_t art[1024];
+    Picture whole;
+    if (!GetEnvironmentVariableW(L"ART", art, 1024) || !load(art, 1 << 14, &whole)) return false;
+    if (full_w) *full_w = whole.w;
+    if (full_h) *full_h = whole.h;
+    if (name) *name = L"art";
+    return load(art, longest, out);
+}
 }
 
 namespace {
@@ -70,6 +83,34 @@ void window_shot(const std::wstring& name, const wchar_t* cls, const std::functi
     if (HWND h = of_class(cls)) picture(h, name);
     toggle();
     pump(50);
+}
+void art_shots(const std::wstring& tag) {
+    wchar_t art[1024];
+    GetEnvironmentVariableW(L"ART", art, 1024);
+    struct { win::Window& (*w)(); const wchar_t *cls, *name; bool give; int w_, h_; } const LIST[] = {{extras::refs, L"Sai2PluginRefs", L"参考图", true, 560, 620}, {extras::palette, L"Sai2PluginPalette", L"色卡", true, 0, 0}, {extras::slice, L"Sai2PluginSlice", L"切图", false, 0, 0}, {extras::cards, L"Sai2PluginCards", L"展示图", false, 0, 0}, {extras::wall, L"Sai2PluginWall", L"一览", false, 1500, 1010}, {extras::goods, L"Sai2PluginGoods", L"周边", false, 0, 0}};
+    for (const auto& i : LIST) {
+        i.w().toggle();
+        pump(SETTLE);
+        HWND h = of_class(i.cls);
+        if (!h) continue;
+        if (i.w_) SetWindowPos(h, nullptr, 0, 0, i.w_, i.h_, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        if (i.give) {
+            const size_t size = sizeof(DROPFILES) + (wcslen(art) + 2) * sizeof(wchar_t);
+            HGLOBAL g = GlobalAlloc(GHND, size);
+            auto* d = static_cast<DROPFILES*>(GlobalLock(g));
+            d->pFiles = sizeof(DROPFILES); d->fWide = TRUE;
+            memcpy(d + 1, art, wcslen(art) * sizeof(wchar_t));
+            GlobalUnlock(g);
+            SendMessageW(h, WM_DROPFILES, WPARAM(g), 0);
+        }
+        pump(3000);
+        RECT r;
+        GetClientRect(h, &r);
+        tools::Buffer b;
+        if (b.size(r.right, r.bottom)) { PrintWindow(h, b.dc, PW_CLIENTONLY); GdiFlush(); win::save_png(folder + L"\\" + tag + i.name + L".png", b.px, b.w, b.h, false); }
+        i.w().toggle();
+        pump(50);
+    }
 }
 int picked(std::vector<std::pair<UINT, WPARAM>> sent, POINT click = {-1, -1}) {
     const board::Parts parts{{board::Part::LIST, L"", {{11, icon::PLUS, L"一", false, false}, {12, icon::MINUS, L"二"}, {13, icon::CHECK, L"三"}}}};
@@ -193,7 +234,7 @@ void all(const std::wstring& tag) {
     board_shot(tag + L"颜色", color_board);
     board_shot(tag + L"成品", output_board);
     pump(100);
-    struct { win::Window& (*w)(); const wchar_t *cls, *name; } const LIST[] = {{extras::refs, L"Sai2PluginRefs", L"参考图"}, {extras::palette, L"Sai2PluginPalette", L"色卡"}, {extras::wall, L"Sai2PluginWall", L"一览"}, {extras::slice, L"Sai2PluginSlice", L"切图"}, {extras::mock, L"Sai2PluginMock", L"打样"}, {extras::cards, L"Sai2PluginCards", L"展示图"}, {extras::flipbook, L"Sai2PluginFlip", L"动画"}, {extras::sculpt, L"Sai2PluginSculpt", L"3D"}};
+    struct { win::Window& (*w)(); const wchar_t *cls, *name; } const LIST[] = {{extras::refs, L"Sai2PluginRefs", L"参考图"}, {extras::palette, L"Sai2PluginPalette", L"色卡"}, {extras::wall, L"Sai2PluginWall", L"一览"}, {extras::slice, L"Sai2PluginSlice", L"切图"}, {extras::goods, L"Sai2PluginGoods", L"周边"}, {extras::cards, L"Sai2PluginCards", L"展示图"}, {extras::flipbook, L"Sai2PluginFlip", L"动画"}, {extras::sculpt, L"Sai2PluginSculpt", L"3D"}};
     for (const auto& i : LIST) window_shot(tag + i.name, i.cls, [&] { i.w().toggle(); });
     window_shot(tag + L"动作", L"Sai2PluginActions", actions_ui::toggle);
     window_shot(tag + L"缩时", L"Sai2PluginReels", timelapse_ui::toggle);
@@ -205,7 +246,7 @@ int WINAPI wWinMain(HINSTANCE i, HINSTANCE, LPWSTR line, int) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     folder = line;
     if (folder.rfind(L"go ", 0)) {
-        const DWORD MOST = 30000;
+        const DWORD MOST = 60000;
         HDESK desk = CreateDesktopW(DESK, nullptr, nullptr, 0, GENERIC_ALL, nullptr);
         if (!desk) return 2;
         wchar_t me[1024];
@@ -248,6 +289,7 @@ int WINAPI wWinMain(HINSTANCE i, HINSTANCE, LPWSTR line, int) {
     sai::base = uintptr_t(blank);
     dark = folder[0] == L'd';
     folder = folder.substr(1);
+    if (GetEnvironmentVariableW(L"ART", nullptr, 0)) { art_shots(L"art-"); return 0; }
     all(dark ? L"深-" : L"浅-");
     const int bad = failures();
     return bad ? 100 + bad : 0;

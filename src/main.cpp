@@ -142,7 +142,7 @@ void color_board(HWND from) {
     const auto parts = [] {
         return board::Parts{
             {board::Part::TILES, L"", {{CARDS, icon::CARDS, L"色卡", extras::palette().is_open()}, {GRAY, icon::CONTRAST, L"灰度小窗", tools::gray_open()}, {CANVAS, icon::GRAY_CANVAS, L"灰度画布", tools::overlay_open()}}},
-            {board::Part::TILES, L"", {{HOW, icon::SUN, L"按明度", tool_settings.gray_how == 0}, {HOW + 1, icon::SUN_DIM, L"按亮度", tool_settings.gray_how == 1}}}};
+            {board::Part::TILES, L"", {{HOW, icon::EYE, L"人眼明暗", tool_settings.gray_how == 0}, {HOW + 1, icon::IMAGE, L"黑白照片", tool_settings.gray_how == 1}}}};
     };
     const int c = choose(from, parts(), [&](int id, board::Parts* p) {
         if (id < HOW) return false;
@@ -258,7 +258,7 @@ void paint_board(HWND from) {
 
 void output_board(HWND from) {
     enum { REEL = 1, DIARY, WINDOWS = 10 };
-    static const struct { win::Window& (*window)(); icon::Id icon; const wchar_t* name; } LIST[] = {{extras::flipbook, icon::FILM, L"动画"}, {extras::slice, icon::SLICE, L"切图"}, {extras::cards, icon::TICKET, L"展示图"}, {extras::mock, icon::CUP, L"打样"}};
+    static const struct { win::Window& (*window)(); icon::Id icon; const wchar_t* name; } LIST[] = {{extras::flipbook, icon::FILM, L"动画"}, {extras::slice, icon::SLICE, L"切图"}, {extras::cards, icon::TICKET, L"展示图"}, {extras::goods, icon::CUP, L"周边"}};
     board::Part all;
     int n = 0;
     all.items.push_back({REEL, tool_settings.reel_on ? icon::RECORD : icon::VIDEO, L"缩时", timelapse_ui::open()});
@@ -389,7 +389,7 @@ LRESULT CALLBACK dev_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         const int what = *static_cast<const int*>(c->lpData);
         if (what == 50) { actions_ui::toggle(); return 1; }
         if (what == 48) { brushes_ui::toggle(); return 1; }
-        if (what >= 41000 && what < 41008) { win::Window* const w[] = {&extras::refs(), &extras::palette(), &extras::wall(), &extras::slice(), &extras::mock(), &extras::flipbook(), &extras::cards(), &extras::sculpt()}; w[what - 41000]->toggle(); return 1; }
+        if (what >= 41000 && what < 41008) { win::Window* const w[] = {&extras::refs(), &extras::palette(), &extras::wall(), &extras::slice(), &extras::goods(), &extras::flipbook(), &extras::cards(), &extras::sculpt()}; w[what - 41000]->toggle(); return 1; }
         if (what >= 41020 && what < 41030) { sound::set(what > 41020, what - 41021, 25); return 1; }
         if (what >= 41030 && what < 41034) { PostMessageW(h, WM_APP + 77, WPARAM(what - 41030), 0); return 1; }
         if (what == 49) { timelapse_ui::toggle(); return 1; }       // windows belong to this thread
@@ -398,7 +398,7 @@ LRESULT CALLBACK dev_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     if (c->dwData == 13) {
         const std::wstring name(static_cast<const wchar_t*>(c->lpData), c->cbData / 2);
-        return (name[0] == L'F' ? extras::flipbook() : extras::sculpt()).click(name.substr(1)) ? 1 : 0;
+        return (name[0] == L'F' ? extras::flipbook() : name[0] == L'G' ? extras::goods() : extras::sculpt()).click(name.substr(1)) ? 1 : 0;
     }
     if (c->dwData == 14) {
         const std::wstring all(static_cast<const wchar_t*>(c->lpData), c->cbData / 2);

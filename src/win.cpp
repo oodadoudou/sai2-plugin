@@ -39,6 +39,13 @@ void Window::labeled(G::Graphics& g, const RECT& r, icon::Id id, const wchar_t* 
     icon::draw(g, id, {r.left + px(8), r.top, r.left + px(24), r.bottom}, px(16), color);
     text(g, name, {r.left + px(28), r.top, r.right - px(4), r.bottom}, px(12), color, 0);
 }
+int Window::named(G::Graphics& g, int x, int y, icon::Id id, const wchar_t* name, std::function<void()> go, bool on, bool can) {
+    int units = 0;
+    for (const wchar_t* c = name; *c; ++c) units += *c < 0x2e80 ? 7 : 12;
+    const int w = px(units + 38);
+    labeled(g, {x, y, x + w, y + px(26)}, id, name, std::move(go), on, can);
+    return x + w + px(6);
+}
 int Window::help(G::Graphics& g, int x, int y, const wchar_t* words) {
     const RECT r{x, y, x + px(26), y + px(26)};
     icon::draw(g, icon::HELP, r, px(16), PtInRect(&r, mouse_) ? ink() : soft());

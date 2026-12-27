@@ -55,7 +55,7 @@ public:
     void update(clay::Work& w);                 // takes over what became stale
     // b, g, r, alpha up to 16384, colour multiplied by alpha; without the background. The middle and the scale are
     // those of `part` of a window w x h. Waits.
-    bool picture(const View& v, int w, int h, const RECT& part, int pw, int ph, std::vector<uint16_t>* px);
+    bool picture(const View& v, int w, int h, const RECT& part, int pw, int ph, std::vector<uint16_t>* px, bool keep = false, bool quick = false);
     const wchar_t* card() const { return name; }
     struct Inner;
 
