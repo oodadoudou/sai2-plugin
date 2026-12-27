@@ -35,7 +35,7 @@ if ($Action -eq 'install') {
     Copy-Item -LiteralPath $src $target -Force
     if ((Hash $target) -ne (Hash $src)) { Stop-With '复制后的文件不对，请再运行一次。' }
     Say ''
-    Say '安装完成。打开 SAI2，点菜单那一行右边的「主题配色」。'
+    Say '安装完成。打开 SAI2，点菜单那一行右边的「配色」。'
     Say '如果 SAI2 出问题：按住 Shift 再打开它，插件就完全不加载。'
 } else {
     if (-not (Test-Path -LiteralPath $target)) { Say '这个 SAI2 里没有装本插件。' }
