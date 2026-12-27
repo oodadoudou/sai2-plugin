@@ -129,6 +129,7 @@ std::vector<void*> models(void* doc) {
     return {cur};
 }
 }  // namespace
+bool on_model() { return ready() && !models(sai::at<void*>(sai::host->filters.doc)).empty(); }
 int model_number() {
     if (!ready()) return 0;
     const auto to = models(sai::at<void*>(sai::host->filters.doc));

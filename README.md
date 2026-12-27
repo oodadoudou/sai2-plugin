@@ -23,9 +23,11 @@
 Shape a rough model, turn it to the angle you need and put it on the canvas as a new layer to draw over.
 
 - **Start from a shape** — ball, cube, cylinder, cone, ring, capsule, plate, a realistic head or a manga head, or open a GLB, FBX, OBJ, STL or PLY model.
-- **Sculpt** — build up, inflate, pull out, grab, smooth, flatten, pinch, crease and paint, with pen pressure, left-right symmetry and undo.
-- **Work in parts** — each shape is its own part. Move, turn and scale it with handles on the model; hide, copy, mirror, merge or subtract it.
-- **Draw tubes** — one stroke makes a strand of hair, a tail or an arm. Drag its points later to bend it or change how thick it is.
+- **Sculpt** — build up, inflate, pull out, grab, smooth, flatten, pinch and crease, with pen pressure, left-right symmetry and undo. Go over a spot with 「加密」 to give just that spot more detail.
+- **Colour and print** — paint it, or drag a two-colour fade across a part. Draw an eye on an ordinary layer and 「印花」 (print) puts it on the model from where you look, as sharp as you drew it. Drag, scale, turn, swap or delete it at any time.
+- **Work in parts** — each shape is its own part with its own name. Move, turn and scale it with handles on the model; hide, copy, mirror, merge or subtract it. 「只动选中」 keeps the brushes on the part you picked.
+- **Draw tubes** — one stroke makes a strand of hair, a tail or an arm. Drag its points later to bend it or change how thick it is. 「发片」 makes flat locks of hair with a pointed tip.
+- **Reshape by outline** — draw the edge you want and 「轮廓」 pulls the model to it.
 - **Mask** — cover what must stay still, then turn the rest around the edge of the mask to pose an arm or a neck. A masked area can also become clothing with its own thickness.
 - **Turn and cut** — draw half an outline to get a vase or a hat; draw a loop to cut a piece off, or a line to cut it in two.
 - **Even it out** — one button lays the surface anew after big changes, as fine as you set it.

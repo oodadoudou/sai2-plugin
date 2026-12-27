@@ -37,6 +37,7 @@ protected:
     int named(G::Graphics& g, int x, int y, icon::Id id, const wchar_t* name, std::function<void()> go, bool on = false, bool can = true);
     void labeled(G::Graphics& g, const RECT& r, icon::Id id, const wchar_t* name, std::function<void()> go, bool on = false, bool can = true);
     int help(G::Graphics& g, int x, int y, const wchar_t* words);
+    void known_as(const wchar_t* name) { if (!buttons_.empty()) buttons_.back().label = name; }
     uint32_t back() const { return tools::host.look(theme::PANEL); }
     uint32_t ink() const { return tools::host.look(theme::TEXT); }
     uint32_t soft() const { return tools::mix(back(), ink(), 0.62); }

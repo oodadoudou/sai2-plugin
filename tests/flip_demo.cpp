@@ -106,6 +106,7 @@ void look(uint64_t known, Sheet* o) {
 bool show(const std::vector<uint32_t>& ids, bool all) { for (Page& p : pages) p.on = all || std::count(ids.begin(), ids.end(), p.cel.id); return true; }
 bool go(uint32_t id, const std::wstring&) { chosen = id; return true; }
 bool picture(const std::vector<uint32_t>& ids, int longest, win::Picture* o) { *o = draw(ids, !bare); shrink(o, longest); return true; }
+bool drawn(win::Picture*) { return false; }
 bool alone(uint32_t id, int longest, win::Picture* o) { *o = draw({id}, false); shrink(o, longest); return true; }
 bool parts(uint32_t id, const std::vector<uint32_t>&, int longest, Parts* o) {
     win::Picture under = draw({}, true), own = draw({id}, false);

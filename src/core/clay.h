@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -24,12 +25,36 @@ constexpr size_t MOST = 4000000;                // triangles
 
 struct Hit { float t = 0; V at, normal; uint32_t color = 0; int part = 0; };
 
-struct Node { V at; float r = 0.05f; };
+struct Node { V at; float r = 0.05f; V up; float flat = 1; };
+struct Matrix;
+struct Picture { int w = 0, h = 0; std::vector<uint32_t> px; };
+constexpr size_t PRINTS = 16;
+struct Print {
+    float m[12] = {};
+    V eye;
+    float near_ = 0, far_ = 1e9f;
+    float crop[4] = {};
+    int pair = 0;
+    std::shared_ptr<const Picture> of;
+    static Print project(V eye, V right, V up, V ahead, float cx, float cy, float hx, float hy, float angle);
+    bool put(V p, float* u, float* v, float* w) const;
+    V way(float u, float v) const;
+    bool flipped() const;
+    void slide(float du, float dv);
+    void grow(float k);
+    void turn(float angle);
+    void frame(float x, float y, float w, float h);
+    Print through(const Matrix& x) const;
+    uint32_t over(V p, V n, uint32_t color) const;
+};
 struct Part {
     uint32_t points = 0, corners = 0;
     bool shown = true;
     int kind = 0;
     std::vector<Node> nodes;
+    std::string name;
+    std::vector<Print> prints;
+    void like(const Part& o) { shown = o.shown; kind = o.kind; name = o.name; prints = o.prints; }
 };
 struct Piece {
     Part part;
@@ -66,7 +91,7 @@ struct Mesh {
     void normal(uint32_t i);
     void group_points(size_t g);
     void group_faces(size_t g);
-    bool hit(V from, V way, Hit* out, int only = -1) const;    // the first triangle that shows its outside
+    bool hit(V from, V way, Hit* out, int only = -1, int but = -1) const;    // the first triangle that shows its outside
     Box all() const;
     Box box(int part) const;
     void range(int part, uint32_t* p0, uint32_t* p1, uint32_t* t0 = nullptr, uint32_t* t1 = nullptr) const;
@@ -74,6 +99,7 @@ struct Mesh {
     void splice(int at, int count, const std::vector<Piece>& in);
     Mesh only(const std::vector<int>& which) const;
     float edge(int part) const;
+    void fit(int part, Print* p, int n = 24) const;
     size_t bytes() const { return p.size() * 32 + tri.size() * 8; }
 };
 
@@ -83,6 +109,7 @@ struct Brush {
     int tool = HEAP;
     float radius = 0.2f, strength = 0.5f;       // strength 0..1, pen pressure already in it
     bool invert = false, mirror = true;         // mirror: the other side of x = 0 as well
+    bool alone = false;
     uint32_t color = 0;
     V by;
 };
@@ -109,7 +136,13 @@ public:
     bool covered() const;
     void splice(int at, int count, std::vector<Piece>&& in, int then, bool with = false);
     void show(int part, bool on);
+    std::vector<uint8_t> near_to(const std::vector<V>& at, float reach, int part) const;
+    void bend(const std::vector<V>& at, const std::vector<V>& by, float reach, bool mirror);
+    void join();
     void fill(uint32_t color);                  // all of it one colour, one step
+    void grade(V a, V b, uint32_t from, uint32_t to, bool clear, bool mirror);
+    void begin_prints();
+    void name(int part, const std::string& name);
     void replace(Mesh&& other);                 // one step too
     void start(Mesh&& other);                   // nothing to take back
     bool undo();
@@ -130,6 +163,8 @@ private:
         std::vector<V> p;
         std::vector<uint32_t> color;
         std::vector<std::pair<int, std::vector<Node>>> nodes;
+        std::vector<std::pair<int, std::vector<Print>>> prints;
+        std::vector<std::pair<int, std::string>> names;
         size_t bytes() const { size_t n = id.size() * 20; for (const Piece& o : old) n += o.bytes(); return n; }
     };
     std::deque<Step> done, undone;
@@ -141,6 +176,8 @@ private:
     int other_ = 0;
     bool bent = false, rigid = false;
     Motion last_;
+    std::vector<uint8_t> along;
+    void carry(const Motion& x);
     std::vector<Held> held;
     struct Move { uint32_t id; V by; };
     std::vector<Move> moves;
@@ -161,6 +198,7 @@ enum Join { TOGETHER, MINUS, COMMON };
 Why combine(const Mesh& a, const Mesh& b, int how, float cell, Mesh* out);
 Why cut(const Mesh& a, float cell, const std::function<float(V)>& away, Mesh* out);
 float cell_of(const Mesh& m);
+void fuse(Mesh* m, const Mesh& from, float reach);
 bool refine(Piece* piece, float longest, const std::vector<uint8_t>* where = nullptr);
 std::vector<Piece> loose(const Piece& piece);
 bool shell(const Piece& piece, float thick, Piece* out);
@@ -169,7 +207,7 @@ Piece lathe(const std::vector<Node>& profile);
 Piece moved(const Piece& piece, const Matrix& x);
 int close_holes(Mesh* m);                       // how many were closed; before settle()
 
-enum Shape { BALL, CUBE, ROLLER, HEAD, COMIC, CONE, RING, PILL, PLATE, SHAPES, TUBE = 16, LATHE, SHELL, MODEL };
+enum Shape { BALL, CUBE, ROLLER, HEAD, COMIC, CONE, RING, PILL, PLATE, SHAPES, TUBE = 16, LATHE, SHELL, MODEL, LOCK = 23 };
 void make(int shape, int detail, Mesh* out);
 
 // ---- files

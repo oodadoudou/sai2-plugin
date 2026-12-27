@@ -1,4 +1,5 @@
 // The sculpting core: shapes are closed, brushes do what they say, undo is exact, the grid keeps shape and colour, files come back.
+#include <tuple>
 #include <stdio.h>
 #include <string.h>
 #include <chrono>
@@ -427,6 +428,158 @@ int main() {
         for (const std::string& s : {head, bytes}) CHECK(read_model(s, &m, &holes) == READ && closed(m) && m.tri.size() == 36 && m.color[0] == 0x0a141e && near_v(m.all().hi, {1, 0.5f, 0.25f}));
         for (size_t i = 0; i < bytes.size(); i += 3) { read_model(bytes.substr(0, i), &m, nullptr); std::string h = bytes; h[i] = char(h[i] ^ 0x41); read_model(h, &m, nullptr); }
         CHECK(read_model("hello", &m, nullptr) == STRANGE && read_model("", &m, nullptr) == STRANGE && read_model(write_obj(box_), &m, nullptr) == READ);
+    }
+    {
+        Mesh ball; make(BALL, 60, &ball);
+        Work w; { Mesh c = ball; w.start(std::move(c)); }
+        std::vector<V> at, by;
+        for (int i = -20; i <= 20; ++i) { const float a = float(i) * 0.04f; at.push_back({0.9f * cosf(a), 0.9f * sinf(a), 0}); by.push_back({0.2f, 0, 0}); }
+        w.begin(); w.bend(at, by, 0.5f, true); w.end();
+        CHECK(sound(w.m) && closed(w.m) && fabsf(w.m.all().hi.x - 1.1f) < 0.03f && fabsf(w.m.all().lo.x + 1.1f) < 0.03f && fabsf(w.m.all().hi.y - ball.all().hi.y) < 0.02f);
+        CHECK(w.undo() && !w.can_undo() && !memcmp(w.m.p.data(), ball.p.data(), ball.p.size() * 12));
+        w.begin(); w.bend(at, by, 0.5f, false); w.end();
+        CHECK(fabsf(w.m.all().hi.x - 1.1f) < 0.03f && fabsf(w.m.all().lo.x - ball.all().lo.x) < 1e-4f);
+        w.undo();
+        w.bend(at, by, 0.5f, true); CHECK(!w.can_undo() && !memcmp(w.m.p.data(), ball.p.data(), ball.p.size() * 12));
+        w.begin(); w.bend({}, {}, 0.5f, true); w.end(); CHECK(!w.can_undo());
+
+        const std::vector<uint8_t> on = w.near_to({{1, 0, 0}}, 0.3f, 0);
+        size_t in = 0; bool right = on.size() == w.m.p.size();
+        for (size_t i = 0; right && i < on.size(); ++i) { const float d = length(w.m.p[i] - V{1, 0, 0}); in += on[i]; if (on[i] ? d > 0.301f : d < 0.299f) right = false; }
+        CHECK(right && in > 5 && w.near_to({{1, 0, 0}}, 0.3f, 5).empty());
+
+        w.splice(1, 0, {tube({{{2, 0, 0}, 0.1f}, {{2, 1, 0}, 0.1f}})}, 0);
+        w.fill(0x112233); w.join();
+        CHECK(w.undo() && w.m.parts.size() == 1 && !w.can_undo() && w.redo() && w.m.parts.size() == 2 && w.m.color[0] == 0x112233 && !w.can_redo());
+
+        std::vector<Node> n{{{0, 1, 0}, 0.2f, {0, 0, 1}, 0.4f}, {{0, 0, 0}, 0.2f, {0, 0, 1}, 0.4f}, {{0, -1, 0}, 0.02f, {0, 0, 1}, 0.4f}};
+        const Piece lock = tube(n);
+        Mesh one_; one_.splice(0, 0, {lock});
+        const Box b = one_.all();
+        CHECK(closed(one_) && volume(one_) > 0 && b.hi.x - b.lo.x > 0.35f && b.hi.z - b.lo.z < 0.25f);
+        for (int e = 1; e < 5; ++e) { float r = 0; for (const V& v : one_.p) if (fabsf(v.y + float(e) * 0.2f) < 0.06f) r = std::max(r, fabsf(v.x)); CHECK(r < 0.215f); }
+        const Matrix turn{{0, 0, 1, 0, 1, 0, -1, 0, 0}, {0, 0, 0}};
+        const Piece t = moved(lock, turn), again = tube(t.part.nodes);
+        CHECK(fabsf(t.part.nodes[0].up.x) > 0.99f && again.p.size() == t.p.size());
+        { float worst = 0; for (size_t i = 0; i < t.p.size(); ++i) { float best = 9; for (const V& v : again.p) best = std::min(best, length(t.p[i] - v)); worst = std::max(worst, best); } if (worst >= 1e-3f) printf("turned lock: %.4f\n", worst); CHECK(worst < 1e-3f); }
+
+        const std::string d = save(one_, Look());
+        Mesh back; CHECK(load(d, &back, nullptr) && back.parts[0].nodes.size() == 3 && back.parts[0].nodes[1].flat == 0.4f && back.parts[0].nodes[1].up.z == 1 && back.tri == one_.tri);
+        for (size_t i = 0; i < d.size(); i += 101) CHECK(!load(d.substr(0, i), &back, nullptr));
+        std::string o = d.substr(0, 8 + sizeof(Look) + 12 + 20); o[6] = '2';
+        for (const Node& k : n) { raw(&o, &k.at, 12); raw(&o, &k.r, 4); }
+        o += d.substr(8 + sizeof(Look) + 12 + 20 + n.size() * sizeof(Node));
+        CHECK(load(o, &back, nullptr) && back.parts[0].nodes[1].flat == 1 && back.parts[0].nodes[1].r == 0.2f && back.parts[0].nodes[2].at.y == -1 && back.tri == one_.tri);
+
+        Mesh two = ball; { Piece p = lock; p.part.kind = LOCK; for (V& v : p.p) v = v + V{0, 0, 2}; two.splice(1, 0, {p}); } two.index();
+        Hit h;
+        CHECK(two.hit({0, 0, 9}, {0, 0, -1}, &h) && h.part == 1);
+        CHECK(two.hit({0, 0, 9}, {0, 0, -1}, &h, -1, LOCK) && h.part == 0 && fabsf(h.at.z - 0.9f) < 0.02f);
+
+        Mesh fine_; CHECK(remesh(ball, 90, &fine_) == FINE && closed(fine_) && fabs(volume(fine_) / volume(ball) - 1) < 0.01);
+        { float worst = 0; for (const V& v : fine_.p) worst = std::max(worst, fabsf(length(v) - 0.9f)); CHECK(worst < 0.012f); }
+        Mesh half; CHECK(cut(ball, 0.03f, [](V p) { return p.x; }, &half) == FINE && closed(half) && fabs(volume(half) / volume(ball) - 0.5) < 0.02);
+        { float worst = 0; int seen_ = 0; for (const V& v : half.p) if (v.y * v.y + v.z * v.z < 0.6f && v.x > -0.1f) { worst = std::max(worst, fabsf(v.x)); ++seen_; } CHECK(seen_ > 100 && worst < 0.02f); }
+
+        Work c; { Mesh m = ball; c.start(std::move(m)); }
+        c.splice(1, 0, {ball.piece(0)}, 1);
+        CHECK(c.twin(0) == -1 && c.twin(1) == -1);
+        { Piece l = lock, r = lock; for (V& v : l.p) v = v + V{-2, 0, 0}; for (V& v : r.p) v = v + V{2, 0, 0}; c.splice(2, 0, {l, r}, 2); CHECK(c.twin(2) == 3 && c.twin(3) == 2); }
+    }
+    {
+        Mesh ball; make(BALL, 80, &ball);
+        const V eye{0, 0, 4};
+        auto art = std::make_shared<Picture>();
+        art->w = 8; art->h = 4; art->px.assign(32, 0xffff0000);
+        for (int i = 0; i < 4; ++i) for (int k = 4; k < 8; ++k) art->px[size_t(i * 8 + k)] = 0xff0000ff;
+        Print q = Print::project(eye, {1, 0, 0}, {0, 1, 0}, {0, 0, -1}, 0.05f, 0, 0.05f, 0.025f, 0);
+        q.of = art;
+        float u, v, d;
+        CHECK(q.put({0.2f, 0, 0}, &u, &v, &d) && fabsf(u - 0.5f) < 1e-5f && fabsf(v - 0.5f) < 1e-5f && fabsf(d - 4) < 1e-5f);
+        CHECK(q.put({0.2f, 0.05f, 0}, &u, &v, &d) && fabsf(v - 0.25f) < 1e-4f && !q.put({0, 0, 5}, &u, &v, &d));
+        { const V w = eye + q.way(0.3f, 0.8f) * 3; CHECK(q.put(w, &u, &v, &d) && fabsf(u - 0.3f) < 1e-4f && fabsf(v - 0.8f) < 1e-4f && fabsf(d - 3) < 1e-4f); }
+        ball.fit(0, &q);
+        CHECK(q.near_ > 2.8f && q.near_ < 3.1f && q.far_ > 3.1f && q.far_ < 3.5f);
+        CHECK(q.over({0.1f, 0, 0.89f}, {0.1f, 0, 1}, 0x7f112233) == 0x7fff0000 && q.over({0.2f, 0, 0.88f}, {0.1f, 0, 1}, 0x112233) == 0x0000ff);
+        CHECK(q.over({0.1f, 0, -0.89f}, {0, 0, -1}, 0x112233) == 0x112233 && q.over({0.1f, 0, -0.89f}, {0, 0, 1}, 0x112233) == 0x112233 && q.over({0.6f, 0, 0.7f}, {0, 0, 1}, 0x112233) == 0x112233);
+        { Print t = q; t.slide(0.25f, -0.5f); CHECK(t.put({0.2f, 0, 0}, &u, &v, &d) && fabsf(u - 0.75f) < 1e-4f && fabsf(v) < 1e-4f); }
+        { Print t = q; t.grow(2); CHECK(t.put({0.2f, 0.05f, 0}, &u, &v, &d) && fabsf(v - 0.375f) < 1e-4f && fabsf(u - 0.5f) < 1e-4f); }
+        { Print t = q; t.turn(1.5707963f); CHECK(t.put({0.3f, 0, 0}, &u, &v, &d) && fabsf(u - 0.5f) < 1e-3f && fabsf(fabsf(v - 0.5f) - 0.5f) < 1e-3f); t.turn(-1.5707963f); float worst = 0; for (int i = 0; i < 12; ++i) worst = std::max(worst, fabsf(t.m[i] - q.m[i])); CHECK(worst < 1e-3f); }
+        { Print t = q; t.frame(0.5f, 0, 0.5f, 1); CHECK(t.put({0.2f, 0, 0}, &u, &v, &d) && fabsf(u) < 1e-4f && fabsf(v - 0.5f) < 1e-4f); }
+        const Matrix flip{{-1, 0, 0, 0, 1, 0, 0, 0, 1}, {}}, odd{{0, 0, 2, 0, 1.5f, 0, -1, 0, 0}, {0.3f, -1, 2}};
+        CHECK(!q.flipped() == q.through(flip).flipped());
+        for (const Matrix& x : {flip, odd}) { const Print t = q.through(x); const V p{0.13f, 0.02f, 0.5f}; float a, b, c; q.put(p, &a, &b, &c); CHECK(t.put(x(p), &u, &v, &d) && fabsf(u - a) < 1e-3f && fabsf(v - b) < 1e-3f && fabsf(d - c) < 1e-3f); }
+
+        Work w; { Mesh c = ball; w.start(std::move(c)); }
+        w.begin_prints(); w.end(); CHECK(!w.can_undo());
+        w.begin_prints(); w.m.parts[0].prints.push_back(q); w.end();
+        CHECK(w.can_undo() && w.undo() && w.m.parts[0].prints.empty() && !w.can_undo() && w.redo() && w.m.parts[0].prints.size() == 1);
+        w.name(0, "face"); CHECK(w.m.parts[0].name == "face" && w.undo() && w.m.parts[0].name.empty() && w.redo() && w.m.parts[0].name == "face");
+        w.name(0, "face"); CHECK(w.undo() && w.m.parts[0].name.empty()); w.redo();
+        CHECK(w.pose(nullptr)); { Motion x; x.by = {1, 0, 0}; x.axis = {0, 1, 0}; x.angle = 0.5f; w.pose(x); x.by.x = 2; w.pose(x); w.end();
+            const Matrix k = x.all(); CHECK(w.m.parts[0].prints[0].put(k({0.2f, 0, 0}), &u, &v, &d) && fabsf(u - 0.5f) < 1e-3f && fabsf(v - 0.5f) < 1e-3f); }
+        CHECK(w.undo() && !memcmp(w.m.parts[0].prints[0].m, q.m, sizeof q.m) && w.redo());
+        const std::string file = save(w.m, Look());
+        Mesh back; CHECK(load(file, &back, nullptr) && back.parts[0].name == "face" && back.parts[0].prints.size() == 1 && back.parts[0].prints[0].of->px == art->px && !memcmp(back.parts[0].prints[0].m, w.m.parts[0].prints[0].m, 48) && back.tri == w.m.tri && back.color == w.m.color);
+        for (size_t i = 0; i < file.size(); i += 97) CHECK(!load(file.substr(0, i), &back, nullptr));
+        for (size_t i = 8; i < 800 && i < file.size(); ++i) { std::string o = file; o[i] = char(o[i] ^ 0x81); Mesh x; load(o, &x, nullptr); }
+        CHECK(save(ball, Look())[6] == '3' && file[6] == '4');
+        w.undo();
+        CHECK(write_obj(w.m).find("o face") != std::string::npos && write_obj(w.m).find("1.0000 0.0000 0.0000") != std::string::npos);
+
+        { Mesh c = ball; w.start(std::move(c)); }
+        w.grade({0, 0.9f, 0}, {0, -0.9f, 0}, 0xff0000, 0x0000ff, false, true);
+        auto top = [&](float y) { uint32_t c = 0; float best = 9; for (size_t i = 0; i < w.m.p.size(); ++i) if (fabsf(w.m.p[i].y - y) < best) { best = fabsf(w.m.p[i].y - y); c = w.m.color[i]; } return c; };
+        CHECK((top(0.9f) & 0xffffff) == 0xff0000 && (top(-0.9f) & 0xffffff) == 0x0000ff && abs(int(top(0) >> 16 & 255) - 128) < 8);
+        CHECK(w.undo() && w.m.color == ball.color && !w.can_undo());
+        for (size_t i = 0; i < w.m.p.size(); ++i) if (w.m.p[i].x > 0) w.m.color[i] |= 0xff000000;
+        const std::vector<uint32_t> was = w.m.color;
+        w.grade({0, 0.9f, 0}, {0, 0, 0}, 0xff0000, 0, true, false);
+        { bool kept = true, faded = true; for (size_t i = 0; i < w.m.p.size(); ++i) { if (w.m.p[i].x > 0) kept &= w.m.color[i] == was[i]; else if (w.m.p[i].y < 0) faded &= w.m.color[i] == was[i]; } CHECK(kept && faded && (top(0.9f) & 0xffffff) != 0); }
+        w.undo(); CHECK(w.m.color == was); w.grade({1, 1, 1}, {1, 1, 1}, 0, 0, false, true); CHECK(!w.can_undo());
+        { Mesh c = ball; w.start(std::move(c)); } w.grade({0.3f, 0, 0}, {0.9f, 0, 0}, 0xff0000, 0x00ff00, false, true);
+        { bool even = true; for (size_t i = 0; i < w.m.p.size(); ++i) { const float t = std::min(1.0f, std::max(0.0f, (fabsf(w.m.p[i].x) - 0.3f) / 0.6f)); even &= fabsf(float(w.m.color[i] >> 8 & 255) - 255 * t * t * (3 - 2 * t)) < 2; } CHECK(even); }
+
+        { Mesh c = ball; w.start(std::move(c)); }
+        { Piece p = ball.piece(0); for (V& o : p.p) o = o * 1.02f; w.splice(1, 0, {p}, 1); }
+        for (int tool : {HEAP, SMOOTH, GRAB}) for (int part : {0, 1}) {
+            w.active = part;
+            const Mesh before = w.m;
+            Brush b; b.tool = tool; b.radius = 0.4f; b.strength = 0.8f; b.mirror = true; b.alone = true;
+            const V at{0.5f, 0, part ? 0.77f : 0.74f};
+            w.begin(at, b);
+            if (tool == GRAB) { w.hold(b, at); w.drag({0.2f, 0, 0.3f}); } else for (int i = 0; i < 6; ++i) w.dab(b, at);
+            w.end();
+            uint32_t p0, p1; w.m.range(1 - part, &p0, &p1);
+            CHECK(!memcmp(&w.m.p[p0], &before.p[p0], (p1 - p0) * 12) && memcmp(w.m.p.data(), before.p.data(), before.p.size() * 12));
+            w.undo();
+        }
+    }
+    {
+        Mesh a; make(BALL, 80, &a);
+        Piece p = a.piece(0);
+        for (V& o : p.p) o.x += 1.3f;
+        a.splice(1, 0, {p});
+        Mesh sharp, soft;
+        CHECK(combine(a, Mesh(), TOGETHER, cell_of(a), &sharp) == FINE);
+        soft = sharp;
+        fuse(&soft, a, 0.2f);
+        const auto far_from = [](const Mesh& m) { std::vector<std::tuple<float, float, float>> o; for (const V& v : m.p) if (fabsf(v.x - 0.65f) > 0.75f) o.push_back(std::make_tuple(v.x, v.y, v.z)); std::sort(o.begin(), o.end()); return o; };
+        float waist = 9, was = 9; for (const V& o : soft.p) if (fabsf(o.x - 0.65f) < 0.02f) waist = std::min(waist, hypotf(o.y, o.z)); for (const V& o : sharp.p) if (fabsf(o.x - 0.65f) < 0.02f) was = std::min(was, hypotf(o.y, o.z));
+        printf("fuse: waist %.3f to %.3f, volume %.3f to %.3f\n", was, waist, volume(sharp), volume(soft));
+        CHECK(closed(soft) && sound(soft) && soft.tri.size() == sharp.tri.size() && far_from(soft) == far_from(sharp) && far_from(soft).size() > 1000 && waist > was + 0.02f && volume(soft) > volume(sharp) && volume(soft) < volume(sharp) * 1.1);
+        Mesh same_ = sharp; fuse(&same_, a, 0); CHECK(!memcmp(same_.p.data(), sharp.p.data(), sharp.p.size() * 12));
+
+        Work w; { Mesh c; make(BALL, 80, &c); w.start(std::move(c)); }
+        Piece q = w.m.piece(0);
+        const std::vector<uint8_t> on = w.near_to({{0, 0, 1}}, 0.3f, 0);
+        const size_t before = q.tri.size();
+        CHECK(refine(&q, 0.012f, &on) && q.tri.size() > before);
+        w.splice(0, 1, {q}, 0);
+        float near_ = 0; size_t n = 0, far_n = 0; Mesh c; make(BALL, 80, &c);
+        for (size_t t = 0; t < w.m.tri.size(); t += 3) { const V m_ = w.m.p[w.m.tri[t]]; if (length(m_ - V{0, 0, 1}) < 0.2f) { near_ += length(w.m.p[w.m.tri[t + 1]] - m_); ++n; } far_n += m_.z < 0; }
+        size_t old_n = 0; for (size_t t = 0; t < c.tri.size(); t += 3) old_n += c.p[c.tri[t]].z < 0;
+        CHECK(closed(w.m) && sound(w.m) && near_ / float(n) < 0.0125f && far_n == old_n && w.undo() && w.m.tri == c.tri);
     }
     printf("%d checks, %d failed\n", checks, failed);
     return failed != 0;

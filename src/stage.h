@@ -11,7 +11,7 @@ enum Pass { WHOLE, INK, FLAT, SHADE };
 constexpr float DISTANCE = 4.2f;                // how far the eye is when a whole model fills the picture, for a view of `angle()`
 
 struct Stroke { float x0, y0, x1, y1, wide; uint32_t color; float a; };
-struct Range { uint32_t from, count; int id; };
+struct Range { uint32_t from, count; int id; std::vector<clay::Print> prints; };
 struct View {
     clay::Look look;
     int style = GREY;
@@ -19,7 +19,7 @@ struct View {
     uint32_t line = 0x201c1a;
     int pass = WHOLE;
     bool inked = false, cast = true, veil = true, behind = false;
-    float weight = 1, inner = 0.5f, edge = 0, soft = 0, dark = 0.45f;
+    float weight = 1, inner = 0.5f, edge = 0, soft = 0, dark = 0.45f, mild = 0;
     uint32_t shade = 0x3a3264;
     std::vector<Range> ranges;
     std::vector<Stroke> strokes;

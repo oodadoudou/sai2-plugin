@@ -257,6 +257,30 @@ bool alone(uint32_t id, int longest, win::Picture* out) {
     draw(doc, s, &out->px, nullptr);
     return true;
 }
+bool drawn(win::Picture* out) {
+    lift();
+    if (!can()) return false;
+    void* doc = doc_now();
+    void* layer = in<void*>(doc, 0x230);
+    if (!layer || !alone(id_of(layer), 1 << 14, out)) return false;
+    void* pick = in<uint8_t>(doc, 0x294) ? in<void*>(doc, 0x2e0) : nullptr;
+    void* mask = pick ? in<void*>(pick, 0xf0) : nullptr;
+    if (!mask) return true;
+    const RECT all = in<RECT>(doc, 0x20), m{in<int>(mask, 0x20), in<int>(mask, 0x24), in<int>(mask, 0x28), in<int>(mask, 0x2c)};
+    const double kx = double(all.right - all.left) / out->w, ky = double(all.bottom - all.top) / out->h;
+    auto** state = in<const uint8_t**>(mask, 0);
+    auto** cell = in<const uint64_t**>(mask, 8);
+    for (int y = 0; y < out->h; ++y) for (int x = 0; x < out->w; ++x) {
+        uint32_t& c = out->px[size_t(y) * size_t(out->w) + size_t(x)];
+        if (!c) continue;
+        const int px = all.left + int((x + 0.5) * kx), py = all.top + int((y + 0.5) * ky), tx = px >> 5, ty = py >> 5;
+        uint32_t k = 0;
+        if (tx >= m.left && ty >= m.top && tx < m.right && ty < m.bottom) { const uint8_t s = state[ty][tx]; k = s & 1 ? reinterpret_cast<const uint16_t*>(cell[ty][tx])[(py & 31) * 32 + (px & 31)] : s & 2 ? uint16_t(cell[ty][tx]) : 0; }
+        const uint32_t a = ((c >> 24) * std::min<uint32_t>(k, 0x4000) + 0x2000) >> 14;
+        c = a ? a << 24 | (c & 0xffffff) : 0;
+    }
+    return true;
+}
 bool parts(uint32_t id, const std::vector<uint32_t>& ids, int longest, Parts* out) {
     if (!can()) return false;
     void* doc = doc_now();

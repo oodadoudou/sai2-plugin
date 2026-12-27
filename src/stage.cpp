@@ -60,13 +60,13 @@ cbuffer C : register(b0) {
     float4 frame;
     float4 more;
 };
-cbuffer W : register(b1) { float4 which; };
+cbuffer W : register(b1) { float4 which; float4 print_[80]; };
 struct Vin { float3 p : P; float3 n : N; float4 c : C; };
-struct Mid { float4 at : SV_Position; float3 n : N; float3 e : E; float3 l : L; float4 c : C; };
+struct Mid { float4 at : SV_Position; float3 n : N; float3 e : E; float3 l : L; float4 c : C; float3 o : O; float3 m : M; };
 Mid vs(Vin i) {
     Mid o;
     float4 e = mul(eye, float4(i.p, 1));
-    o.at = mul(clip, e); o.n = mul((float3x3)eye, i.n); o.e = e.xyz; o.c = i.c;
+    o.at = mul(clip, e); o.n = mul((float3x3)eye, i.n); o.e = e.xyz; o.c = i.c; o.o = i.p; o.m = i.n;
     float4 l = mul(lamp, float4(i.p + i.n * 0.006, 1));
     o.l = l.xyz;
     return o;
@@ -75,14 +75,32 @@ float4 vs_lamp(float3 p : P) : SV_Position { return mul(lamp, float4(p, 1)); }
 struct Out { float4 c : SV_Target0; float4 n : SV_Target1; float4 m : SV_Target2; };
 Texture2D shade : register(t0);
 SamplerComparisonState cmp : register(s0);
+Texture2D<float4> pic[16] : register(t8);
+SamplerState crisp : register(s2);
+float4 printed(float4 c, float3 p, float3 n) {
+    const float3 dx = ddx(p), dy = ddy(p);
+    [unroll] for (int i = 0; i < 16; ++i) {
+        [branch] if (i < (int)which.y) {
+            const float4 a = print_[i * 5], b = print_[i * 5 + 1], w = print_[i * 5 + 2], e = print_[i * 5 + 3], f = print_[i * 5 + 4];
+            const float3 q = float3(dot(a, float4(p, 1)), dot(b, float4(p, 1)), dot(w, float4(p, 1)));
+            const float2 uv = q.xy / max(q.z, 1e-5);
+            const float2 gx = (float2(dot(a.xyz, dx), dot(b.xyz, dx)) - uv * dot(w.xyz, dx)) / max(q.z, 1e-5), gy = (float2(dot(a.xyz, dy), dot(b.xyz, dy)) - uv * dot(w.xyz, dy)) / max(q.z, 1e-5);
+            const float2 in_ = saturate(min(uv, 1 - uv) / max(abs(gx) + abs(gy), 1e-6) + 0.5);
+            const float4 s = pic[i].SampleGrad(crisp, uv, gx, gy) * (in_.x * in_.y * smoothstep(0.08, 0.24, dot(n, normalize(e.xyz - p))) * step(e.w, q.z) * step(q.z, f.x) * step(1e-4, q.z));
+            c = c * (1 - s.a) + float4(s.rgb, s.a - dot(s.rgb, float3(0.299, 0.587, 0.114)));
+        }
+    }
+    return c;
+}
 Out ps(Mid i) {
     Out o;
     float3 n = normalize(i.n);
     float2 uv = i.l.xy * float2(0.5, -0.5) + 0.5;
     float lit = 0;
     [unroll] for (int y = -2; y <= 2; ++y) [unroll] for (int x = -2; x <= 2; ++x) lit += shade.SampleCmpLevelZero(cmp, uv + float2(x, y) * (1.6 / 4096), i.l.z - 0.0015);
-    o.c = float4(i.c.rgb, lit / 25);
-    o.m = float4(i.c.a, which.x, 0, 1);
+    const float4 c = printed(float4(i.c.rgb, 0), i.o, normalize(i.m));
+    o.c = float4(c.rgb, lit / 25);
+    o.m = float4(i.c.a, which.x, c.a, 1);
     o.n = float4(n, -i.e.z);
     return o;
 }
@@ -189,15 +207,21 @@ float4 one(int2 p) {
         const float3 base = style == 0 ? float3(0.60, 0.585, 0.565) : lin(c.rgb);
         const float sky = 0.5 + 0.5 * n.y;
         float3 k = base * (key * float3(1.05, 1.00, 0.94) * 0.95 + lerp(float3(0.13, 0.125, 0.13), float3(0.26, 0.28, 0.32), sky));
-        const float rim = pow(1 - saturate(n.z), 3);
+        const float tent = style == 2 ? more.w : 0;
+        if (tent > 0) {
+            const float v = (0.52 + 0.44 * smoothstep(-0.9, 0.9, up) + 0.10 * n.y) * lerp(1, lerp(0.86, 1, c.a), smoothstep(0, 0.45, up));
+            const float3 own_ = base / max(max(base.r, base.g), max(base.b, 0.02));
+            k = lerp(k, base * v * lerp(own_, 1, saturate(v * 1.05)), tent);
+        }
+        const float rim = pow(1 - saturate(n.z), 3) * (1 - tent * 0.6);
         k += rim * 0.10 * float3(0.8, 0.9, 1.0) * (0.4 + 0.6 * sky);
         const float3 h = normalize(l + float3(0, 0, 1));
-        k += pow(saturate(dot(n, h)), 28) * 0.10 * c.a * step(0, up);
+        k += pow(saturate(dot(n, h)), 28) * 0.10 * c.a * step(0, up) * (1 - tent * 0.5);
         if (more.x > 0 && style != 1) k *= lerp(0.35, 1, hollow(p, m));
         o = float4(pow(saturate(k), 1 / 2.2), 1);
         if (style == 1) o = 0;
     }
-    if (m.w > 0 && (only_ == 1 || (only_ == 0 && (style == 1 || cel.w > 0.5)))) { const float e = edge(p, m); o = float4(ink.rgb * e + o.rgb * (1 - e), e + o.a * (1 - e)); }
+    if (m.w > 0 && (only_ == 1 || (only_ == 0 && (style == 1 || cel.w > 0.5)))) { const float e = max(edge(p, m), style == 1 ? smoothstep(0.45, 0.8, mark.Load(int3(p, 0)).b) : 0); o = float4(ink.rgb * e + o.rgb * (1 - e), e + o.a * (1 - e)); }
     if (m.w > 0 && pen.z > 0.5) o = lerp(o, float4(0.10, 0.13, 0.20, 1), mark.Load(int3(p, 0)).r * 0.62);
     if (depth.z > 0.5) {
         float3 b = style == 1 && m.w > 0 ? float3(0.965, 0.96, 0.95) : back.rgb;
@@ -262,7 +286,11 @@ struct Stage::Inner {
     ID3D11ShaderResourceView *shade_r = nullptr, *paint_r = nullptr, *form_r = nullptr, *mark_r = nullptr, *under_r = nullptr;
     ID3D11RenderTargetView *paint_t = nullptr, *form_t = nullptr, *mark_t = nullptr;
     int gw = 0, gh = 0;
-    ID3D11SamplerState *cmp = nullptr, *soft = nullptr;
+    ID3D11SamplerState *cmp = nullptr, *soft = nullptr, *crisp = nullptr;
+    struct Pic { std::shared_ptr<const clay::Picture> of; ID3D11Texture2D* t = nullptr; ID3D11ShaderResourceView* r = nullptr; };
+    std::vector<Pic> pics;
+    ID3D11ShaderResourceView* pic(const std::shared_ptr<const clay::Picture>& p);
+    void drop_pics(bool all);
     ID3D11RasterizerState *solid = nullptr, *both = nullptr;
     ID3D11DepthStencilState *test = nullptr, *none = nullptr;
     ID3D11BlendState* over = nullptr;
@@ -345,7 +373,7 @@ bool Stage::Inner::begin() {
     D3D11_BUFFER_DESC b{};
     b.ByteWidth = sizeof(Consts); b.Usage = D3D11_USAGE_DEFAULT; b.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     ok = ok && SUCCEEDED(dev->CreateBuffer(&b, nullptr, &consts));
-    b.ByteWidth = 16;
+    b.ByteWidth = 16 * 81;
     ok = ok && SUCCEEDED(dev->CreateBuffer(&b, nullptr, &which));
     b.ByteWidth = 24 * UINT(LINES_MOST); b.Usage = D3D11_USAGE_DYNAMIC; b.BindFlags = D3D11_BIND_VERTEX_BUFFER; b.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
     ok = ok && SUCCEEDED(dev->CreateBuffer(&b, nullptr, &lines));
@@ -363,6 +391,8 @@ bool Stage::Inner::begin() {
     ok = ok && SUCCEEDED(dev->CreateSamplerState(&sd, &cmp));
     sd.Filter = D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT; sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP; sd.ComparisonFunc = D3D11_COMPARISON_NEVER;
     ok = ok && SUCCEEDED(dev->CreateSamplerState(&sd, &soft));
+    sd.Filter = D3D11_FILTER_ANISOTROPIC; sd.MaxAnisotropy = 8; sd.MaxLOD = D3D11_FLOAT32_MAX;
+    ok = ok && SUCCEEDED(dev->CreateSamplerState(&sd, &crisp));
     D3D11_RASTERIZER_DESC rd{};
     rd.FillMode = D3D11_FILL_SOLID; rd.CullMode = D3D11_CULL_NONE; rd.DepthClipEnable = TRUE; rd.FrontCounterClockwise = TRUE;
     ok = ok && SUCCEEDED(dev->CreateRasterizerState(&rd, &both));
@@ -381,6 +411,7 @@ bool Stage::Inner::begin() {
 
 void Stage::Inner::finish() {
     if (c) { c->ClearState(); c->Flush(); }
+    drop_pics(true); drop(crisp);
     drop(screen); drop(chain); drop(shot_v); drop(shot_t); drop(shot_back);
     drop(points); drop(faces); drop(consts); drop(lines); drop(which); drop(under_r); drop(under); drop(mark_r); drop(mark_t); drop(mark); drop(soft);
     drop(vs); drop(vs_lamp); drop(vs_all); drop(vs_line); drop(ps); drop(ps_all); drop(ps_line); drop(layout); drop(line_layout);
@@ -392,6 +423,21 @@ void Stage::Inner::finish() {
     // The system's libraries stay loaded: drivers do not like to be put out.
 }
 
+ID3D11ShaderResourceView* Stage::Inner::pic(const std::shared_ptr<const clay::Picture>& p) {
+    for (const Pic& o : pics) if (o.of == p) return o.r;
+    Pic o;
+    o.of = p;
+    std::vector<uint32_t> px(p->px.size());
+    for (size_t i = 0; i < px.size(); ++i) { const uint32_t c = p->px[i], a = c >> 24; px[i] = a << 24 | ((c >> 16 & 255) * a + 127) / 255 << 16 | ((c >> 8 & 255) * a + 127) / 255 << 8 | ((c & 255) * a + 127) / 255; }
+    D3D11_TEXTURE2D_DESC t{};
+    t.Width = UINT(p->w); t.Height = UINT(p->h); t.ArraySize = 1; t.SampleDesc.Count = 1; t.Format = DXGI_FORMAT_B8G8R8A8_UNORM; t.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET; t.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
+    if (SUCCEEDED(dev->CreateTexture2D(&t, nullptr, &o.t)) && SUCCEEDED(dev->CreateShaderResourceView(o.t, nullptr, &o.r))) { c->UpdateSubresource(o.t, 0, nullptr, px.data(), UINT(p->w) * 4, 0); c->GenerateMips(o.r); }
+    pics.push_back(o);
+    return o.r;
+}
+void Stage::Inner::drop_pics(bool all_) {
+    for (size_t i = pics.size(); i--;) if (all_ || pics[i].of.use_count() == 1) { drop(pics[i].r); drop(pics[i].t); pics.erase(pics.begin() + ptrdiff_t(i)); }
+}
 bool Stage::Inner::targets(int w, int h) {
     if (w <= gw && h <= gh && deep_d) return true;
     w = std::max(w, gw); h = std::max(h, gh);
@@ -403,7 +449,7 @@ bool Stage::Inner::targets(int w, int h) {
     if (FAILED(dev->CreateTexture2D(&t, nullptr, &paint)) || FAILED(dev->CreateRenderTargetView(paint, nullptr, &paint_t)) || FAILED(dev->CreateShaderResourceView(paint, nullptr, &paint_r))) return false;
     t.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
     if (FAILED(dev->CreateTexture2D(&t, nullptr, &mark)) || FAILED(dev->CreateRenderTargetView(mark, nullptr, &mark_t)) || FAILED(dev->CreateShaderResourceView(mark, nullptr, &mark_r))) return false;
-    t.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+    t.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
     if (FAILED(dev->CreateTexture2D(&t, nullptr, &form)) || FAILED(dev->CreateRenderTargetView(form, nullptr, &form_t)) || FAILED(dev->CreateShaderResourceView(form, nullptr, &form_r))) return false;
     t.Format = DXGI_FORMAT_D32_FLOAT; t.BindFlags = D3D11_BIND_DEPTH_STENCIL;
     if (FAILED(dev->CreateTexture2D(&t, nullptr, &deep)) || FAILED(dev->CreateDepthStencilView(deep, nullptr, &deep_d))) return false;
@@ -504,7 +550,7 @@ void Stage::Inner::consts_for(const View& v, int w, int h, const RECT& part, int
     k->pen[0] = v.inner; k->pen[1] = v.weight; k->pen[2] = back && v.veil; k->pen[3] = float(v.pass);
     const float m = float(samples);
     k->frame[0] = float(v.frame.left) * m; k->frame[1] = float(v.frame.top) * m; k->frame[2] = float(v.frame.right - v.frame.left) * m; k->frame[3] = float(v.frame.bottom - v.frame.top) * m;
-    k->more[0] = fine > 1 ? 3.4f : 0; k->more[1] = back && v.behind && under_r; k->more[2] = 0.72f;
+    k->more[0] = fine > 1 ? 3.4f : 0; k->more[1] = back && v.behind && under_r; k->more[2] = 0.72f; k->more[3] = v.mild;
 }
 
 void Stage::Inner::draw(const Consts& k, const View& v, ID3D11RenderTargetView* to, int w, int h) {
@@ -521,7 +567,22 @@ void Stage::Inner::draw(const Consts& k, const View& v, ID3D11RenderTargetView* 
         if (v.ranges.empty()) { c->DrawIndexed(corners, 0, 0); return; }
         for (const Range& r : v.ranges) {
             if (r.from >= corners) continue;
-            if (named) { const float id[4] = {float(r.id % 250 + 1) / 255, 0, 0, 0}; c->UpdateSubresource(which, 0, nullptr, id, 0, 0); }
+            if (named) {
+                float id[324] = {float(r.id % 250 + 1) / 255};
+                ID3D11ShaderResourceView* in[clay::PRINTS] = {};
+                UINT n = 0;
+                for (const clay::Print& p : r.prints) {
+                    if (n >= clay::PRINTS || !p.of) break;
+                    if (!(in[n] = pic(p.of))) continue;
+                    float* o = id + 4 + n * 20;
+                    memcpy(o, p.m, 48);
+                    o[12] = p.eye.x; o[13] = p.eye.y; o[14] = p.eye.z; o[15] = p.near_; o[16] = p.far_;
+                    ++n;
+                }
+                id[1] = float(n);
+                c->UpdateSubresource(which, 0, nullptr, id, 0, 0);
+                c->PSSetShaderResources(8, UINT(clay::PRINTS), in);
+            }
             c->DrawIndexed(std::min(r.count, corners - r.from), r.from, 0);
         }
     };
@@ -556,6 +617,7 @@ void Stage::Inner::draw(const Consts& k, const View& v, ID3D11RenderTargetView* 
     c->PSSetShaderResources(0, 1, &shade_r);
     c->PSSetSamplers(0, 1, &cmp);
     c->PSSetSamplers(1, 1, &soft);
+    c->PSSetSamplers(2, 1, &crisp);
     clay_(true);
     // Light and lines, several samples to a pixel.
     port = {0, 0, float(w), float(h), 0, 1};
@@ -706,6 +768,8 @@ void Stage::Inner::run() {
             draw(k, v, screen, w_, h_);
             overlay(v, w_, h_);
             chain->Present(1, 0);
+            v.ranges.clear();
+            drop_pics(false);
         }
         if (FAILED(dev->GetDeviceRemovedReason())) { std::lock_guard<std::mutex> hold(lock); dead = true; break; }
     }

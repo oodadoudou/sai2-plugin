@@ -22,21 +22,21 @@ const wchar_t VIEW[] = L"Sai2PluginClayView";
 constexpr long long LARGEST = 800ll << 20;     // bytes of a file that is opened
 constexpr UINT_PTR BEGIN = 1, KEEP = 2;
 constexpr UINT CANVAS = WM_APP + 1, NUMBER = WM_APP + 2;             // to the picture: how large SAI2's canvas is
-enum Own { MOVE = clay::TOOLS, TUBES, SPIN, CUTS, HANDS };
+enum Own { MOVE = clay::TOOLS, TUBES, SPIN, CUTS, LOCKS, RIM, STAMP, GRADE, DENSE, HANDS };
 struct Name { icon::Id icon; const wchar_t* name; };
-const Name TILES[] = {{icon::HEAP, L"堆"}, {icon::SWELL, L"膨胀"}, {icon::PINCH, L"捏"}, {icon::GRAB, L"抓"}, {icon::SMOOTH, L"抹平"}, {icon::FLATTEN, L"压平"}, {icon::CREASE, L"刻线"}, {icon::OIL, L"上色"}, {icon::PULL, L"拉长"}, {icon::MASK, L"遮罩"}, {icon::MOVE, L"移动"}, {icon::TUBE, L"管子"}, {icon::LATHE, L"陶轮"}, {icon::CUT, L"剪切"}};
+const Name TILES[] = {{icon::HEAP, L"堆"}, {icon::SWELL, L"膨胀"}, {icon::PINCH, L"捏"}, {icon::GRAB, L"抓"}, {icon::SMOOTH, L"抹平"}, {icon::FLATTEN, L"压平"}, {icon::CREASE, L"刻线"}, {icon::OIL, L"上色"}, {icon::PULL, L"拉长"}, {icon::MASK, L"遮罩"}, {icon::MOVE, L"移动"}, {icon::TUBE, L"管子"}, {icon::LATHE, L"陶轮"}, {icon::CUT, L"剪切"}, {icon::FEATHER, L"发片"}, {icon::CURVE, L"轮廓"}, {icon::STAMP, L"印花"}, {icon::BLEND, L"渐变"}, {icon::MESH, L"加密"}};
 const Name SHAPES_[] = {{icon::SPHERE, L"球"}, {icon::CUBE, L"方块"}, {icon::CYLINDER, L"圆柱"}, {icon::HEAD, L"人头"}, {icon::FACE, L"漫画头"}, {icon::CONE, L"圆锥"}, {icon::RING, L"圆环"}, {icon::PILL, L"胶囊"}, {icon::PLATE, L"平板"}};
 const wchar_t KINDS[] = L"3D 工程和模型 (*.clay;*.obj;*.fbx;*.glb;*.gltf;*.stl;*.ply)\0*.clay;*.obj;*.fbx;*.glb;*.gltf;*.stl;*.ply\0\0";
 Name kind_of(int k) {
     if (k >= 0 && k < clay::SHAPES) return SHAPES_[k];
-    return k == clay::TUBE ? Name{icon::TUBE, L"管子"} : k == clay::LATHE ? Name{icon::LATHE, L"陶轮"} : k == clay::SHELL ? Name{icon::SHELL, L"外壳"} : Name{icon::BOX, L"模型"};
+    return k == clay::TUBE ? Name{icon::TUBE, L"管子"} : k == clay::LATHE ? Name{icon::LATHE, L"陶轮"} : k == clay::SHELL ? Name{icon::SHELL, L"外壳"} : k == clay::LOCK ? Name{icon::FEATHER, L"发片"} : Name{icon::BOX, L"模型"};
 }
 enum Handle { NONE, FREE, MOVE_X, MOVE_Y, MOVE_Z, TURN_X, TURN_Y, TURN_Z, TURN_V, GROW, GROW_X, GROW_Y, GROW_Z };
 float wrap(float a) { while (a > 3.14159265f) a -= 6.2831853f; while (a < -3.14159265f) a += 6.2831853f; return a; }
 
 class Sculpt : public win::Window {
 public:
-    Sculpt() : Window(L"Sai2PluginSculpt", L"3D", ToolSettings::SCULPT, 1140, 820, 940, 760) {}
+    Sculpt() : Window(L"Sai2PluginSculpt", L"3D", ToolSettings::SCULPT, 1200, 820, 1000, 760) {}
 private:
     HWND pic = nullptr;                 // the picture; the graphics card draws in it
     stage::Stage stage;
@@ -46,15 +46,15 @@ private:
     ULONGLONG tried = 0;
     int vw = 0, vh = 0, cw = 0, ch = 0; // the picture, SAI2's canvas
     int tool = clay::HEAP;
-    bool mirror = true, invert = false, lamp = false, taper = true, apart = false, onto = false;
-    float size = 0.55f, strength = 0.5f, dense = 0.35f, lens = 0.2f, thick = 0.35f;
-    float edge_ = 0.5f, soft_ = 0, dark_ = 0.45f, weight_ = 0.5f, inner_ = 0.5f;
+    bool mirror = true, invert = false, lamp = false, taper = true, apart = false, onto = false, only_ = false, clear_ = true;
+    float size = 0.55f, strength = 0.5f, dense = 0.35f, lens = 0.2f, thick = 0.35f, flat_ = 0.45f, lift_ = 0.2f, flick_ = 0, fuse_ = 0, sharp_ = 0.64f;
+    float edge_ = 0.5f, soft_ = 0, dark_ = 0.45f, mild_ = 0, weight_ = 0.5f, inner_ = 0.5f;
     std::wstring said, path;
     uint32_t shown = 0;                 // the colour the button shows
     unsigned kept = 0;                  // the count that was saved last
 
     // what the hand is doing
-    enum Doing { NOTHING, BRUSH, HOLD, TURN, SHIFT_, LIGHT, POSE, STROKE, NODE } doing = NOTHING;
+    enum Doing { NOTHING, BRUSH, HOLD, TURN, SHIFT_, LIGHT, POSE, STROKE, NODE, PRINT } doing = NOTHING;
     clay::Brush brush;
     POINT last{}, down{};
     float pressed = 1;
@@ -68,13 +68,27 @@ private:
     const clay::Matrix FLIP{{-1, 0, 0, 0, 1, 0, 0, 0, 1}, {}};
     std::vector<POINT> trail;
     float path_depth = 0;
+    V path_up{0, 0, 1};
+    float glide = -1;
+    std::vector<std::pair<clay::Brush, V>> painted;
+    bool tubing() const { return tool == TUBES || tool == LOCKS; }
+    bool brushy() const { return tool < clay::TOOLS || tool == DENSE; }
+    int print_at = -1, print_hand = 0;
+    std::vector<V> rim_;
+    V stalk;
+    unsigned rim_count = ~0u;
+    int rim_part = -1, rim_print = -1;
+    float grab_u = 0, grab_v = 0;
+    std::vector<std::vector<clay::Print>> prints_were;
+    ULONGLONG row_time = 0;
+    int row_last = -1;
     V heart;
     bool has_heart = false;
     unsigned heart_count = ~0u;
     int heart_part = -1, scroll = 0;
     RECT list{};
     bool moved = false, right = false, pen = false;
-    struct Slide { RECT r; float* v; };
+    struct Slide { RECT r; float* v; std::wstring name; };
     std::vector<Slide> slides;
     float* sliding = nullptr;
     RECT slide_at{};
@@ -96,7 +110,7 @@ private:
         broken = false;
         const ToolSettings& t = *settings;
         view.style = t.clay_style; view.inked = t.clay_ink; view.cast = t.clay_cast; view.shade = uint32_t(t.clay_shade);
-        edge_ = float(t.clay_edge) / 100; soft_ = float(t.clay_soft) / 100; dark_ = float(t.clay_dark) / 100; weight_ = float(t.clay_weight) / 100; inner_ = float(t.clay_inner) / 100;
+        edge_ = float(t.clay_edge) / 100; soft_ = float(t.clay_soft) / 100; dark_ = float(t.clay_dark) / 100; mild_ = float(t.clay_mild) / 100; weight_ = float(t.clay_weight) / 100; inner_ = float(t.clay_inner) / 100;
         SetTimer(self, BEGIN, 10, nullptr);
         SetTimer(self, KEEP, 20000, nullptr);
     }
@@ -123,7 +137,7 @@ private:
     void keep_look() {
         ToolSettings& t = *settings;
         t.clay_style = view.style; t.clay_ink = view.inked; t.clay_cast = view.cast; t.clay_shade = int(view.shade);
-        t.clay_edge = int(edge_ * 100 + 0.5f); t.clay_soft = int(soft_ * 100 + 0.5f); t.clay_dark = int(dark_ * 100 + 0.5f); t.clay_weight = int(weight_ * 100 + 0.5f); t.clay_inner = int(inner_ * 100 + 0.5f);
+        t.clay_edge = int(edge_ * 100 + 0.5f); t.clay_soft = int(soft_ * 100 + 0.5f); t.clay_dark = int(dark_ * 100 + 0.5f); t.clay_mild = int(mild_ * 100 + 0.5f); t.clay_weight = int(weight_ * 100 + 0.5f); t.clay_inner = int(inner_ * 100 + 0.5f);
         store::save_tools(t);
     }
     void begin() {
@@ -132,8 +146,9 @@ private:
             clay::Mesh m;
             const std::wstring p = place();
             if (!p.empty() && store::read_file(p, &d, LARGEST) && clay::load(d, &m, &view.look)) said = L"接着上次的。";
-            else clay::make(clay::BALL, detail(), &m);
+            else { clay::make(clay::BALL, detail(), &m); plain = true; }
             w.start(std::move(m));
+            untouched = w.count;
             kept = w.count;
             had = true;
             lens = min(1.0f, max(0.0f, log2f(view.look.lens / 24) / 3));
@@ -166,12 +181,12 @@ private:
         view.lamp = lamp || doing == LIGHT;
         view.mirror = mirror;
         view.look.lens = 24 * powf(8.0f, lens);
-        view.edge = (edge_ - 0.5f) * 1.7f; view.soft = soft_; view.dark = dark_; view.weight = 0.4f * powf(6.25f, weight_); view.inner = inner_;
+        view.edge = (edge_ - 0.5f) * 1.7f; view.soft = soft_; view.dark = dark_; view.mild = mild_; view.weight = 0.4f * powf(6.25f, weight_); view.inner = inner_;
         view.behind = onto;
         view.ranges.clear();
         uint32_t c0 = 0;
-        for (size_t k = 0; k < w.m.parts.size(); ++k) { const clay::Part& q = w.m.parts[k]; if (q.shown && q.corners) view.ranges.push_back({c0, q.corners, int(k)}); c0 += q.corners; }
-        view.ranges.push_back({0, 0, 0});
+        for (size_t k = 0; k < w.m.parts.size(); ++k) { const clay::Part& q = w.m.parts[k]; if (q.shown && q.corners) view.ranges.push_back({c0, q.corners, int(k), q.prints}); c0 += q.corners; }
+        view.ranges.push_back({0, 0, 0, {}});
         overlay();
         view.frame = {};
         if (cw > 0 && ch > 0) {
@@ -185,14 +200,17 @@ private:
 
     // ---- the hand on the picture
     void eye(POINT p, V* from, V* way) const { stage::Camera(view.look).ray(float(p.x - vw / 2.0) / (vh / 2.0f), float(vh / 2.0 - p.y) / (vh / 2.0f), from, way); }
-    bool at(POINT p, clay::Hit* h) const { V from, way; eye(p, &from, &way); return w.m.hit(from, way, h); }
+    bool at(POINT p, clay::Hit* h, int only = -1) const { V from, way; eye(p, &from, &way); return w.m.hit(from, way, h, only); }
+    int mine() const { return only_ ? w.active : -1; }
     float far_of(V p) const { const stage::Camera c(view.look); return max(0.05f, c.distance - c.to_eye(p).z) * c.half / (float(vh) / 2); }      // how long a pixel is there
     void drop(POINT p, float hard) {
         clay::Hit h;
-        if (!at(p, &h)) return;
-        brush.radius = pixels() * far_of(h.at);
-        brush.strength = strength * hard;
-        if (brush.strength > 0.002f) w.dab(brush, h.at);
+        if (!at(p, &h, mine())) return;
+        const bool ink = brush.tool == clay::PAINT;
+        brush.radius = pixels() * far_of(h.at) * (ink ? 0.2f + 0.8f * hard : 1);
+        brush.strength = strength * (ink ? min(1.0f, hard * 2.5f) : hard);
+        if (tool == DENSE && brush.tool == DENSE) { painted.push_back({brush, h.at}); trail.push_back(p); }
+        else if (brush.strength > 0.002f) { w.dab(brush, h.at); if (ink) painted.push_back({brush, h.at}); }
         view.at = h.at; view.normal = h.normal; view.radius = brush.radius;
     }
     // ---- the handles that move, turn and scale a part
@@ -221,6 +239,7 @@ private:
                 }
                 if (line.size() > 1) f(TURN_X + i, line, back_ == 1);
             }
+            if (fabsf(clay::dot(a, look)) > 0.985f) continue;
             line.clear(); add(at + a * (L * 0.16f)); add(at + a * (L * 1.42f)); f(MOVE_X + i, line, false);
             line.clear(); add(at - a * (L * 0.16f)); add(at - a * (L * 1.18f)); f(GROW_X + i, line, false);
         }
@@ -283,8 +302,8 @@ private:
                 }
             });
         }
-        if (doing == STROKE && tool == TUBES) tube_line(path_, false);
-        else if (tool == TUBES && !lamp && w.active < int(w.m.parts.size())) tube_line(doing == NODE ? path_ : w.m.parts[size_t(w.active)].nodes, true);
+        if (doing == STROKE && tubing()) tube_line(path_, false);
+        else if (tubing() && !lamp && w.active < int(w.m.parts.size())) tube_line(doing == NODE ? path_ : w.m.parts[size_t(w.active)].nodes, true);
         std::vector<G::PointF> l;
         for (POINT q : trail) l.push_back({float(q.x), float(q.y)});
         if (tool == SPIN && !lamp) {
@@ -294,6 +313,24 @@ private:
                 if (doing == STROKE) { stroke(l, 0xf2a33c, 1, float(px(2))); for (G::PointF& q : l) q.X = 2 * c.X - q.X; stroke(l, 0xf2a33c, 0.6f, float(px(2))); }
             }
         }
+        if (tool == STAMP && !lamp) {
+            const std::vector<G::PointF> o = outline();
+            if (o.size() > 4) {
+                const float k = float(px(1));
+                stroke(o, 0x202020, 0.5f, 3 * k); stroke(o, 0xf2a33c, 0.95f, 1.5f * k);
+                G::PointF t;
+                if (screen(stalk, &t)) { stroke({o[RIMS / 2], t}, 0xf2a33c, 0.95f, 1.5f * k); blob(t, 6 * k, 0xffffff); blob(t, 4 * k, 0xf2a33c); }
+                for (int i = 0; i < 4; ++i) { blob(o[size_t(i * RIMS)], 5 * k, 0xffffff); blob(o[size_t(i * RIMS)], 3 * k, 0x8a8a8a); }
+            }
+        }
+        if (tool == GRADE && doing == STROKE && l.size() > 1) {
+            const uint32_t a = host.color() & 0xffffff, b = clear_ ? 0xffffff : other_color();
+            stroke({l[0], l.back()}, 0x202020, 0.6f, float(px(5)));
+            for (int i = 0; i < 24; ++i) { const float t = float(i) / 24, u = float(i + 1) / 24; stroke({{l[0].X + (l.back().X - l[0].X) * t, l[0].Y + (l.back().Y - l[0].Y) * t}, {l[0].X + (l.back().X - l[0].X) * u, l[0].Y + (l.back().Y - l[0].Y) * u}}, mix(a, b, double(t)), 1, float(px(3))); }
+            blob(l[0], float(px(6)), 0xffffff); blob(l[0], float(px(5)), a); blob(l.back(), float(px(6)), 0xffffff); blob(l.back(), float(px(5)), b);
+        }
+        if (tool == DENSE && doing == BRUSH && l.size() > 1) stroke(l, 0xf2a33c, 0.35f, pixels() * 2);
+        if (tool == RIM && doing == STROKE && l.size() > 1) stroke(l, 0xf2a33c, 1, float(px(2)));
         if (tool == CUTS && doing == STROKE && l.size() > 1) {
             stroke(l, 0xe5484d, 1, float(px(2)));
             if (looped()) stroke({l.back(), l[0]}, 0xe5484d, 0.45f, float(px(1)));
@@ -303,6 +340,308 @@ private:
         double way = 0;
         for (size_t i = 1; i < trail.size(); ++i) way += hypot(double(trail[i].x - trail[i - 1].x), double(trail[i].y - trail[i - 1].y));
         return trail.size() > 2 && hypot(double(trail.back().x - trail[0].x), double(trail.back().y - trail[0].y)) < way * 0.8;
+    }
+    uint32_t other_color() const { return (host.second ? host.second() : 0xffffff) & 0xffffff; }
+
+    // ---- pictures printed on it
+    static constexpr int RIMS = 12;
+    clay::Print* chosen_print() {
+        if (w.active >= int(w.m.parts.size())) return nullptr;
+        auto& all = w.m.parts[size_t(w.active)].prints;
+        return w.m.parts[size_t(w.active)].shown && print_at >= 0 && print_at < int(all.size()) ? &all[size_t(print_at)] : nullptr;
+    }
+    V on_part(const clay::Print& q, float u, float v, float deep) const {
+        const V d = q.way(u, v);
+        const float l = clay::length(d);
+        clay::Hit h;
+        return l > 0 && w.m.hit(q.eye, d * (1 / l), &h, w.active) && h.t / l > q.near_ && h.t / l < q.far_ ? h.at : q.eye + d * deep;
+    }
+    std::vector<G::PointF> outline() {
+        const clay::Print* q = chosen_print();
+        if (!q) return {};
+        if (rim_count != w.count || rim_part != w.active || rim_print != print_at || doing == PRINT) {
+            rim_count = w.count; rim_part = w.active; rim_print = print_at;
+            const V mid = on_part(*q, 0.5f, 0.5f, (q->near_ + q->far_) / 2);
+            float a, b, deep = (q->near_ + q->far_) / 2;
+            if (!q->put(mid, &a, &b, &deep)) deep = (q->near_ + q->far_) / 2;
+            rim_.clear();
+            static const float C[5][2] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}, {0, 0}};
+            for (int i = 0; i < 4; ++i) for (int k = 0; k < RIMS; ++k) { const float t = float(k) / RIMS; rim_.push_back(on_part(*q, C[i][0] + (C[i + 1][0] - C[i][0]) * t, C[i][1] + (C[i + 1][1] - C[i][1]) * t, deep)); }
+            rim_.push_back(rim_[0]);
+            const V top = q->eye + q->way(0.5f, 0) * deep, centre_ = q->eye + q->way(0.5f, 0.5f) * deep;
+            stalk = rim_[size_t(RIMS / 2)] + clay::unit(top - centre_) * (float(px(26)) * far_of(top));
+        }
+        std::vector<G::PointF> o;
+        G::PointF c;
+        for (const V& v : rim_) if (screen(v, &c)) o.push_back(c);
+        if (o.size() != rim_.size()) o.clear();
+        return o;
+    }
+    int print_handle(POINT p) {
+        const std::vector<G::PointF> o = outline();
+        if (o.empty()) return 0;
+        const auto near_ = [&](G::PointF q) { return hypotf(q.X - float(p.x), q.Y - float(p.y)) < float(px(11)); };
+        G::PointF t;
+        if (screen(stalk, &t) && near_(t)) return 3;
+        for (int i = 0; i < 4; ++i) if (near_(o[size_t(i * RIMS)])) return 2;
+        return 0;
+    }
+    int print_under(const clay::Hit& h) const {
+        const auto& all = w.m.parts[size_t(h.part)].prints;
+        for (int i = int(all.size()); i--;) { float u, v, d; if (all[size_t(i)].put(h.at, &u, &v, &d) && u > 0 && v > 0 && u < 1 && v < 1 && d > all[size_t(i)].near_ && d < all[size_t(i)].far_ && clay::dot(h.normal, clay::unit(all[size_t(i)].eye - h.at)) > 0.1f) return i; }
+        return -1;
+    }
+    template <class F> void each_twin(F f) {
+        clay::Print* q = chosen_print();
+        if (!q) return;
+        const int pair = q->pair;
+        for (int k = 0; k < int(w.m.parts.size()); ++k) for (clay::Print& o : w.m.parts[size_t(k)].prints) if (&o == q || (pair && o.pair == pair)) f(k, o);
+    }
+    void begin_print(POINT p, int hand_, const clay::Hit& h) {
+        print_hand = hand_;
+        w.begin_prints();
+        prints_were.clear();
+        for (const clay::Part& q : w.m.parts) prints_were.push_back(q.prints);
+        const clay::Print* q = chosen_print();
+        float d;
+        if (hand_ == 1) q->put(h.at, &grab_u, &grab_v, &d);
+        G::PointF c;
+        screen(on_part(*q, 0.5f, 0.5f, (q->near_ + q->far_) / 2), &c);
+        middle_ = c;
+        turned = 0;
+        turned_at = atan2f(c.Y - float(p.y), float(p.x) - c.X);
+        doing = PRINT;
+    }
+    G::PointF middle_;
+    void print_to(POINT p, bool even) {
+        clay::Hit h;
+        float u = 0, v = 0, d = 0, k = 1, a = 0;
+        const clay::Print& was = prints_were[size_t(w.active)][size_t(print_at)];
+        if (print_hand == 1 && (!at(p, &h, w.active) || !was.put(h.at, &u, &v, &d))) return;
+        if (print_hand == 2) k = min(30.0f, max(0.03f, hypotf(float(p.x) - middle_.X, float(p.y) - middle_.Y) / max(2.0f, hypotf(float(down.x) - middle_.X, float(down.y) - middle_.Y))));
+        if (print_hand == 3) {
+            const float now = atan2f(middle_.Y - float(p.y), float(p.x) - middle_.X);
+            turned += wrap(now - turned_at);
+            turned_at = now;
+            a = even ? roundf(turned / 0.2617994f) * 0.2617994f : turned;
+            G::PointF x, y, o;
+            const float deep = (was.near_ + was.far_) / 2;
+            if (screen(was.eye + was.way(0.5f, 0.5f) * deep, &o) && screen(was.eye + was.way(0.6f, 0.5f) * deep, &x) && screen(was.eye + was.way(0.5f, 0.6f) * deep, &y) && (x.X - o.X) * (y.Y - o.Y) - (x.Y - o.Y) * (y.X - o.X) < 0) a = -a;
+        }
+        for (int j = 0; j < int(w.m.parts.size()); ++j) w.m.parts[size_t(j)].prints = prints_were[size_t(j)];
+        each_twin([&](int part, clay::Print& o) {
+            if (print_hand == 1) o.slide(grab_u - u, grab_v - v); else if (print_hand == 2) o.grow(k); else o.turn(-a);
+            w.m.fit(part, &o, 12);
+        });
+    }
+    static bool trimmed(const win::Picture& p, std::shared_ptr<const clay::Picture>* out, float* crop) {
+        int x0 = p.w, y0 = p.h, x1 = 0, y1 = 0;
+        for (int y = 0; y < p.h; ++y) for (int x = 0; x < p.w; ++x) if (p.px[size_t(y) * size_t(p.w) + size_t(x)] >> 24 > 3) { x0 = min(x0, x); x1 = max(x1, x + 1); y0 = min(y0, y); y1 = max(y1, y + 1); }
+        if (x1 <= x0) return false;
+        x0 = max(0, x0 - 2); y0 = max(0, y0 - 2); x1 = min(p.w, x1 + 2); y1 = min(p.h, y1 + 2);
+        const int n = (max(x1 - x0, y1 - y0) + 2047) / 2048;
+        auto q = std::make_shared<clay::Picture>();
+        q->w = (x1 - x0 + n - 1) / n; q->h = (y1 - y0 + n - 1) / n;
+        q->px.resize(size_t(q->w) * size_t(q->h));
+        for (int y = 0; y < q->h; ++y) for (int x = 0; x < q->w; ++x) {
+            uint32_t s[4] = {}, all = 0;
+            for (int b = 0; b < n; ++b) for (int a = 0; a < n; ++a) {
+                const int fx = x0 + x * n + a, fy = y0 + y * n + b;
+                const uint32_t c = fx < x1 && fy < y1 ? p.px[size_t(fy) * size_t(p.w) + size_t(fx)] : 0, k = c >> 24;
+                s[3] += k; s[0] += (c & 255) * k; s[1] += (c >> 8 & 255) * k; s[2] += (c >> 16 & 255) * k; ++all;
+            }
+            if (s[3]) q->px[size_t(y) * size_t(q->w) + size_t(x)] = (s[3] / all) << 24 | s[2] / s[3] << 16 | s[1] / s[3] << 8 | s[0] / s[3];
+        }
+        crop[0] = float(x0) / float(p.w); crop[1] = float(y0) / float(p.h); crop[2] = float(q->w * n) / float(p.w); crop[3] = float(q->h * n) / float(p.h);
+        *out = q;
+        return true;
+    }
+    bool layer_picture(std::shared_ptr<const clay::Picture>* out, float* crop) {
+        if (!IsWindowEnabled(host.owner)) { said = L"SAI2 正开着一个对话框，先把它关掉。"; return false; }
+        SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_WAIT)));
+        struct Got { win::Picture p; bool ok = false, model = false; int w = 0, h = 0; };
+        auto g = std::make_shared<Got>();
+        if (!bridge::run([g] { g->model = edits::on_model(); if (!g->model) g->ok = cels::drawn(&g->p); edits::canvas_size(&g->w, &g->h); }, 20000)) { said = L"SAI2 正忙，等一下再点。"; return false; }
+        if (g->model) { said = L"现在选中的是 3D 图层，先选你画的那一层。"; return false; }
+        if (!g->ok) { said = L"先在 SAI2 里选中要印的图层。"; return false; }
+        if (g->w > 0 && g->h > 0) { cw = g->w; ch = g->h; redraw(); }
+        if (!trimmed(g->p, out, crop)) { said = L"这个图层是空的。"; return false; }
+        return true;
+    }
+    bool file_picture(const std::wstring& path_, std::shared_ptr<const clay::Picture>* out) {
+        win::Picture p;
+        float crop[4];
+        if (!win::load(path_, 4096, &p)) { said = L"这张图片打不开。"; return false; }
+        if (!trimmed(p, out, crop)) { said = L"这张图片是空的。"; return false; }
+        return true;
+    }
+    clay::Print from_view(float x0, float y0, float x1, float y1) const {
+        const stage::Camera c(view.look);
+        const float k = float(vh) / 2, a = ((x0 + x1) / 2 - float(vw) / 2) / k - c.x, b = (float(vh) / 2 - (y0 + y1) / 2) / k - c.y;
+        return clay::Print::project(c.from_eye({0, 0, c.distance}), c.from_eye({1, 0, 0}), c.from_eye({0, 1, 0}), c.from_eye({0, 0, -1}), a * c.half, b * c.half, (x1 - x0) / 2 / k * c.half, (y1 - y0) / 2 / k * c.half, 0);
+    }
+    void colored() { if (view.style != stage::COLOR && view.style != stage::CEL) view.style = stage::COLOR; }
+    void stamp_(const std::shared_ptr<const clay::Picture>& of, const float* crop) {
+        if (w.active >= int(w.m.parts.size()) || !w.m.parts[size_t(w.active)].shown) { said = L"先选一个看得见的部件。"; return; }
+        if (w.m.parts[size_t(w.active)].prints.size() + 1 >= clay::PRINTS) { said = L"这个部件上的印花满了，先删掉几个。"; return; }
+        clay::Print q;
+        clay::Hit h;
+        bool there = false;
+        if (crop && view.frame.right > view.frame.left) {
+            const float fw = float(view.frame.right - view.frame.left), fh = fw * float(ch) / float(cw), x = float(view.frame.left) + crop[0] * fw, y = float(view.frame.top) + crop[1] * fh;
+            q = from_view(x, y, x + crop[2] * fw, y + crop[3] * fh);
+            for (int i = 0; i < 25 && !there; ++i) there = at({LONG(x + crop[2] * fw * (0.1f + 0.2f * float(i % 5))), LONG(y + crop[3] * fh * (0.1f + 0.2f * float(i / 5)))}, &h, w.active);
+            if (there) std::copy(crop, crop + 4, q.crop);
+        }
+        if (!there) {
+            uint32_t p0, p1;
+            w.m.range(w.active, &p0, &p1);
+            G::PointF a(1e9f, 1e9f), b(-1e9f, -1e9f), c;
+            for (uint32_t i = p0; i < p1; i += 1 + (p1 - p0) / 20000) if (screen(w.m.p[i], &c)) { a = {min(a.X, c.X), min(a.Y, c.Y)}; b = {max(b.X, c.X), max(b.Y, c.Y)}; }
+            const float half_ = min(b.X - a.X, b.Y - a.Y) * 0.22f, k = half_ / float(max(of->w, of->h)), x = (a.X + b.X) / 2, y = (a.Y + b.Y) / 2;
+            if (!(half_ > 1)) { said = L"先选一个看得见的部件。"; return; }
+            q = from_view(x - k * float(of->w), y - k * float(of->h), x + k * float(of->w), y + k * float(of->h));
+        }
+        q.of = of;
+        w.m.fit(w.active, &q);
+        const V mid = on_part(q, 0.5f, 0.5f, (q.near_ + q.far_) / 2);
+        const float deep = (q.near_ + q.far_) / 2, wide = clay::length(q.way(1, 0.5f) - q.way(0, 0.5f)) * deep;
+        const int other = mirror ? w.twin(w.active) : -1;
+        const bool two = mirror && fabsf(mid.x) > wide * 0.3f;
+        w.begin_prints();
+        clay::Print o = q.through(FLIP);
+        if (two) { int most = 0; for (const clay::Part& p : w.m.parts) for (const clay::Print& r : p.prints) most = max(most, r.pair); q.pair = o.pair = most + 1; }
+        w.m.parts[size_t(w.active)].prints.push_back(q);
+        print_at = int(w.m.parts[size_t(w.active)].prints.size()) - 1;
+        if (two) { const int k = other >= 0 ? other : w.active; if (w.m.parts[size_t(k)].prints.size() < clay::PRINTS) w.m.parts[size_t(k)].prints.push_back(o); }
+        w.end();
+        tool = STAMP;
+        lamp = false;
+        colored();
+        said = there || !crop ? L"印好了，可以直接拖。" : L"画不在部件上，先放在中间，可以拖。";
+        redraw();
+    }
+    void print_layer() { std::shared_ptr<const clay::Picture> p; float crop[4]; if (layer_picture(&p, crop)) stamp_(p, crop); }
+    void print_file(const std::wstring& path_) { std::shared_ptr<const clay::Picture> p; if (file_picture(path_, &p)) stamp_(p, nullptr); }
+    void ask_print() { std::wstring p; if (form::file(self, false, L"选一张图片", win::PICTURES, L"png", &p)) print_file(p); }
+    void swap_print() {
+        std::shared_ptr<const clay::Picture> p;
+        float crop[4];
+        const clay::Print* q = chosen_print();
+        if (!q || !layer_picture(&p, crop) || !(q = chosen_print())) return;
+        const bool placed = q->crop[2] > 0;
+        const float was = float(q->of->w) / float(q->of->h), now = float(p->w) / float(p->h);
+        w.begin_prints();
+        each_twin([&](int part, clay::Print& o) {
+            if (placed) { o.frame((crop[0] - o.crop[0]) / o.crop[2], (crop[1] - o.crop[1]) / o.crop[3], crop[2] / o.crop[2], crop[3] / o.crop[3]); std::copy(crop, crop + 4, o.crop); }
+            else o.frame(0.5f - now / was / 2, 0, now / was, 1);
+            o.of = p;
+            w.m.fit(part, &o);
+        });
+        w.end();
+        said = L"换好了。";
+        redraw();
+    }
+    void print_again() {
+        const clay::Print* q = chosen_print();
+        if (!q) return;
+        const stage::Camera c(view.look);
+        const V eye_ = c.from_eye({0, 0, c.distance}), mid = on_part(*q, 0.5f, 0.5f, (q->near_ + q->far_) / 2);
+        float a, b, deep = 0;
+        q->put(mid, &a, &b, &deep);
+        const V right_ = (q->way(1, 0.5f) - q->way(0, 0.5f)) * deep, down_ = (q->way(0.5f, 1) - q->way(0.5f, 0)) * deep, o = c.to_eye(mid), r = c.to_eye(right_);
+        const float z = c.distance - o.z;
+        if (z < 0.05f) return;
+        const bool turned_ = q->flipped();
+        const float hx = clay::length(right_) / 2 / z * (turned_ ? -1.0f : 1.0f), hy = clay::length(down_) / 2 / z, angle = hypotf(r.x, r.y) > 0.2f * clay::length(right_) ? atan2f(turned_ ? -r.y : r.y, turned_ ? -r.x : r.x) : 0;
+        clay::Print n = clay::Print::project(eye_, c.from_eye({1, 0, 0}), c.from_eye({0, 1, 0}), c.from_eye({0, 0, -1}), o.x / z, o.y / z, hx, hy, angle);
+        n.of = q->of; n.pair = q->pair;
+        std::copy(q->crop, q->crop + 4, n.crop);
+        const int mine_ = w.active, at_ = print_at;
+        w.begin_prints();
+        const clay::Print pair_ = n.through(FLIP);
+        each_twin([&](int part, clay::Print& t) { const bool self_ = part == mine_ && &t == &w.m.parts[size_t(mine_)].prints[size_t(at_)]; const int id = t.pair; t = self_ ? n : pair_; t.pair = id; w.m.fit(part, &t); });
+        w.end();
+        redraw();
+    }
+    void drop_print() {
+        const clay::Print* q = chosen_print();
+        if (!q) return;
+        const int pair = q->pair, mine_ = w.active, at_ = print_at;
+        w.begin_prints();
+        for (int k = 0; k < int(w.m.parts.size()); ++k) {
+            auto& all = w.m.parts[size_t(k)].prints;
+            for (int i = int(all.size()); i--;) if ((k == mine_ && i == at_) || (pair && all[size_t(i)].pair == pair)) all.erase(all.begin() + i);
+        }
+        w.end();
+        print_at = -1;
+        redraw();
+    }
+    void own_pairs(std::vector<clay::Piece>* in) const {
+        int most = 0;
+        for (const clay::Part& p : w.m.parts) for (const clay::Print& r : p.prints) most = max(most, r.pair);
+        for (clay::Piece& p : *in) for (clay::Print& r : p.part.prints) if (r.pair) r.pair += most;
+    }
+    void end_grade() {
+        const std::vector<POINT> t = std::move(trail);
+        trail.clear();
+        if (t.size() < 2 || w.active >= int(w.m.parts.size())) return;
+        clay::Hit h;
+        V a_, b_;
+        const stage::Camera c(view.look);
+        const V mid = at(t[0], &h, w.active) || at(t.back(), &h, w.active) ? h.at : find_heart() ? heart : V{};
+        const float z = c.to_eye(mid).z;
+        const auto place_ = [&](POINT p) { V from, way; eye(p, &from, &way); return from + way * ((z - c.to_eye(from).z) / min(-1e-4f, c.to_eye(way).z)); };
+        a_ = place_(t[0]); b_ = place_(t.back());
+        w.grade(a_, b_, host.color() & 0xffffff, other_color(), clear_, mirror);
+        colored();
+    }
+    void end_dense() {
+        trail.clear();
+        if (painted.empty()) return;
+        SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_WAIT)));
+        const int then = w.active, pair = mirror ? w.twin(then) : -1;
+        std::vector<V> at_, flip;
+        float reach = 0;
+        for (const auto& d : painted) { at_.push_back(d.second); flip.push_back({-d.second.x, d.second.y, d.second.z}); reach = max(reach, d.first.radius); }
+        painted.clear();
+        bool with = false, full = false;
+        for (int k : {then, pair}) {
+            if (k < 0) continue;
+            std::vector<uint8_t> on = w.near_to(k == then ? at_ : flip, reach, k);
+            if (mirror && pair < 0) { const std::vector<uint8_t> o = w.near_to(flip, reach, k); for (size_t i = 0; i < on.size(); ++i) on[i] |= o[i]; }
+            clay::Piece p = w.m.piece(k);
+            double sum = 0;
+            size_t n = 0;
+            for (size_t t = 0; t < p.tri.size(); t += 3) if (on[p.tri[t]] || on[p.tri[t + 1]] || on[p.tri[t + 2]]) for (size_t i = 0; i < 3; ++i) { sum += double(clay::length(p.p[p.tri[t + i]] - p.p[p.tri[t + (i + 1) % 3]])); ++n; }
+            if (!n) continue;
+            if (w.m.tri.size() / 3 + n / 3 * 4 > clay::MOST / 2) { full = true; continue; }
+            if (!clay::refine(&p, max(0.0012f, float(sum / double(n)) * 0.62f), &on)) continue;
+            p.part.nodes.clear();
+            w.splice(k, 1, {std::move(p)}, then, with);
+            with = true;
+        }
+        said = with ? L"这里变细了，再涂一遍会更细。" : full ? L"三角形太多了，不能再细。" : L"这里已经够细了。";
+    }
+    std::wstring label(int k) const {
+        const clay::Part& p = w.m.parts[size_t(k)];
+        int n = 1;
+        for (int o = 0; o < k; ++o) n += p.name.empty() ? w.m.parts[size_t(o)].kind == p.kind : w.m.parts[size_t(o)].name == p.name;
+        if (p.name.empty()) return kind_of(p.kind).name + (L" " + std::to_wstring(n));
+        return theme::wide(p.name) + (n > 1 ? L" " + std::to_wstring(n) : L"");
+    }
+    void call_it(std::wstring n) {
+        std::wstring o;
+        for (wchar_t c : n) if (c >= 32 && o.size() < 24) o += c;
+        while (!o.empty() && o.back() == L' ') o.pop_back();
+        w.name(w.active, theme::utf8(o));
+        again();
+    }
+    void rename_() {
+        if (w.active >= int(w.m.parts.size())) return;
+        std::vector<form::Field> f{{L"名字", theme::wide(w.m.parts[size_t(w.active)].name)}};
+        f[0].may_be_empty = true;
+        if (form::ask(self, L"改名", &f)) call_it(f[0].value);
     }
     void begin_pose(POINT p, int h) {
         if (!w.pose(&motion.middle, mirror)) { w.end(); return; }
@@ -354,27 +693,78 @@ private:
         clay::Hit h;
         eye(p, &from, &way);
         V q;
-        if (w.m.hit(from, way, &h)) { q = h.at + h.normal * (pixels() * far_of(h.at) * hard * 0.5f); path_depth = c.to_eye(q).z; }
+        if (tool == LOCKS && path_.size() > 1) {
+            const auto at_depth = [&](float z) { return from + way * ((z - c.to_eye(from).z) / min(-1e-4f, c.to_eye(way).z)); };
+            const V last = c.to_eye(path_.back().at), before = c.to_eye(path_[path_.size() - 2].at);
+            const bool on = w.m.hit(from, way, &h, -1, clay::LOCK);
+            const V a = c.to_eye(at_depth(last.z));
+            const float step = hypotf(a.x - last.x, a.y - last.y), went = max(1e-5f, hypotf(last.x - before.x, last.y - before.y));
+            const V n = c.to_eye(h.normal) - c.to_eye(V{}), m = c.to_eye(path_[path_.size() - min<size_t>(path_.size(), 6)].up) - c.to_eye(V{});
+            const float lean = min(max(hypotf(n.x, n.y) / max(0.05f, n.z), hypotf(m.x, m.y) / max(0.05f, m.z)), hypotf(m.x, m.y) / max(0.05f, m.z) * 1.5f + 0.5f);
+            const float fall_ = on ? last.z - c.to_eye(h.at).z : 1e9f;
+            if (fall_ > step * (lean * 1.6f + 0.4f) + 0.004f) {
+                glide = path_.size() > 6 && glide < 0 ? min(0.45f, max(0.0f, (last.z - before.z) / went)) : max(0.0f, glide);
+                q = at_depth(last.z - glide * step);
+                path_.push_back({q, max(0.004f, pixels() * far_of(q) * hard), path_up});
+                return;
+            }
+            if (on) glide = -1;
+        } else glide = -1;
+        if (w.m.hit(from, way, &h, -1, tool == LOCKS ? int(clay::LOCK) : -1) || (tool == LOCKS && path_.empty() && w.m.hit(from, way, &h))) { path_up = h.normal; q = tool == LOCKS ? h.at : h.at + h.normal * (pixels() * far_of(h.at) * hard * 0.5f); path_depth = c.to_eye(q).z; }
         else { const float z0 = c.to_eye(from).z, dz = c.to_eye(way).z; q = from + way * ((path_depth - z0) / min(-1e-4f, dz)); }
-        path_.push_back({q, max(0.004f, pixels() * far_of(q) * hard)});
+        path_.push_back({q, max(0.004f, pixels() * far_of(q) * hard), tool == LOCKS ? path_up : V{}});
+    }
+    static void face_out(std::vector<clay::Node>& s) {
+        const size_t n = s.size();
+        std::vector<V> want(n);
+        size_t first = n;
+        float best = 0;
+        auto along = [&](size_t i) { return clay::unit(s[min(i + 1, n - 1)].at - s[i ? i - 1 : 0].at); };
+        for (size_t i = 0; i < n; ++i) { const V t = along(i); want[i] = s[i].up - t * clay::dot(s[i].up, t); const float l = clay::length(want[i]); if (first == n && l > 0.6f) first = i; best = max(best, l); }
+        if (best < 0.05f) return;
+        if (first == n) for (size_t i = 0; i < n; ++i) if (clay::length(want[i]) == best) first = i;
+        V up = clay::unit(want[first]);
+        s[first].up = up;
+        auto carry = [&](size_t i) { const V t = along(i); const float l = clay::length(want[i]); V u = up - t * clay::dot(up, t); if (clay::length(u) < 0.05f) u = want[i]; up = clay::unit(clay::unit(u) + want[i] * (l > 0.5f && clay::dot(u, want[i]) > 0 ? (l - 0.5f) * 0.8f : 0)); s[i].up = up; };
+        for (size_t i = first; i-- > 0;) carry(i);
+        up = s[first].up;
+        for (size_t i = first + 1; i < n; ++i) carry(i);
+        for (int turn_ = 0; turn_ < 12; ++turn_) for (size_t i = 0; i < n; ++i) s[i].up = clay::unit(s[i].up * 2 + s[i ? i - 1 : 0].up + s[min(i + 1, n - 1)].up);
     }
     void end_tube() {
         std::vector<clay::Node> s = path_;
         path_.clear();
         if (s.size() < 2) return;
-        for (int turn_ = 0; turn_ < 4; ++turn_) for (size_t i = 1; i + 1 < s.size(); ++i) { s[i].at = s[i].at * 0.5f + (s[i - 1].at + s[i + 1].at) * 0.25f; s[i].r = s[i].r * 0.5f + (s[i - 1].r + s[i + 1].r) * 0.25f; }
+        int calm_ = 4;
+        if (tool == LOCKS) {
+            float way = 0, r = 0;
+            for (size_t i = 0; i < s.size(); ++i) { if (i) way += clay::length(s[i].at - s[i - 1].at); r += s[i].r; }
+            const float reach = way > 0 ? 0.4f * r / way : 0;
+            calm_ = min(120, max(4, int(2 * reach * reach)));
+        }
+        for (int turn_ = 0; turn_ < calm_; ++turn_) for (size_t i = 1; i + 1 < s.size(); ++i) { s[i].at = s[i].at * 0.5f + (s[i - 1].at + s[i + 1].at) * 0.25f; s[i].r = s[i].r * 0.5f + (s[i - 1].r + s[i + 1].r) * 0.25f; }
         float way = 0, r = 0;
         for (size_t i = 0; i < s.size(); ++i) { if (i) way += clay::length(s[i].at - s[i - 1].at); r += s[i].r; }
         r /= float(s.size());
         if (way < r * 0.5f) return;
-        const int n = min(14, max(2, int(way / (r * 3) + 0.5f)));
+        const bool strip = tool == LOCKS;
+        if (strip) face_out(s);
+        const int n = strip ? min(18, max(12, int(way / r + 0.5f))) : min(14, max(2, int(way / (r * 3) + 0.5f)));
         std::vector<clay::Node> o;
         float gone = 0;
         size_t i = 1;
         for (int k = 0; k <= n; ++k) {
-            const float want = way * float(k) / float(n);
+            const float along_ = strip ? 1 - powf(1 - float(k) / float(n), 1.4f) : float(k) / float(n), want = way * along_;
             while (i + 1 < s.size() && gone + clay::length(s[i].at - s[i - 1].at) < want) { gone += clay::length(s[i].at - s[i - 1].at); ++i; }
-            const float l = clay::length(s[i].at - s[i - 1].at), t = l > 0 ? min(1.0f, (want - gone) / l) : 0, e = float(k) / float(n);
+            const float l = clay::length(s[i].at - s[i - 1].at), t = l > 0 ? min(1.0f, (want - gone) / l) : 0, e = along_;
+            if (strip) {
+                clay::Node q{s[i - 1].at + (s[i].at - s[i - 1].at) * t, s[i - 1].r + (s[i].r - s[i - 1].r) * t, clay::unit(s[i - 1].up + (s[i].up - s[i - 1].up) * t), 0.12f + 0.88f * flat_};
+                const float in_ = min(1.0f, e / 0.45f), rise = in_ * in_ * (3 - 2 * in_), wide = taper ? (0.8f + 0.35f * rise) * powf(max(0.0f, 1 - powf(e, 1.4f * powf(4.5f, 1 - sharp_))), 0.6f + 0.4f * min(1.0f, sharp_ / 0.64f)) : 1;
+                q.at = q.at + q.up * (r * (taper ? -q.flat * (1 - rise) * 1.08f : 0) + 0.35f * lift_ * lift_ * rise + r * flick_ * 2.5f * e * e * e);
+                q.r = max(0.004f, q.r * wide);
+                o.push_back(q);
+                continue;
+            }
             o.push_back({s[i - 1].at + (s[i].at - s[i - 1].at) * t, (s[i - 1].r + (s[i].r - s[i - 1].r) * t) * (taper ? max(0.05f, min(1.0f, 0.6f + e * 2) * sqrtf(max(0.0f, 1 - e * e))) : 1)});
         }
         clay::Piece one = clay::tube(o);
@@ -390,7 +780,7 @@ private:
         const std::vector<clay::Node> n = path_;
         path_.clear();
         const int k = w.active, o = mirror ? w.twin(k) : -1;
-        auto again_ = [&](int part, const clay::Piece& p, bool with) { clay::Piece q = p; uint32_t p0, p1; w.m.range(part, &p0, &p1); const uint32_t c = p1 > p0 ? w.m.color[p0] & 0xffffff : clay::BARE; for (uint32_t& v : q.color) v = c; q.part.shown = w.m.parts[size_t(part)].shown; w.splice(part, 1, {q}, k, with); };
+        auto again_ = [&](int part, const clay::Piece& p, bool with) { clay::Piece q = p; uint32_t p0, p1; w.m.range(part, &p0, &p1); const uint32_t c = p1 > p0 ? w.m.color[p0] & 0xffffff : clay::BARE; for (uint32_t& v : q.color) v = c; q.part.like(w.m.parts[size_t(part)]); w.splice(part, 1, {q}, k, with); };
         const clay::Piece one = clay::tube(n);
         const bool pair = o >= 0 && !w.m.parts[size_t(o)].nodes.empty();
         again_(k, one, false);
@@ -415,6 +805,148 @@ private:
         p.part.kind = clay::LATHE;
         w.splice(int(w.m.parts.size()), 0, {p}, int(w.m.parts.size()));
         tool = MOVE;
+    }
+    bool rim_of(std::vector<G::PointF>* line, std::vector<V>* deep) const {
+        const stage::Camera c(view.look);
+        const int STEP = 2, gw = vw / STEP + 3, gh = vh / STEP + 3;
+        std::vector<uint8_t> in(size_t(gw) * size_t(gh));
+        uint32_t p0, p1, t0, t1;
+        w.m.range(w.active, &p0, &p1, &t0, &t1);
+        std::vector<G::PointF> s(p1 - p0);
+        clay::each(int((p1 - p0 + 4095) / 4096), [&](int k) { for (uint32_t i = uint32_t(k) * 4096, z = min(p1 - p0, i + 4096); i < z; ++i) c.where(w.m.p[p0 + i], vw, vh, &s[i].X, &s[i].Y); });
+        for (uint32_t t = t0; t < t1; ++t) {
+            const uint32_t* q = &w.m.tri[size_t(t) * 3];
+            const G::PointF a = s[q[0] - p0], b = s[q[1] - p0], d = s[q[2] - p0];
+            const int x0 = max(1, int(min(a.X, min(b.X, d.X)) / STEP)), x1 = min(gw - 2, int(max(a.X, max(b.X, d.X)) / STEP) + 1), y0 = max(1, int(min(a.Y, min(b.Y, d.Y)) / STEP)), y1 = min(gh - 2, int(max(a.Y, max(b.Y, d.Y)) / STEP) + 1);
+            const float area = (b.X - a.X) * (d.Y - a.Y) - (b.Y - a.Y) * (d.X - a.X);
+            if (area == 0) continue;
+            for (int y = y0; y <= y1; ++y) for (int x = x0; x <= x1; ++x) {
+                const float px_ = float(x * STEP), py = float(y * STEP), u = ((b.X - px_) * (d.Y - py) - (b.Y - py) * (d.X - px_)) / area, v = ((d.X - px_) * (a.Y - py) - (d.Y - py) * (a.X - px_)) / area;
+                if (u >= -1e-4f && v >= -1e-4f && u + v <= 1.0001f) in[size_t(y) * size_t(gw) + size_t(x)] = 1;
+            }
+        }
+        std::vector<POINT> best;
+        std::vector<uint8_t> seen(in.size());
+        static const int DX[] = {1, 1, 0, -1, -1, -1, 0, 1}, DY[] = {0, 1, 1, 1, 0, -1, -1, -1};
+        for (int y = 1; y < gh - 1; ++y) for (int x = 1; x < gw - 1; ++x) {
+            const size_t i = size_t(y) * size_t(gw) + size_t(x);
+            if (!in[i] || in[i - 1] || seen[i]) continue;
+            std::vector<POINT> o;
+            int cx = x, cy = y, way = 6;
+            for (size_t n = 0; n < in.size(); ++n) {
+                o.push_back({cx, cy});
+                seen[size_t(cy) * size_t(gw) + size_t(cx)] = 1;
+                int k = 0;
+                for (; k < 8; ++k) { const int d = (way + 6 + k) % 8, nx = cx + DX[d], ny = cy + DY[d]; if (nx < 1 || ny < 1 || nx > gw - 2 || ny > gh - 2 || !in[size_t(ny) * size_t(gw) + size_t(nx)]) continue; cx = nx; cy = ny; way = d; break; }
+                if (k == 8 || (cx == x && cy == y)) break;
+            }
+            if (o.size() > best.size()) best.swap(o);
+        }
+        if (best.size() < 24) return false;
+        std::vector<G::PointF> l;
+        const int n = int(best.size());
+        for (int i = 0; i < n; i += 3) { float x = 0, y = 0; for (int k = -4; k <= 4; ++k) { x += float(best[size_t((i + k + n) % n)].x); y += float(best[size_t((i + k + n) % n)].y); } l.push_back({x / 9 * STEP, y / 9 * STEP}); }
+        const int CELL = 8, bw = vw / CELL + 3, bh = vh / CELL + 3;
+        std::vector<std::vector<uint32_t>> box(size_t(bw) * size_t(bh));
+        const V eye_ = c.from_eye({0, 0, c.distance});
+        for (uint32_t i = p0; i < p1; ++i) {
+            if (fabsf(clay::dot(w.m.n[i], clay::unit(eye_ - w.m.p[i]))) > 0.45f) continue;
+            const int bx = int(s[i - p0].X / CELL) + 1, by = int(s[i - p0].Y / CELL) + 1;
+            if (bx > 0 && by > 0 && bx < bw && by < bh) box[size_t(by) * size_t(bw) + size_t(bx)].push_back(i);
+        }
+        line->clear(); deep->clear();
+        for (const G::PointF& q : l) {
+            const int bx = int(q.X / CELL) + 1, by = int(q.Y / CELL) + 1;
+            float least = 1e9f;
+            uint32_t id = 0;
+            for (int y = max(1, by - 2); y <= min(bh - 1, by + 2); ++y) for (int x = max(1, bx - 2); x <= min(bw - 1, bx + 2); ++x) for (uint32_t i : box[size_t(y) * size_t(bw) + size_t(x)]) { const float d = hypotf(s[i - p0].X - q.X, s[i - p0].Y - q.Y); if (d < least) { least = d; id = i; } }
+            if (least > 14) continue;
+            line->push_back(q);
+            deep->push_back(w.m.p[id]);
+        }
+        return line->size() > 7;
+    }
+    void end_rim() {
+        const std::vector<POINT> t = std::move(trail);
+        trail.clear();
+        std::vector<G::PointF> want;
+        for (POINT p : t) if (want.empty() || hypotf(float(p.x) - want.back().X, float(p.y) - want.back().Y) >= 2) want.push_back({float(p.x), float(p.y)});
+        if (want.size() < 3 || w.active >= int(w.m.parts.size())) return;
+        const auto walk = [](const std::vector<G::PointF>& l, std::vector<float>* at_) { at_->assign(1, 0); for (size_t i = 1; i < l.size(); ++i) at_->push_back(at_->back() + hypotf(l[i].X - l[i - 1].X, l[i].Y - l[i - 1].Y)); return at_->back(); };
+        std::vector<float> wa, ca;
+        float len = walk(want, &wa);
+        const bool whole = len > float(px(120)) && hypotf(want[0].X - want.back().X, want[0].Y - want.back().Y) < len * 0.06f;
+        const auto on = [&](float s) { const size_t i = size_t(std::lower_bound(wa.begin(), wa.end(), s) - wa.begin()); if (i == 0) return want[0]; if (i >= wa.size()) return want.back(); const float k = (s - wa[i - 1]) / max(1e-6f, wa[i] - wa[i - 1]); return G::PointF(want[i - 1].X + (want[i].X - want[i - 1].X) * k, want[i - 1].Y + (want[i].Y - want[i - 1].Y) * k); };
+        SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_WAIT)));
+        base = w.m.edge(w.active) * 2.1f;
+        w.begin();
+        bool found = false;
+        for (int turn_ = 0; turn_ < 6; ++turn_) {
+            std::vector<G::PointF> line;
+            std::vector<V> deep;
+            if (!rim_of(&line, &deep)) break;
+            const int n = int(line.size());
+            const auto close_to = [&](G::PointF p) { int best = 0; float least = 1e9f; for (int i = 0; i < n; ++i) { const float d = hypotf(line[size_t(i)].X - p.X, line[size_t(i)].Y - p.Y); if (d < least) { least = d; best = i; } } return best; };
+            const int a = close_to(want[0]), b = whole ? a : close_to(want.back());
+            std::vector<int> pick;
+            float least = 1e30f;
+            for (int way : {1, -1}) {
+                std::vector<int> o{a};
+                for (int i = (a + way + n) % n; int(o.size()) < n && (whole || o.back() != b); i = (i + way + n) % n) o.push_back(i);
+                std::vector<G::PointF> l;
+                for (int i : o) l.push_back(line[size_t(i)]);
+                std::vector<float> at_;
+                const float all = max(1e-3f, walk(l, &at_));
+                float off = 0;
+                for (size_t i = 0; i < l.size(); ++i) { const G::PointF q = on(at_[i] / all * len); off += hypotf(q.X - l[i].X, q.Y - l[i].Y); }
+                off /= float(l.size());
+                if (off < least) { least = off; pick = o; ca = at_; }
+            }
+            if (pick.size() < 3) break;
+            const float all = max(1e-3f, ca.back());
+            std::vector<V> at_, by;
+            const stage::Camera c(view.look);
+            if (!turn_ && !whole) {
+                std::vector<G::PointF> o;
+                const float m = float(pick.size() - 1);
+                for (size_t i = 0; i < pick.size(); ++i) {
+                    const G::PointF p = line[size_t(pick[i])], q = on(ca[i] / all * len);
+                    const float t = min(1.0f, min(float(i), m - float(i)) / (m * 0.22f)), k = t * t * (3 - 2 * t);
+                    o.push_back({p.X + (q.X - p.X) * k, p.Y + (q.Y - p.Y) * k});
+                }
+                want.swap(o);
+                len = walk(want, &wa);
+            }
+            for (size_t i = 0; i < pick.size(); ++i) {
+                const G::PointF p = line[size_t(pick[i])];
+                G::PointF q = on(ca[i] / all * len);
+                if (turn_) { float best = 1e9f; G::PointF near_ = q; for (size_t k = 0; k + 1 < want.size(); ++k) { const float dx = want[k + 1].X - want[k].X, dy = want[k + 1].Y - want[k].Y, m = dx * dx + dy * dy, s = m > 0 ? min(1.0f, max(0.0f, ((p.X - want[k].X) * dx + (p.Y - want[k].Y) * dy) / m)) : 0, d = hypotf(want[k].X + dx * s - p.X, want[k].Y + dy * s - p.Y); if (d < best) { best = d; near_ = {want[k].X + dx * s, want[k].Y + dy * s}; } } q = near_; }
+                const auto side_ = [&](int by_) { const int m = int(pick.size()), j = int(i) + by_; return line[size_t(pick[size_t(whole ? (j + m) % m : min(m - 1, max(0, j)))])]; };
+                const G::PointF before_ = side_(-4), after_ = side_(4);
+                const float tx = after_.X - before_.X, ty = after_.Y - before_.Y, tt = tx * tx + ty * ty;
+                if (tt > 1) { const float s = ((q.X - p.X) * tx + (q.Y - p.Y) * ty) / tt; q.X -= tx * s; q.Y -= ty * s; }
+                const float k = far_of(deep[size_t(pick[i])]);
+                at_.push_back(deep[size_t(pick[i])]);
+                by.push_back(c.from_eye({(q.X - p.X) * k, (p.Y - q.Y) * k, 0}));
+            }
+            const int cnt = int(at_.size()), span = max(1, int(float(cnt) * (whole ? 0.03f : 0.08f) / float(1 << turn_)));
+            const auto calm = [&](std::vector<V>* l, int reach_, int times) {
+                for (int again_ = 0; again_ < times; ++again_) {
+                    std::vector<V> o(*l);
+                    for (int i = 0; i < cnt; ++i) { V sum; float n_ = 0; for (int k = -reach_; k <= reach_; ++k) { const int j = whole ? (i + k + cnt * 4) % cnt : min(cnt - 1, max(0, i + k)); sum = sum + (*l)[size_t(j)]; ++n_; } o[size_t(i)] = sum * (1 / n_); }
+                    l->swap(o);
+                }
+            };
+            calm(&at_, 3, 2);
+            calm(&by, span, 3);
+            static const float SCALE[6] = {1, 1, 0.8f, 0.6f, 0.5f, 0.4f};
+            w.bend(at_, by, pixels() * SCALE[turn_] * far_of(at_[at_.size() / 2]), mirror);
+            found = true;
+        }
+        const unsigned before = w.count;
+        w.end();
+        if (!found) said = L"沿着模型的边画。";
+        else if (w.count != before) mend();
     }
     void end_cut() {
         const std::vector<POINT> t = std::move(trail);
@@ -473,8 +1005,7 @@ private:
         if (r1 != clay::FINE || r2 != clay::FINE) { said = r1 == clay::EMPTY ? L"这样会把整个部件切掉。" : L"太密了，切不了。"; return; }
         std::vector<clay::Piece> in{rest.piece(0)};
         if (two) in.push_back(off.piece(0));
-        const int kind = w.m.parts[size_t(k)].kind;
-        for (clay::Piece& p : in) p.part.kind = kind;
+        for (clay::Piece& p : in) p.part.like(w.m.parts[size_t(k)]);
         std::vector<clay::Piece> in2;
         if (o >= 0) for (const clay::Piece& p : in) in2.push_back(clay::moved(p, FLIP));
         const int n = int(in.size());
@@ -490,13 +1021,21 @@ private:
         right = button == 1;
         pressed = hard;
         clay::Hit h;
-        const bool on = at(p, &h);
+        const bool on = at(p, &h, tool == STAMP || tool == MOVE || brushy() ? mine() : -1);
+        const int grip = tool == STAMP && button == 0 && !lamp ? print_handle(p) : 0;
         if (GetKeyState(VK_SPACE) < 0 || button == 2) doing = SHIFT_;
         else if (button == 0 && lamp) doing = LIGHT;
         else if (button == 1) doing = TURN;
-        else if (tool == TUBES && node_at(p) >= 0) { node = node_at(p); path_ = w.m.parts[size_t(w.active)].nodes; held = path_[size_t(node)].at; held_far = far_of(held); base = path_[size_t(node)].r; doing = NODE; }
-        else if (tool == TUBES) { path_.clear(); path_depth = stage::Camera(view.look).to_eye(find_heart() ? heart : V{}).z; doing = STROKE; tube_point(p, hard); }
-        else if (tool == SPIN || tool == CUTS) { trail.assign(1, p); doing = STROKE; }
+        else if (tubing() && node_at(p) >= 0) { node = node_at(p); path_ = w.m.parts[size_t(w.active)].nodes; held = path_[size_t(node)].at; held_far = far_of(held); base = path_[size_t(node)].r; doing = NODE; }
+        else if (tubing()) { path_.clear(); path_up = stage::Camera(view.look).from_eye({0, 0, 1}); path_depth = stage::Camera(view.look).to_eye(find_heart() ? heart : V{}).z; doing = STROKE; tube_point(p, hard); }
+        else if (grip) begin_print(p, grip, h);
+        else if (tool == STAMP) {
+            const int i = on ? print_under(h) : -1;
+            if (i >= 0) { w.active = h.part; print_at = i; begin_print(p, 1, h); }
+            else { if (on && h.part != w.active) w.active = h.part; else print_at = -1; doing = TURN; }
+            again();
+        }
+        else if (tool == SPIN || tool == CUTS || tool == RIM || tool == GRADE) { trail.assign(1, p); doing = STROKE; }
         else if (tool == MOVE) {
             const int k = handle_at(p);
             if (k != NONE) begin_pose(p, k);
@@ -508,6 +1047,7 @@ private:
             brush.tool = shift ? int(clay::SMOOTH) : tool;
             brush.invert = invert != ctrl;
             brush.mirror = mirror;
+            brush.alone = only_;
             brush.color = host.color();
             brush.radius = pixels() * far_of(h.at);
             brush.by = {};
@@ -516,6 +1056,8 @@ private:
             base = w.m.edge(h.part) * 2.1f;
             w.begin(h.at, brush);
             held = h.at; held_far = far_of(h.at);
+            painted.clear();
+            trail.clear();
             if (brush.tool == clay::GRAB) { doing = HOLD; w.hold(brush, h.at); }
             else { doing = BRUSH; left = 0; if (brush.tool == clay::PULL) left = 1; else along(p, hard, true); }
         }
@@ -565,6 +1107,7 @@ private:
             break;
         }
         case POSE: pose_to(p, GetKeyState(VK_SHIFT) < 0); last = p; break;
+        case PRINT: if (moved) print_to(p, GetKeyState(VK_SHIFT) < 0); last = p; break;
         case NODE: {
             clay::Node& n = path_[size_t(node)];
             if (GetKeyState(VK_CONTROL) < 0) n.r = max(0.004f, base * powf(1.012f, float(p.x - down.x)));
@@ -574,7 +1117,7 @@ private:
         }
         case STROKE:
             if (abs(p.x - last.x) + abs(p.y - last.y) < px(3)) return;
-            if (tool == TUBES) tube_point(p, hard); else trail.push_back(p);
+            if (tubing()) tube_point(p, hard); else trail.push_back(p);
             last = p;
             break;
         case TURN: if (moved) stage::turn(&view.look, dx * 0.009f, dy * 0.009f); last = p; break;
@@ -587,15 +1130,15 @@ private:
         default: {
             clay::Hit h;
             const bool had_ = view.ring;
-            if (tool >= clay::TOOLS && !lamp) {
+            if (!brushy() && !lamp) {
                 const int was = hot * 100 + node;
                 hot = handle_at(p);
-                node = tool == TUBES ? node_at(p) : -1;
+                node = tubing() ? node_at(p) : -1;
                 view.ring = false;
                 if (was == hot * 100 + node && !had_) return;
                 break;
             }
-            view.ring = !lamp && at(p, &h);
+            view.ring = !lamp && at(p, &h, mine());
             if (view.ring) { view.at = h.at; view.normal = h.normal; view.radius = pixels() * far_of(h.at); }
             else if (!had_) return;
         }
@@ -609,12 +1152,49 @@ private:
             const unsigned before = w.count;
             w.end();
             if (w.count != before && (brush.tool == clay::GRAB || brush.tool == clay::PULL)) mend();
+            if (brush.tool == clay::PAINT) finer(w.count != before);
+            if (brush.tool == DENSE) end_dense();
             again();
         }
+        if (was == PRINT) { w.end(); prints_were.clear(); again(); }
         if (was == POSE) { const unsigned before = w.count; const bool part = w.covered(); w.end(); if (part && w.count != before) mend(); handle = NONE; again(); }
-        if (was == STROKE || was == NODE) { if (was == NODE) { if (moved) end_node(); else path_.clear(); } else if (tool == TUBES) end_tube(); else if (tool == SPIN) end_spin(); else end_cut(); again(); }
+        if (was == STROKE || was == NODE) { if (was == NODE) { if (moved) end_node(); else path_.clear(); } else if (tubing()) end_tube(); else if (tool == SPIN) end_spin(); else if (tool == RIM) end_rim(); else if (tool == GRADE) end_grade(); else end_cut(); again(); }
         if (was == TURN && !moved && right) { clay::Hit h; if (at(p, &h)) { host.set_color(h.color); again(); } }       // as in SAI2: the right button takes the colour
         redraw();
+    }
+    void finer(bool did) {
+        if (painted.empty()) return;
+        float least = 1e9f, most = 0;
+        for (const auto& d : painted) { least = min(least, d.first.radius); most = max(most, d.first.radius); }
+        const float want = max(0.0016f, least * 0.3f);
+        if (want > base * 0.6f || w.m.tri.size() > size_t(clay::MOST) * 2) return;
+        const int then = w.active, other = w.other();
+        std::vector<V> at_, flip;
+        for (const auto& d : painted) { at_.push_back(d.second); flip.push_back({-d.second.x, d.second.y, d.second.z}); }
+        const float reach = most * 5 + base * 0.6f;
+        std::vector<std::pair<int, clay::Piece>> in;
+        if (did) w.undo();
+        for (int k : {then, other}) {
+            if (!in.empty() && in[0].first == k) continue;
+            std::vector<uint8_t> on = w.near_to(at_, reach, k);
+            if (brush.mirror) { const std::vector<uint8_t> o = w.near_to(flip, reach, k); for (size_t i = 0; i < on.size(); ++i) on[i] |= o[i]; }
+            clay::Piece p = w.m.piece(k);
+            std::vector<uint8_t> core = w.near_to(at_, most + want, k);
+            if (brush.mirror) { const std::vector<uint8_t> o = w.near_to(flip, most + want, k); for (size_t i = 0; i < core.size(); ++i) core[i] |= o[i]; }
+            bool coarse = false, any = false;
+            for (uint8_t c : core) any |= c != 0;
+            for (size_t t = 0; t < p.tri.size() && !coarse && any; t += 3) for (int i = 0; i < 3; ++i) if (core[p.tri[t + size_t(i)]] && clay::length(p.p[p.tri[t + size_t(i)]] - p.p[p.tri[t + size_t((i + 1) % 3)]]) > want * 1.3f) { coarse = true; break; }
+            if ((coarse || !any) && clay::refine(&p, want, &on)) in.push_back({k, std::move(p)});
+        }
+        if (in.empty()) { if (did) w.redo(); return; }
+        bool with = false;
+        for (auto& p : in) { w.splice(p.first, 1, {std::move(p.second)}, then, with); with = true; }
+        w.begin(at_[0], painted[0].first);
+        for (const auto& d : painted) w.dab(d.first, d.second);
+        const unsigned was = w.count;
+        w.end();
+        if (w.count != was) w.join();
+        painted.clear();
     }
     void mend() {
         const int then = w.active;
@@ -638,7 +1218,7 @@ private:
         SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_WAIT)));
         clay::Mesh m;
         const bool face = shape == clay::HEAD || shape == clay::COMIC;
-        if (afresh || w.m.parts.empty()) {
+        if (afresh || w.m.parts.empty() || (face && plain && w.count == untouched)) {
             clay::make(shape, face ? max(200, detail()) : detail(), &m);
             w.replace(std::move(m));
         } else {
@@ -658,7 +1238,8 @@ private:
         said = L"";
         redraw();
     }
-    bool afresh = false;
+    bool afresh = false, plain = false;
+    unsigned untouched = 0;
     void choose_shape(const RECT& r) {
         board::Part all{board::Part::TILES}, how{board::Part::COLUMN};
         for (int i = 0; i < clay::SHAPES; ++i) all.items.push_back({i + 1, SHAPES_[i].icon, SHAPES_[i].name});
@@ -682,7 +1263,9 @@ private:
         clay::Matrix x = flip ? FLIP : clay::Matrix();
         if (!flip) x.by = stage::Camera(view.look).from_eye({clay::length(w.m.box(w.active).hi - w.m.box(w.active).lo) * 0.2f, 0, 0});
         const int n = int(w.m.parts.size());
-        w.splice(n, 0, {clay::moved(w.m.piece(w.active), x)}, flip ? w.active : n);
+        std::vector<clay::Piece> in{clay::moved(w.m.piece(w.active), x)};
+        own_pairs(&in);
+        w.splice(n, 0, std::move(in), flip ? w.active : n);
         if (!flip) tool = MOVE;
         redraw();
     }
@@ -697,7 +1280,12 @@ private:
         clay::Mesh o;
         const clay::Why why = clay::combine(a, clay::Mesh(), clay::TOGETHER, clay::cell_of(a), &o);
         if (why != clay::FINE) { said = L"太密了，合并不了。"; return; }
+        if (fuse_ > 0.005f) { const clay::Box b = o.all(); clay::fuse(&o, a, fuse_ * 0.08f * max(b.hi.x - b.lo.x, max(b.hi.y - b.lo.y, b.hi.z - b.lo.z))); }
         o.parts[0].kind = clay::MODEL;
+        for (const clay::Part& p : a.parts) {
+            if (o.parts[0].name.empty()) o.parts[0].name = p.name;
+            for (const clay::Print& q : p.prints) if (o.parts[0].prints.size() < clay::PRINTS) o.parts[0].prints.push_back(q);
+        }
         in.insert(in.begin(), o.piece(0));
         w.splice(0, int(w.m.parts.size()), std::move(in), 0);
         said = L"合成一块了。";
@@ -718,7 +1306,7 @@ private:
             clay::Mesh n;
             if (clay::combine(a, knife, clay::MINUS, clay::cell_of(a), &n) != clay::FINE) { said = L"减不了：会减光，或者太密了。"; return; }
             clay::Piece p = n.piece(0);
-            p.part.kind = w.m.parts[size_t(o)].kind;
+            p.part.like(w.m.parts[size_t(o)]);
             out.push_back({o, std::move(p)});
         }
         if (out.empty()) { said = L"这个部件没有碰到别的部件。"; return; }
@@ -775,6 +1363,7 @@ private:
             std::vector<clay::Piece> in;
             for (int k = 0; k < int(m.parts.size()); ++k) in.push_back(m.piece(k));
             const int n = int(w.m.parts.size());
+            own_pairs(&in);
             w.splice(n, 0, std::move(in), n);
             tool = MOVE;
         } else w.replace(std::move(m));
@@ -799,7 +1388,7 @@ private:
         clay::Mesh m;
         if (w.active >= int(w.m.parts.size())) return;
         const clay::Why why = clay::remesh(w.m.only({w.active}), detail(), &m);
-        if (why == clay::FINE) { clay::Piece p = m.piece(0); p.part.kind = w.m.parts[size_t(w.active)].kind; w.splice(w.active, 1, {p}, w.active); said = L"重新布好了。"; }
+        if (why == clay::FINE) { clay::Piece p = m.piece(0); p.part.like(w.m.parts[size_t(w.active)]); w.splice(w.active, 1, {p}, w.active); said = L"重新布好了。"; }
         else said = why == clay::TOO_FINE ? L"太细了，把精细度调低一点。" : L"没有东西可以重铺。";
         redraw();
     }
@@ -850,7 +1439,7 @@ private:
         Kept k;
         k.model = print();
         if (!k.model) return 0;
-        k.look = view.look; k.style = view.style; k.inked = view.inked; k.cast = view.cast; k.shade = int(view.shade);
+        k.look = view.look; k.style = view.style; k.inked = view.inked; k.cast = int(view.cast) | int(mild_ * 100 + 0.5f) << 8; k.shade = int(view.shade);
         k.edge = edge_; k.soft = soft_; k.dark = dark_; k.weight = weight_; k.inner = inner_;
         const std::wstring where = shelf(L"layers");
         int most = 0;
@@ -872,7 +1461,7 @@ private:
             if (!store::read_file(model_file(k.model), &d, LARGEST) || !clay::load(d, &m, &l)) { said = L"没有找到这个图层的模型。"; return; }
             w.replace(std::move(m));
         }
-        view.look = k.look; view.style = k.style; view.inked = k.inked != 0; view.cast = k.cast != 0; view.shade = uint32_t(k.shade) & 0xffffff;
+        view.look = k.look; view.style = k.style; view.inked = k.inked != 0; view.cast = k.cast & 1; mild_ = float(min(100, k.cast >> 8 & 255)) / 100; view.shade = uint32_t(k.shade) & 0xffffff;
         edge_ = k.edge; soft_ = k.soft; dark_ = k.dark; weight_ = k.weight; inner_ = k.inner;
         lens = min(1.0f, max(0.0f, log2f(view.look.lens / 24) / 3));
         said = L"取回来了，模型和角度都是当时的。";
@@ -1004,7 +1593,14 @@ private:
     }
     void step(bool back_) { if (back_ ? w.undo() : w.redo()) { said.clear(); redraw(); } again(); }
     void from_side(float yaw, float pitch) { stage::side(&view.look, yaw, pitch); view.look.x = view.look.y = 0; redraw(); }
-    void files(const std::vector<std::wstring>& f) override { if (!f.empty()) open_file(f[0]); again(); }
+    void files(const std::vector<std::wstring>& f) override {
+        if (f.empty()) return;
+        const size_t dot_ = f[0].rfind(L'.');
+        std::wstring end_ = dot_ == std::wstring::npos ? L"" : f[0].substr(dot_);
+        for (wchar_t& c : end_) c = wchar_t(towlower(c));
+        if (end_ == L".png" || end_ == L".jpg" || end_ == L".jpeg" || end_ == L".bmp" || end_ == L".gif" || end_ == L".tif" || end_ == L".tiff") print_file(f[0]); else open_file(f[0]);
+        again();
+    }
     bool key(WPARAM k) override {
         const bool ctrl = GetKeyState(VK_CONTROL) < 0, shift = GetKeyState(VK_SHIFT) < 0;
         if (ctrl && k == 'Z') { step(!shift); return true; }
@@ -1014,7 +1610,9 @@ private:
         if (k >= '1' && k <= '9') { tool = int(k - '1'); lamp = false; again(); return true; }
         if (k == VK_OEM_4) { size = max(0.0f, size - 0.04f); again(); return true; }
         if (k == VK_OEM_6) { size = min(1.0f, size + 0.04f); again(); return true; }
-        if (k == VK_DELETE) { drop_part(); again(); return true; }
+        if (k == VK_DELETE) { if (tool == STAMP) drop_print(); else drop_part(); again(); return true; }
+        if (k == VK_F2) { rename_(); return true; }
+        if (k == 'O') { only_ = !only_; again(); redraw(); return true; }
         const int hand = k == 'M' ? int(clay::MASK) : k == 'G' ? int(MOVE) : k == 'T' ? int(TUBES) : k == 'C' ? int(CUTS) : -1;
         if (hand >= 0) { tool = hand; lamp = false; again(); redraw(); return true; }
         if (k == 'I' && tool == clay::MASK) { w.cover(clay::INVERT); again(); redraw(); return true; }
@@ -1036,6 +1634,7 @@ private:
     void wheel(POINT p, int by) override { if (PtInRect(&list, p)) { scroll = max(0, scroll - by * 2); again(); } }
     void tile(G::Graphics& g, const RECT& r, icon::Id id, const wchar_t* name, std::function<void()> go, bool on, bool can = true) {
         button(g, r, L"", std::move(go), on, can);
+        known_as(name);
         const uint32_t c = can ? ink() : mix(back(), ink(), 0.35);
         icon::draw(g, id, {r.left, r.top + px(3), r.right, r.top + px(23)}, px(17), c);
         text(g, name, {r.left, r.top + px(22), r.right, r.bottom - px(2)}, px(11), c);
@@ -1049,10 +1648,10 @@ private:
         g.FillRectangle(&line, x0, mid - px(1), x1 - x0, px(3));
         g.FillRectangle(&done, x0, mid - px(1), x - x0, px(3));
         g.FillEllipse(&knob, x - px(6), mid - px(6) + px(1) / 2, px(12), px(12));
-        slides.push_back({r, v});
+        slides.push_back({r, v, name});
     }
     void paint(G::Graphics& g, Buffer& b) override {
-        const int m = px(10), rail = px(124), side = px(172), top = px(44), low = px(74), g4 = px(4);
+        const int m = px(10), rail = px(182), side = px(172), top = px(44), low = px(74), g4 = px(4);
         slides.clear();
         int x = m;
         const int y = px(9);
@@ -1071,24 +1670,41 @@ private:
         text(g, many, {b.w - m - side, y, b.w - m, y + px(26)}, px(12), soft(), 2);
 
         // the hand
-        static const int ORDER[] = {clay::HEAP, clay::SWELL, clay::PULL, clay::GRAB, clay::SMOOTH, clay::FLAT, clay::PINCH, clay::CREASE, clay::PAINT, clay::MASK, MOVE, CUTS, TUBES, SPIN};
-        const int half = (rail - px(12) - g4) / 2;
+        static const int ORDER[] = {clay::HEAP, clay::SWELL, clay::PULL, clay::GRAB, clay::SMOOTH, clay::FLAT, clay::PINCH, clay::CREASE, DENSE, clay::PAINT, GRADE, STAMP, clay::MASK, MOVE, RIM, TUBES, LOCKS, SPIN, CUTS};
+        const int half = (rail - px(12) - g4) / 2, third = (rail - px(12) - 2 * g4) / 3;
         int yy = top;
         for (int i = 0; i < HANDS; ++i) {
-            const int t = ORDER[i], tx = m + (i % 2) * (half + g4), ty = top + (i / 2) * px(45);
-            tile(g, {tx, ty, tx + half, ty + px(41)}, TILES[t].icon, TILES[t].name, [this, t] { tool = t; lamp = false; hot = NONE; said.clear(); if (t == clay::PAINT && view.style != stage::CEL) view.style = stage::COLOR; redraw(); }, tool == t && !lamp);
+            const int t = ORDER[i], tx = m + (i % 3) * (third + g4), ty = top + (i / 3) * px(45);
+            tile(g, {tx, ty, tx + third, ty + px(41)}, TILES[t].icon, TILES[t].name, [this, t] { tool = t; lamp = false; hot = NONE; said.clear(); if (t == clay::PAINT || t == GRADE || t == STAMP) colored(); redraw(); }, tool == t && !lamp);
             yy = ty + px(45);
         }
         yy += px(6);
         const RECT wide{m, 0, m + rail - px(12), 0};
         auto slot = [&](int high) { const RECT r{wide.left, yy, wide.right, yy + px(high)}; yy += px(high + 4); return r; };
         auto pair = [&](icon::Id a, const wchar_t* an, std::function<void()> ago, icon::Id c, const wchar_t* cn, std::function<void()> cgo) { const RECT r = slot(41); tile(g, {r.left, r.top, r.left + half, r.bottom}, a, an, std::move(ago), false); tile(g, {r.left + half + g4, r.top, r.right, r.bottom}, c, cn, std::move(cgo), false); };
-        if (tool < clay::TOOLS || tool == TUBES) slider(g, slot(36), L"大小", std::to_wstring(int(pixels() * 96 / float(px(96)) + 0.5f)), &size);
+        if (brushy() || tubing() || tool == RIM) slider(g, slot(36), L"大小", std::to_wstring(int(pixels() * 96 / float(px(96)) + 0.5f)), &size);
         if (tool < clay::TOOLS && tool != clay::PULL && tool != clay::GRAB) slider(g, slot(36), L"力度", std::to_wstring(int(strength * 100 + 0.5f)), &strength);
         if (tool != SPIN) labeled(g, slot(26), icon::MIRROR, L"对称", [this] { mirror = !mirror; redraw(); }, mirror);
         if (tool == clay::HEAP || tool == clay::SWELL || tool == clay::PINCH || tool == clay::CREASE) labeled(g, slot(26), icon::NEGATE, L"反向", [this] { invert = !invert; }, invert);
         shown = host.color();
-        if (tool == clay::PAINT || tool == TUBES) {
+        if (tool == STAMP) {
+            const bool any = chosen_print() != nullptr;
+            pair(icon::LAYERS, L"印图层", [this] { print_layer(); }, icon::IMAGE, L"印图片", [this] { ask_print(); });
+            const RECT a = slot(26), b_ = slot(26);
+            labeled(g, {a.left, a.top, a.left + half, a.bottom}, icon::REFRESH, L"换图", [this] { swap_print(); }, false, any);
+            labeled(g, {a.left + half + g4, a.top, a.right, a.bottom}, icon::BACKDROP, L"重印", [this] { print_again(); }, false, any);
+            labeled(g, b_, icon::TRASH, L"删印花", [this] { drop_print(); }, false, any);
+        }
+        if (tool == GRADE) {
+            const RECT c = slot(26);
+            const uint32_t a = shown & 0xffffff, b_ = clear_ ? back() : other_color();
+            G::LinearGradientBrush now(G::Rect(INT(c.left) - 1, INT(c.top), INT(c.right - c.left) + 2, INT(c.bottom - c.top)), argb(a), argb(b_), G::LinearGradientModeHorizontal);
+            g.FillRectangle(&now, INT(c.left), INT(c.top), INT(c.right - c.left), INT(c.bottom - c.top));
+            G::Pen edge(argb(host.look(theme::BORDER)));
+            g.DrawRectangle(&edge, INT(c.left), INT(c.top), INT(c.right - c.left - 1), INT(c.bottom - c.top - 1));
+            labeled(g, slot(26), icon::DROPLET, L"变透明", [this] { clear_ = !clear_; redraw(); }, clear_);
+        }
+        if (tool == clay::PAINT || tubing()) {
             const RECT c = slot(26);
             G::SolidBrush now(argb(shown));
             G::Pen edge(argb(host.look(theme::BORDER)));
@@ -1104,29 +1720,46 @@ private:
             labeled(g, slot(26), icon::SHELL, L"做外壳", [this] { wear(); });
         }
         if (tool == MOVE) labeled(g, slot(26), icon::CENTRE, L"居中", [this] { centre(); });
-        if (tool == TUBES) labeled(g, slot(26), icon::NIB, L"尖头", [this] { taper = !taper; }, taper);
+        if (tool == LOCKS) {
+            slider(g, slot(36), L"厚薄", std::to_wstring(int(flat_ * 100 + 0.5f)), &flat_);
+            slider(g, slot(36), L"抬高", std::to_wstring(int(lift_ * 100 + 0.5f)), &lift_);
+            slider(g, slot(36), L"翘尖", std::to_wstring(int(flick_ * 100 + 0.5f)), &flick_);
+            slider(g, slot(36), L"收尖", std::to_wstring(int(sharp_ * 100 + 0.5f)), &sharp_);
+        }
+        if (tubing()) labeled(g, slot(26), icon::NIB, L"尖头", [this] { taper = !taper; }, taper);
         if (tool == CUTS) labeled(g, slot(26), icon::APART, L"留下切块", [this] { apart = !apart; }, apart);
 
         // the parts
-        const int rx = b.w - m - side + px(10), rw = b.w - m - rx, half_ = (rw - g4) / 2, lined = view.style == stage::LINES || view.inked, looks = px((view.style == stage::CEL ? 270 : 130) + (view.style == stage::LINES ? 0 : 29) + (lined ? 37 : 0)), acts = px(94);
+        const int count_ = int(w.m.parts.size()), rx = b.w - m - side + px(10), rw = b.w - m - rx, half_ = (rw - g4) / 2, lined = view.style == stage::LINES || view.inked, looks = px((view.style == stage::CEL ? 270 : view.style == stage::COLOR ? 167 : 130) + (view.style == stage::LINES ? 0 : 29) + (lined ? 37 : 0)), acts = px(count_ > 1 ? 163 : 123);
         int ry = top;
         text(g, L"部件", {rx, ry, rx + rw, ry + px(20)}, px(12), soft(), 0);
+        labeled(g, {rx + rw - px(94), ry - px(6), rx + rw, ry + px(18)}, icon::SOLO, L"只动选中", [this] { only_ = !only_; redraw(); }, only_);
         ry += px(22);
         list = {rx, ry, rx + rw, b.h - low - looks - acts};
         const int high = px(28), fit = max(1, int(list.bottom - list.top) / high), count = int(w.m.parts.size());
         scroll = max(0, min(scroll, count - fit));
-        std::vector<int> number(size_t(count), 1);
-        for (int k = 0; k < count; ++k) for (int o = 0; o < k; ++o) if (w.m.parts[size_t(o)].kind == w.m.parts[size_t(k)].kind) ++number[size_t(k)];
         for (int k = scroll; k < min(count, scroll + fit); ++k, ry += high) {
             const Name n = kind_of(w.m.parts[size_t(k)].kind);
             const bool on = w.m.parts[size_t(k)].shown;
-            labeled(g, {rx, ry, rx + rw - px(32), ry + px(26)}, n.icon, (std::wstring(n.name) + L" " + std::to_wstring(number[size_t(k)])).c_str(), [this, k] { w.active = k; redraw(); }, k == w.active);
+            const std::wstring called = label(k);
+            labeled(g, {rx, ry, rx + rw - px(32), ry + px(26)}, n.icon, called.c_str(), [this, k] {
+                const ULONGLONG now = GetTickCount64();
+                const bool twice = row_last == k && k == w.active && now - row_time < GetDoubleClickTime();
+                row_last = k; row_time = twice ? 0 : now;
+                if (k != w.active) print_at = -1;
+                w.active = k;
+                redraw();
+                if (twice) rename_();
+            }, k == w.active);
             button(g, {rx + rw - px(28), ry, rx + rw, ry + px(26)}, on ? icon::EYE : icon::EYE_OFF, on ? L"藏起来" : L"显示", [this, k, on] { w.show(k, !on); redraw(); });
+            known_as(((on ? L"藏起来 " : L"显示 ") + called).c_str());
         }
         ry = b.h - low - looks - acts + px(4);
         struct Act { icon::Id i; const wchar_t* n; std::function<void()> go; bool can; };
         const Act ACTS[] = {{icon::COPY, L"复制", [this] { copy_(false); }, true}, {icon::MIRROR, L"镜像", [this] { copy_(true); }, true}, {icon::UNITE, L"合并", [this] { unite(); }, count > 1}, {icon::SUBTRACT, L"减去", [this] { subtract(); }, count > 1}, {icon::APART, L"拆开", [this] { split(); }, true}, {icon::TRASH, L"删除", [this] { drop_part(); }, count > 1}};
         for (int i = 0; i < 6; ++i) { const int ax = rx + (i % 2) * (half_ + g4), ay = ry + (i / 2) * px(29); labeled(g, {ax, ay, ax + half_, ay + px(26)}, ACTS[i].i, ACTS[i].n, ACTS[i].go, false, ACTS[i].can); }
+        labeled(g, {rx, ry + px(87), rx + rw, ry + px(113)}, icon::RENAME, L"改名", [this] { rename_(); });
+        if (count_ > 1) slider(g, {rx, ry + px(117), rx + rw, ry + px(151)}, L"融合", std::to_wstring(int(fuse_ * 100 + 0.5f)), &fuse_);
 
         // how it looks
         ry = b.h - low - looks + px(6);
@@ -1137,6 +1770,7 @@ private:
         ry += px(62);
         auto line = [&](int h) { const RECT r{rx, ry, rx + rw, ry + px(h)}; ry += px(h + 3); return r; };
         auto percent = [](float v) { return std::to_wstring(int(v * 100 + 0.5f)); };
+        if (view.style == stage::COLOR) slider(g, line(34), L"柔光", percent(mild_), &mild_);
         if (view.style == stage::CEL) {
             slider(g, line(34), L"影子大小", percent(edge_), &edge_);
             slider(g, line(34), L"边缘柔和", percent(soft_), &soft_);
@@ -1168,7 +1802,7 @@ private:
         }
 
         text(g, said, {m + rail + px(32), b.h - low + px(4), b.w - m - px(226), b.h - low + px(24)}, px(12), soft(), 0);
-        help(g, m + rail, b.h - low + px(3), L"拖空白处或右键拖动：转　滚轮：放大　空格拖动：平移\nShift：抹平　Ctrl：反向　[ ]：大小\n移动 G　遮罩 M　管子 T　剪切 C　对称 X　正面 F　灯光 L\n管子：拖圆点改形状，Ctrl 拖圆点改粗细\n剪切：画一圈切掉，画一条线切成两半");
+        help(g, m + rail, b.h - low + px(3), L"拖空白处或右键拖动：转　滚轮：放大　空格拖动：平移\nShift：抹平　Ctrl：反向　[ ]：大小\n移动 G　遮罩 M　管子 T　剪切 C　对称 X　正面 F　灯光 L\n只动选中 O　改名 F2 或双击\n印花：拖着走，角上放大缩小，上面的圆点转\n管子：拖圆点改形状，Ctrl 拖圆点改粗细\n剪切：画一圈切掉，画一条线切成两半");
         x = m;
         const int by = b.h - px(38);
         labeled(g, {x, by, x + px(72), by + px(26)}, icon::LAMP, L"灯光", [this] { lamp = !lamp; said.clear(); redraw(); }, lamp);
@@ -1196,17 +1830,30 @@ private:
         case WM_ERASEBKGND: return 1;
         case WM_PAINT: ValidateRect(h, nullptr); redraw(); return 0;
         case WM_SETCURSOR: SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(doing == TURN || doing == SHIFT_ ? IDC_SIZEALL : tool == MOVE ? IDC_ARROW : IDC_CROSS))); return TRUE;
+#ifdef PLUGIN_DEV
+        case WM_APP + 9: dev_hard = float(a) / 1000; return 0;
+        case WM_APP + 10: { if (a == 9) return LRESULT(w.m.parts.size()); if (a == 10) return w.active; if (w.active >= int(w.m.parts.size())) return 0; const clay::Box o = w.m.box(w.active); V q; const V in_[3] = {w.middle(&q) ? q : V{}, o.lo, o.hi}; const V& v = in_[min<size_t>(a / 3, 2)]; return LRESULT((a % 3 == 0 ? v.x : a % 3 == 1 ? v.y : v.z) * 1e6f); }
+        case WM_COPYDATA: {
+            const auto* d = reinterpret_cast<const COPYDATASTRUCT*>(b);
+            const std::wstring s(static_cast<const wchar_t*>(d->lpData), d->cbData / 2);
+            const size_t e = s.find(L'=');
+            if (s.substr(0, e) == L"印图片") { print_file(s.substr(e + 1)); again(); return 1; }
+            if (s.substr(0, e) == L"名字") { call_it(s.substr(e + 1)); return 1; }
+            for (const Slide& o : slides) if (o.name == s.substr(0, e)) { *o.v = float(_wtof(s.c_str() + e + 1)); again(); redraw(); UpdateWindow(self); return 1; }
+            return 0;
+        }
+#endif
         case CANVAS: if (int(a) != cw || int(b) != ch) { cw = int(a); ch = int(b); redraw(); } return 0;
         case NUMBER: if (int(a) != number_) { number_ = int(a); again(); } return 0;
         case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_RBUTTONDOWN: case WM_RBUTTONDBLCLK: case WM_MBUTTONDOWN:
             SetCapture(h);
-            begin_hand(p, m == WM_MBUTTONDOWN ? 2 : m == WM_RBUTTONDOWN || m == WM_RBUTTONDBLCLK, a & MK_SHIFT, a & MK_CONTROL, 1);
+            begin_hand(p, m == WM_MBUTTONDOWN ? 2 : m == WM_RBUTTONDOWN || m == WM_RBUTTONDBLCLK, a & MK_SHIFT, a & MK_CONTROL, dev_hard);
             return 0;
         case WM_MOUSEMOVE: {
             TRACKMOUSEEVENT t{sizeof t, TME_LEAVE, h, 0};
             TrackMouseEvent(&t);
             if (doing == NOTHING && GetTickCount64() - asked > 1500) { asked = GetTickCount64(); ask_canvas(); if (host.color() != shown) again(); }
-            move_hand(p, 1);
+            move_hand(p, dev_hard);
             return 0;
         }
         case WM_MOUSELEAVE: if (doing == NOTHING && view.ring) { view.ring = false; redraw(); } return 0;
@@ -1242,6 +1889,7 @@ private:
         return DefWindowProcW(h, m, a, b);
     }
     ULONGLONG asked = 0;
+    float dev_hard = 1;
     int number_ = 0, number_put = 0;
     uint64_t print_ = 0;
     unsigned print_count = 0;

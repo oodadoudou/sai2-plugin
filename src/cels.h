@@ -23,6 +23,7 @@ bool go(uint32_t id, const std::wstring& hint);
 
 bool picture(const std::vector<uint32_t>& ids, int longest, win::Picture* out);
 bool alone(uint32_t id, int longest, win::Picture* out);
+bool drawn(win::Picture* out);
 struct Parts { int w = 0, h = 0; std::vector<uint32_t> below, above; std::vector<uint16_t> own; };
 bool parts(uint32_t id, const std::vector<uint32_t>& ids, int longest, Parts* out);
 

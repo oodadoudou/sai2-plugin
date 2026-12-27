@@ -434,6 +434,15 @@ LRESULT CALLBACK dev_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 ok = cels::start();
                 break;
             }
+            case 14: {
+                win::Picture q;
+                if (!win::load(store::folder() + L"\\layer.png", 1 << 14, &q)) break;
+                std::vector<uint16_t> px(q.px.size() * 4);
+                for (size_t i = 0; i < q.px.size(); ++i) { const uint32_t a = (q.px[i] >> 24) * 16384 / 255; px[i * 4 + 3] = uint16_t(a); for (int k = 0; k < 3; ++k) px[i * 4 + size_t(k)] = uint16_t((q.px[i] >> (8 * k) & 255) * a / 255); }
+                ok = edits::new_layer(L"\u773c\u775b", px, q.w, q.h);
+                break;
+            }
+            case 15: ok = cels::drawn(&p); break;
             case 10: ok = cels::picture(one, v[2], &p); break;
             case 11: ok = cels::alone(uint32_t(v[1]), v[2], &p); break;
             case 12: ok = cels::parts(uint32_t(v[1]), one, v[2], &parts); if (ok) { p.w = parts.w; p.h = parts.h; p.px = v[3] ? parts.above : parts.below; } break;

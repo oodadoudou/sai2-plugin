@@ -12,6 +12,7 @@ static int canvas_w = 1200, canvas_h = 900;
 namespace bridge { void post(std::function<void()> w) { w(); } bool run(std::function<void()> w, DWORD) { w(); return true; } }
 namespace edits {
 Renew renewable() { return WHOLE_LAYER; }
+bool on_model() { return false; }
 static int newest = 0;
 int model_number() { return newest; }
 std::vector<uint32_t> model_layers() { return {}; }
@@ -35,6 +36,7 @@ std::vector<uint32_t> hide(const std::vector<uint32_t>& i) { return i; }
 void unhide(const std::vector<uint32_t>&) {}
 void veil(const std::vector<uint32_t>&) {}
 void lift() {}
+bool drawn(win::Picture* o) { return win::load(store::folder() + L"\\layer.png", 1 << 14, o); }
 bool spread(const wchar_t*, const std::wstring&, int n, const std::function<bool(int, std::vector<uint16_t>*)>& make) {
     std::vector<uint16_t> px;
     for (int i = 0; i < n; ++i) if (!make(i, &px) || !edits::new_layer((L"turn_" + std::to_wstring(i)).c_str(), px, canvas_w, canvas_h)) return false;
@@ -60,7 +62,7 @@ int WINAPI wWinMain(HINSTANCE i, HINSTANCE, LPWSTR, int) {
     paper = CreateWindowExW(WS_EX_NOACTIVATE, L"Static", L"canvas", WS_POPUP | WS_VISIBLE, 700, 300, 860, 640, top, nullptr, i, nullptr);
     static ToolSettings s;
     tools::Host h;
-    h.owner = top; h.color = [] { return current; }; h.set_color = [](uint32_t v) { current = v; };
+    h.owner = top; h.color = [] { return current; }; h.set_color = [](uint32_t v) { current = v; }; h.second = [] { return 0x3060d0u; };
     h.look = [](int role) { theme::Theme t; return theme::color_of(t, role, DARK_TABLE); };
     tools::init(i, h, &s);
     extras::sculpt().show();

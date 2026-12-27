@@ -16,6 +16,7 @@ bool new_layers(const wchar_t* step, const std::vector<Fresh>& layers, int w, in
 enum Renew { NO_LAYER, LOCKED_LAYER, WHOLE_LAYER, SPLIT_LAYERS };
 Renew renewable();                                                              // is a layer from the 3D window chosen?
 bool renew(const wchar_t* step, const std::vector<Fresh>& layers, int w, int h);   // their pictures into those layers
+bool on_model();
 int model_number();
 std::vector<uint32_t> model_layers();
 bool work(const wchar_t* step, const std::function<void(void* doc)>& f);       // on SAI2's worker thread, one undo step
