@@ -24,10 +24,10 @@ struct Slab {                           // nodes of layers z0 .. z0 + layers - 1
 };
 
 inline uint32_t blend(const uint32_t* c, const float* w, int n) {
-    float s[3] = {}, sum = 0;
-    for (int i = 0; i < n; ++i) { for (int k = 0; k < 3; ++k) s[k] += w[i] * float(c[i] >> (8 * k) & 255); sum += w[i]; }
+    float s[4] = {}, sum = 0;
+    for (int i = 0; i < n; ++i) { for (int k = 0; k < 4; ++k) s[k] += w[i] * float(c[i] >> (8 * k) & 255); sum += w[i]; }
     uint32_t out = 0;
-    for (int k = 0; k < 3; ++k) out |= uint32_t(std::min(255.0f, s[k] / sum + 0.5f)) << (8 * k);
+    for (int k = 0; k < 4; ++k) out |= uint32_t(std::min(255.0f, s[k] / sum + 0.5f)) << (8 * k);
     return out;
 }
 
@@ -166,50 +166,41 @@ V nearest(V p, V a, V b, V c) {
     const float s = 1 / (va + vb + vc);
     return {1 - (vb + vc) * s, vb * s, vc * s};
 }
-}  // namespace
-
-Why remesh(const Mesh& in, int detail, Mesh* out) {
-    if (in.tri.empty()) return EMPTY;
-    Box b;
-    for (uint32_t i : in.tri) b.add(in.p[i]);
-    const V size = b.hi - b.lo;
-    const float longest = std::max({size.x, size.y, size.z});
-    if (!(longest > 1e-9f) || !(longest < 1e9f)) return EMPTY;
-    Grid g;
-    g.cell = longest / float(std::max(8, detail));
-    const float edge = 2.37f;           // not a whole number: flat sides do not lie exactly on the nodes
-    g.lo = b.lo - V{edge, edge, edge} * g.cell;
-    g.nx = int(size.x / g.cell + 2 * edge) + 2; g.ny = int(size.y / g.cell + 2 * edge) + 2; g.nz = int(size.z / g.cell + 2 * edge) + 2;
-    if (double(g.nx) * g.ny * g.nz > 4e8) return TOO_FINE;
-
-    // Everything in cells from here on. Which triangles reach which part.
-    std::vector<V> p(in.p.size());
-    for (size_t i = 0; i < p.size(); ++i) p[i] = (in.p[i] - g.lo) * (1 / g.cell);
-    const int parts = (g.nz - 2 + THICK - 1) / THICK;
-    std::vector<std::vector<uint32_t>> of(static_cast<size_t>(std::max(0, parts)));
-    for (size_t t = 0; t < in.tri.size() / 3; ++t) {
-        const V a = p[in.tri[t * 3]], q = p[in.tri[t * 3 + 1]], c = p[in.tri[t * 3 + 2]];
-        const float lo = std::min({a.z, q.z, c.z}) - BAND, hi = std::max({a.z, q.z, c.z}) + BAND;
-        for (int k = std::max(0, (int(lo) - 2) / THICK - 1); k < parts; ++k) {
-            const int z0 = k * THICK, z1 = z0 + THICK + 1;
-            if (z0 > hi) break;
-            if (float(z1) >= lo) of[size_t(k)].push_back(uint32_t(t));
+struct Field {
+    const Mesh* in = nullptr;
+    const Grid* g = nullptr;
+    std::vector<V> p;
+    std::vector<std::vector<uint32_t>> of;
+    void take(const Mesh& mesh, const Grid& grid) {
+        in = &mesh; g = &grid;
+        p.resize(in->p.size());
+        for (size_t i = 0; i < p.size(); ++i) p[i] = (in->p[i] - g->lo) * (1 / g->cell);
+        const int parts = (g->nz - 2 + THICK - 1) / THICK;
+        of.assign(static_cast<size_t>(std::max(0, parts)), {});
+        for (size_t t = 0; t < in->tri.size() / 3; ++t) {
+            const V a = p[in->tri[t * 3]], q = p[in->tri[t * 3 + 1]], c = p[in->tri[t * 3 + 2]];
+            const float lo = std::min({a.z, q.z, c.z}) - BAND, hi = std::max({a.z, q.z, c.z}) + BAND;
+            for (int k = std::max(0, (int(lo) - 2) / THICK - 1); k < parts; ++k) {
+                const int z0 = k * THICK, z1 = z0 + THICK + 1;
+                if (float(z0) > hi) break;
+                if (float(z1) >= lo) of[size_t(k)].push_back(uint32_t(t));
+            }
         }
     }
-    const size_t row = size_t(g.nx), layer = row * size_t(g.ny);
-    return nets(g, [&](Slab& s) {
+    void fill(Slab& s) const {
+        const size_t row = size_t(g->nx), layer = row * size_t(g->ny);
         const auto& list = of[size_t((s.z0) / THICK)];
         std::vector<int16_t> wind(s.d.size() , 0);          // the change of the winding number at each node, along x
         const float zs = float(s.z0), ze = float(s.z0 + s.layers - 1);
-        struct Piece { V a, b, c; uint32_t ca, cb, cc; int deep; };
-        std::vector<Piece> stack;
+        struct Bit { V a, b, c; uint32_t ca, cb, cc; int deep; };
+        std::vector<Bit> stack;
         for (uint32_t t : list) {
-            const uint32_t* q = &in.tri[size_t(t) * 3];
+            const uint32_t* q = &in->tri[size_t(t) * 3];
             const V v[3] = {p[q[0]], p[q[1]], p[q[2]]};
             // Rows of nodes, a hair beside the whole numbers, that go through it.
             {
                 const double oy = 1.7e-4, oz = 2.9e-4;
-                const int y0 = std::max(0, int(ceil(double(std::min({v[0].y, v[1].y, v[2].y})) - oy))), y1 = std::min(g.ny - 1, int(floor(double(std::max({v[0].y, v[1].y, v[2].y})) - oy)));
+                const int y0 = std::max(0, int(ceil(double(std::min({v[0].y, v[1].y, v[2].y})) - oy))), y1 = std::min(g->ny - 1, int(floor(double(std::max({v[0].y, v[1].y, v[2].y})) - oy)));
                 const int l0 = std::max(s.z0, int(ceil(double(std::min({v[0].z, v[1].z, v[2].z})) - oz))), l1 = std::min(s.z0 + s.layers - 1, int(floor(double(std::max({v[0].z, v[1].z, v[2].z})) - oz)));
                 auto side = [&](int i, int j, double y, double z) {     // the same number, turned round, from both triangles at an edge
                     double sign = 1;
@@ -222,14 +213,14 @@ Why remesh(const Mesh& in, int detail, Mesh* out) {
                     const bool out_ = e0 > 0 && e1 > 0 && e2 > 0, in_ = e0 < 0 && e1 < 0 && e2 < 0;
                     if (!out_ && !in_) continue;
                     const double x = (e0 * v[0].x + e1 * v[1].x + e2 * v[2].x) / (e0 + e1 + e2);
-                    const int at = std::min(g.nx - 1, std::max(0, int(ceil(x))));
+                    const int at = std::min(g->nx - 1, std::max(0, int(ceil(x))));
                     wind[size_t(z - s.z0) * layer + size_t(y) * row + size_t(at)] = int16_t(wind[size_t(z - s.z0) * layer + size_t(y) * row + size_t(at)] + (out_ ? -1 : 1));
                 }
             }
             // How far the nodes around it are. Large ones in pieces, so that no time goes into empty space.
-            stack.push_back({v[0], v[1], v[2], in.color[q[0]], in.color[q[1]], in.color[q[2]], 0});
+            stack.push_back({v[0], v[1], v[2], in->color[q[0]], in->color[q[1]], in->color[q[2]], 0});
             while (!stack.empty()) {
-                const Piece f = stack.back();
+                const Bit f = stack.back();
                 stack.pop_back();
                 const float hz = std::max({f.a.z, f.b.z, f.c.z}), lz = std::min({f.a.z, f.b.z, f.c.z});
                 if (lz - BAND > ze || hz + BAND < zs) continue;
@@ -245,8 +236,8 @@ Why remesh(const Mesh& in, int detail, Mesh* out) {
                 const V nn = cross(ab, f.c - f.a);
                 const float area = length(nn);
                 const V n = area > 1e-12f ? nn * (1 / area) : V{0, 0, 0};
-                const int x0 = std::max(0, int(ceilf(std::min({f.a.x, f.b.x, f.c.x}) - BAND))), x1 = std::min(g.nx - 1, int(std::max({f.a.x, f.b.x, f.c.x}) + BAND));
-                const int y0 = std::max(0, int(ceilf(std::min({f.a.y, f.b.y, f.c.y}) - BAND))), y1 = std::min(g.ny - 1, int(std::max({f.a.y, f.b.y, f.c.y}) + BAND));
+                const int x0 = std::max(0, int(ceilf(std::min({f.a.x, f.b.x, f.c.x}) - BAND))), x1 = std::min(g->nx - 1, int(std::max({f.a.x, f.b.x, f.c.x}) + BAND));
+                const int y0 = std::max(0, int(ceilf(std::min({f.a.y, f.b.y, f.c.y}) - BAND))), y1 = std::min(g->ny - 1, int(std::max({f.a.y, f.b.y, f.c.y}) + BAND));
                 const int l0 = std::max(s.z0, int(ceilf(lz - BAND))), l1 = std::min(s.z0 + s.layers - 1, int(hz + BAND));
                 for (int z = l0; z <= l1; ++z) for (int y = y0; y <= y1; ++y) {
                     float* d = &s.d[size_t(z - s.z0) * layer + size_t(y) * row];
@@ -264,7 +255,7 @@ Why remesh(const Mesh& in, int detail, Mesh* out) {
                 }
             }
         }
-        for (int z = 0; z < s.layers; ++z) for (int y = 0; y < g.ny; ++y) {
+        for (int z = 0; z < s.layers; ++z) for (int y = 0; y < g->ny; ++y) {
             const size_t a = size_t(z) * layer + size_t(y) * row;
             int w = 0;
             for (size_t x = 0; x < row; ++x) { w += wind[a + x]; if (w > 0) s.d[a + x] = -std::max(s.d[a + x], 1e-4f); else if (s.d[a + x] < 1e-4f) s.d[a + x] = 1e-4f; }
@@ -272,7 +263,303 @@ Why remesh(const Mesh& in, int detail, Mesh* out) {
             // A gap in the surface: this row does as the one below it.
             for (size_t x = 0; x < row; ++x) s.d[a + x] = y && s.d[a + x - row] < 0 && x + 1 < row ? -fabsf(s.d[a + x]) : fabsf(s.d[a + x]);
         }
+    }
+};
+
+Why grid_for(const Mesh& in, float cell, int detail, Grid* g) {
+    if (in.tri.empty()) return EMPTY;
+    Box b;
+    for (uint32_t i : in.tri) b.add(in.p[i]);
+    const V size = b.hi - b.lo;
+    const float longest = std::max({size.x, size.y, size.z});
+    if (!(longest > 1e-9f) || !(longest < 1e9f)) return EMPTY;
+    g->cell = cell > 0 ? std::max(cell, longest / 700) : longest / float(std::max(8, detail));
+    const float edge = 2.37f;
+    g->lo = b.lo - V{edge, edge, edge} * g->cell;
+    g->nx = int(size.x / g->cell + 2 * edge) + 2; g->ny = int(size.y / g->cell + 2 * edge) + 2; g->nz = int(size.z / g->cell + 2 * edge) + 2;
+    return double(g->nx) * g->ny * g->nz > 4e8 ? TOO_FINE : FINE;
+}
+}  // namespace
+
+float cell_of(const Mesh& m) {
+    double sum = 0;
+    size_t n = 0;
+    for (size_t t = 0, by = 1 + m.tri.size() / 60000; t < m.tri.size() / 3; t += by) { const uint32_t* q = &m.tri[t * 3]; for (int i = 0; i < 3; ++i) { sum += double(length(m.p[q[i]] - m.p[q[(i + 1) % 3]])); ++n; } }
+    return n ? float(sum / double(n)) * 1.1f : 0;
+}
+
+Why remesh(const Mesh& in, int detail, Mesh* out) {
+    Grid g;
+    const Why w = grid_for(in, 0, detail, &g);
+    if (w != FINE) return w;
+    Field f;
+    f.take(in, g);
+    return nets(g, [&](Slab& s) { f.fill(s); }, out);
+}
+
+Why combine(const Mesh& a, const Mesh& b, int how, float cell, Mesh* out) {
+    Mesh both;
+    if (how == TOGETHER) { std::vector<Piece> in; for (const Mesh* m : {&a, &b}) for (int k = 0; k < int(m->parts.size()); ++k) in.push_back(m->piece(k)); both.splice(0, 0, in); }
+    Grid g;
+    const Why w = grid_for(how == TOGETHER ? both : a, cell, 0, &g);
+    if (w != FINE) return w;
+    Field f, h;
+    f.take(how == TOGETHER ? both : a, g);
+    if (how == TOGETHER) return nets(g, [&](Slab& s) { f.fill(s); }, out);
+    h.take(b, g);
+    return nets(g, [&](Slab& s) {
+        Slab o;
+        o.z0 = s.z0; o.layers = s.layers;
+        o.d.assign(s.d.size(), BAND); o.c.assign(s.c.size(), BARE);
+        f.fill(s);
+        h.fill(o);
+        for (size_t i = 0; i < s.d.size(); ++i) { const float d = how == MINUS ? -o.d[i] : o.d[i]; if (d > s.d[i]) { s.d[i] = d; s.c[i] = o.c[i]; } }
     }, out);
+}
+
+Why cut(const Mesh& a, float cell, const std::function<float(V)>& away, Mesh* out) {
+    Grid g;
+    const Why w = grid_for(a, cell, 0, &g);
+    if (w != FINE) return w;
+    Field f;
+    f.take(a, g);
+    return nets(g, [&](Slab& s) {
+        f.fill(s);
+        for (int z = 0; z < s.layers; ++z) for (int y = 0; y < g.ny; ++y) for (int x = 0; x < g.nx; ++x) {
+            const size_t i = (size_t(z) * size_t(g.ny) + size_t(y)) * size_t(g.nx) + size_t(x);
+            if (s.d[i] >= BAND) continue;
+            const float d = std::min(BAND, away(g.at(x, y, s.z0 + z)) / g.cell);
+            if (d > s.d[i]) s.d[i] = d;
+        }
+    }, out);
+}
+
+Piece moved(const Piece& piece, const Matrix& x) {
+    Piece o = piece;
+    for (V& v : o.p) v = x(v);
+    for (Node& n : o.part.nodes) n.at = x(n.at);
+    const float* q = x.r;
+    if (q[0] * (q[4] * q[8] - q[5] * q[7]) - q[1] * (q[3] * q[8] - q[5] * q[6]) + q[2] * (q[3] * q[7] - q[4] * q[6]) < 0) for (size_t t = 0; t < o.tri.size(); t += 3) std::swap(o.tri[t + 1], o.tri[t + 2]);
+    return o;
+}
+
+std::vector<Piece> loose(const Piece& piece) {
+    std::vector<uint32_t> up(piece.p.size());
+    for (size_t i = 0; i < up.size(); ++i) up[i] = uint32_t(i);
+    auto top = [&](uint32_t i) { while (up[i] != i) i = up[i] = up[up[i]]; return i; };
+    for (size_t i = 0; i < piece.tri.size(); ++i) up[top(piece.tri[i])] = top(piece.tri[i - i % 3]);
+    std::vector<int> of(piece.p.size(), -1);
+    std::vector<uint32_t> to(piece.p.size());
+    std::vector<Piece> out;
+    for (size_t i = 0; i < piece.p.size(); ++i) {
+        const uint32_t k = top(uint32_t(i));
+        if (of[k] < 0) { of[k] = int(out.size()); out.emplace_back(); out.back().part.kind = piece.part.kind; }
+        Piece& o = out[size_t(of[k])];
+        to[i] = uint32_t(o.p.size());
+        o.p.push_back(piece.p[i]);
+        o.color.push_back(piece.color[i]);
+    }
+    for (size_t i = 0; i < piece.tri.size(); ++i) out[size_t(of[top(piece.tri[i])])].tri.push_back(to[piece.tri[i]]);
+    for (Piece& o : out) o.settle();
+    std::stable_sort(out.begin(), out.end(), [](const Piece& a, const Piece& b) { return a.p.size() > b.p.size(); });
+    return out;
+}
+
+bool refine(Piece* o, float longest, const std::vector<uint8_t>* where) {
+    std::vector<uint8_t> on;
+    if (where) on = *where; else on.assign(o->p.size(), 1);
+    bool any = false;
+    for (int turn = 0; turn < 8 && o->tri.size() / 3 < MOST / 2; ++turn) {
+        std::unordered_map<uint64_t, uint32_t> mid;
+        auto name = [](uint32_t a, uint32_t b) { return uint64_t(std::min(a, b)) << 32 | std::max(a, b); };
+        const size_t T = o->tri.size() / 3;
+        for (size_t t = 0; t < T; ++t) {
+            const uint32_t* q = &o->tri[t * 3];
+            if (!on[q[0]] && !on[q[1]] && !on[q[2]]) continue;
+            int best = -1;
+            float far_ = longest * longest;
+            for (int i = 0; i < 3; ++i) { const V d = o->p[q[i]] - o->p[q[(i + 1) % 3]]; const float l = dot(d, d); if (l > far_) { far_ = l; best = i; } }
+            if (best >= 0) mid.emplace(name(q[best], q[(best + 1) % 3]), 0);
+        }
+        if (mid.empty()) break;
+        any = true;
+        for (auto& e : mid) {
+            const uint32_t a = uint32_t(e.first >> 32), b = uint32_t(e.first);
+            static const float half[2] = {1, 1};
+            const uint32_t c[2] = {o->color[a], o->color[b]};
+            e.second = uint32_t(o->p.size());
+            o->p.push_back((o->p[a] + o->p[b]) * 0.5f);
+            o->color.push_back(blend(c, half, 2));
+            on.push_back(1);
+        }
+        std::vector<uint32_t> tri;
+        tri.reserve(o->tri.size() * 2);
+        for (size_t t = 0; t < T; ++t) {
+            const uint32_t* q = &o->tri[t * 3];
+            uint32_t m[3];
+            int n = 0;
+            for (int i = 0; i < 3; ++i) { const auto e = mid.find(name(q[i], q[(i + 1) % 3])); m[i] = e == mid.end() ? 0xffffffffu : e->second; n += e != mid.end(); }
+            auto put = [&](uint32_t a, uint32_t b, uint32_t c) { tri.push_back(a); tri.push_back(b); tri.push_back(c); };
+            if (n == 0) { put(q[0], q[1], q[2]); continue; }
+            if (n == 3) { put(q[0], m[0], m[2]); put(m[0], q[1], m[1]); put(m[2], m[1], q[2]); put(m[0], m[1], m[2]); continue; }
+            int k = 0;
+            while (n == 1 ? m[k] == 0xffffffffu : m[k] != 0xffffffffu) ++k;
+            const uint32_t a = q[k], b = q[(k + 1) % 3], c = q[(k + 2) % 3];
+            if (n == 1) { put(a, m[k], c); put(m[k], b, c); continue; }
+            const uint32_t u = m[(k + 1) % 3], v = m[(k + 2) % 3];
+            put(v, u, c);
+            if (length(o->p[a] - o->p[u]) < length(o->p[b] - o->p[v])) { put(a, b, u); put(a, u, v); } else { put(a, b, v); put(b, u, v); }
+        }
+        o->tri.swap(tri);
+    }
+    if (!any) return false;
+    std::vector<V> sum(o->p.size()), normal(o->p.size());
+    std::vector<float> n(o->p.size());
+    for (int turn = 0; turn < 3; ++turn) {
+        std::fill(sum.begin(), sum.end(), V{}); std::fill(normal.begin(), normal.end(), V{}); std::fill(n.begin(), n.end(), 0.0f);
+        for (size_t t = 0; t < o->tri.size(); t += 3) {
+            const uint32_t* q = &o->tri[t];
+            if (!on[q[0]] && !on[q[1]] && !on[q[2]]) continue;
+            const V f = cross(o->p[q[1]] - o->p[q[0]], o->p[q[2]] - o->p[q[0]]);
+            for (int i = 0; i < 3; ++i) { normal[q[i]] = normal[q[i]] + f; sum[q[i]] = sum[q[i]] + o->p[q[(i + 1) % 3]] + o->p[q[(i + 2) % 3]]; n[q[i]] += 2; }
+        }
+        for (size_t i = 0; i < o->p.size(); ++i) if (on[i] && n[i] > 0) { const V d = sum[i] * (1 / n[i]) - o->p[i], w = unit(normal[i]); o->p[i] = o->p[i] + (d - w * dot(d, w)) * (0.4f * free_of(o->color[i])); }
+    }
+    o->settle();
+    return true;
+}
+
+bool shell(const Piece& piece, float thick, Piece* out) {
+    Mesh m;
+    m.splice(0, 0, {piece});
+    std::vector<uint32_t> pick;
+    for (size_t t = 0; t < m.tri.size(); t += 3) { int n = 0; for (int i = 0; i < 3; ++i) n += m.color[m.tri[t + size_t(i)]] >> 24 > 127; if (n >= 2) pick.push_back(uint32_t(t)); }
+    if (pick.empty()) return false;
+    std::vector<int> to(m.p.size(), -1);
+    Piece o;
+    o.part.kind = SHELL;
+    std::vector<uint32_t> from;
+    for (uint32_t t : pick) for (size_t i = 0; i < 3; ++i) { const uint32_t q = m.tri[t + i]; if (to[q] < 0) { to[q] = int(from.size()); from.push_back(q); } }
+    const uint32_t n = uint32_t(from.size());
+    std::vector<V> way(n);
+    for (uint32_t i = 0; i < n; ++i) way[i] = m.n[from[i]];
+    for (int turn = 0; turn < 4; ++turn) {
+        std::vector<V> s = way;
+        for (uint32_t t : pick) for (size_t i = 0; i < 3; ++i) s[size_t(to[m.tri[t + i]])] = s[size_t(to[m.tri[t + i]])] + way[size_t(to[m.tri[t + (i + 1) % 3]])] + way[size_t(to[m.tri[t + (i + 2) % 3]])];
+        for (uint32_t i = 0; i < n; ++i) way[i] = unit(s[i]);
+    }
+    std::unordered_map<uint64_t, int> rim;
+    for (uint32_t t : pick) for (size_t i = 0; i < 3; ++i) {
+        const uint32_t a = uint32_t(to[m.tri[t + i]]), b = uint32_t(to[m.tri[t + (i + 1) % 3]]);
+        const auto e = rim.find(uint64_t(b) << 32 | a);
+        if (e != rim.end()) rim.erase(e); else rim[uint64_t(a) << 32 | b] = 1;
+    }
+    std::vector<V> at(n);
+    for (uint32_t i = 0; i < n; ++i) at[i] = m.p[from[i]];
+    std::vector<V> s(n);
+    std::vector<float> c(n);
+    for (int turn = 0; turn < 24; ++turn) {
+        std::fill(s.begin(), s.end(), V{}); std::fill(c.begin(), c.end(), 0.0f);
+        for (const auto& e : rim) { const uint32_t a = uint32_t(e.first >> 32), b = uint32_t(e.first); s[a] = s[a] + at[b]; s[b] = s[b] + at[a]; ++c[a]; ++c[b]; }
+        for (uint32_t i = 0; i < n; ++i) if (c[i] > 0) at[i] = at[i] * 0.5f + s[i] * (0.5f / c[i]);
+    }
+    for (int side = 0; side < 2; ++side) for (uint32_t i = 0; i < n; ++i) { o.p.push_back(at[i] + way[i] * (thick * (side ? 0.08f : 1.0f))); o.color.push_back(m.color[from[i]] & 0xffffff); }
+    for (uint32_t t : pick) { const uint32_t a = uint32_t(to[m.tri[t]]), b = uint32_t(to[m.tri[t + 1]]), d = uint32_t(to[m.tri[t + 2]]); const uint32_t f[6] = {a, b, d, a + n, d + n, b + n}; o.tri.insert(o.tri.end(), f, f + 6); }
+    std::vector<uint64_t> edge;
+    for (const auto& e : rim) edge.push_back(e.first);
+    std::sort(edge.begin(), edge.end());
+    for (uint64_t e : edge) { const uint32_t a = uint32_t(e >> 32), b = uint32_t(e); const uint32_t f[6] = {a, a + n, b, b, a + n, b + n}; o.tri.insert(o.tri.end(), f, f + 6); }
+    o.settle();
+    *out = std::move(o);
+    return true;
+}
+
+namespace {
+void close_ring(Piece* o, uint32_t first, int n, V at, bool front) {
+    const uint32_t mid = uint32_t(o->p.size());
+    o->p.push_back(at);
+    for (int i = 0; i < n; ++i) { const uint32_t a = first + uint32_t(i), b = first + uint32_t((i + 1) % n); const uint32_t f[3] = {front ? b : a, front ? a : b, mid}; o->tri.insert(o->tri.end(), f, f + 3); }
+}
+void join_rings(Piece* o, uint32_t a, uint32_t b, int n) {
+    for (int i = 0; i < n; ++i) { const uint32_t j = uint32_t((i + 1) % n), k = uint32_t(i); const uint32_t f[6] = {a + k, a + j, b + k, a + j, b + j, b + k}; o->tri.insert(o->tri.end(), f, f + 6); }
+}
+}  // namespace
+
+Piece tube(const std::vector<Node>& in) {
+    Piece o;
+    o.part.kind = TUBE;
+    o.part.nodes = in;
+    std::vector<Node> q;
+    for (const Node& n : in) if (q.empty() || length(n.at - q.back().at) > 1e-5f) q.push_back(n);
+    if (q.empty()) return o;
+    if (q.size() == 1) q.push_back({q[0].at + V{0, 1e-3f, 0}, q[0].r});
+    std::vector<Node> s;
+    for (size_t i = 0; i + 1 < q.size(); ++i) {
+        const Node a = i ? q[i - 1] : Node{q[0].at * 2 - q[1].at, q[0].r}, b = q[i], c = q[i + 1], d = i + 2 < q.size() ? q[i + 2] : Node{c.at * 2 - b.at, c.r};
+        const float t1 = sqrtf(length(b.at - a.at)) + 1e-6f, t2 = sqrtf(length(c.at - b.at)) + 1e-6f, t3 = sqrtf(length(d.at - c.at)) + 1e-6f;
+        const V m1 = ((b.at - a.at) * (1 / t1) - (c.at - a.at) * (1 / (t1 + t2)) + (c.at - b.at) * (1 / t2)) * t2, m2 = ((c.at - b.at) * (1 / t2) - (d.at - b.at) * (1 / (t2 + t3)) + (d.at - c.at) * (1 / t3)) * t2;
+        const float thin = std::max(0.004f, std::min(b.r, c.r));
+        const int n = std::max(2, std::min(40, int(length(c.at - b.at) / (thin * 0.4f)) + 1));
+        for (int k = 0; k < n; ++k) {
+            const float t = float(k) / float(n), t2_ = t * t, t3_ = t2_ * t, e = t2_ * (3 - 2 * t);
+            s.push_back({b.at * (2 * t3_ - 3 * t2_ + 1) + m1 * (t3_ - 2 * t2_ + t) + c.at * (3 * t2_ - 2 * t3_) + m2 * (t3_ - t2_), b.r + (c.r - b.r) * e});
+        }
+    }
+    s.push_back(q.back());
+    const int N = 20, CAP = 4;
+    V way = unit(s[1].at - s[0].at), u = unit(cross(fabsf(way.y) < 0.9f ? V{0, 1, 0} : V{1, 0, 0}, way));
+    uint32_t before = 0;
+    bool had = false;
+    auto ring = [&](V at, float r) {
+        const V v = cross(way, u);
+        const uint32_t first = uint32_t(o.p.size());
+        for (int i = 0; i < N; ++i) { const float a = 6.2831853f * float(i) / N; o.p.push_back(at + (u * cosf(a) + v * sinf(a)) * r); }
+        if (had) join_rings(&o, before, first, N);
+        before = first;
+        had = true;
+    };
+    for (size_t i = 0; i < s.size(); ++i) {
+        const V next = i + 1 < s.size() ? s[i + 1].at - s[i].at : s[i].at - s[i - 1].at, last = i ? s[i].at - s[i - 1].at : next;
+        const V to = unit(unit(next) + unit(last));
+        if (i) {
+            const V d = s[i].at - s[i - 1].at;
+            const float l = std::max(1e-12f, dot(d, d));
+            const V ul = u - d * (2 / l * dot(d, u)), wl = way - d * (2 / l * dot(d, way)), e = to - wl;
+            const float h = dot(e, e);
+            u = h > 1e-12f ? ul - e * (2 / h * dot(e, ul)) : ul;
+        }
+        way = to;
+        u = unit(u - way * dot(u, way));
+        const float r = std::max(0.002f, s[i].r);
+        if (i == 0) for (int k = 1; k < CAP; ++k) { const float a = 1.5707963f * float(k) / CAP; if (k == 1) { ring(s[0].at - way * (r * cosf(a)), r * sinf(a)); close_ring(&o, before, N, s[0].at - way * r, true); } else ring(s[0].at - way * (r * cosf(a)), r * sinf(a)); }
+        ring(s[i].at, r);
+        if (i + 1 == s.size()) { for (int k = CAP - 1; k > 0; --k) { const float a = 1.5707963f * float(k) / CAP; ring(s[i].at + way * (r * cosf(a)), r * sinf(a)); } close_ring(&o, before, N, s[i].at + way * r, false); }
+    }
+    o.color.assign(o.p.size(), BARE);
+    o.settle();
+    return o;
+}
+
+Piece lathe(const std::vector<Node>& in) {
+    Piece o;
+    o.part.kind = LATHE;
+    std::vector<Node> q;
+    for (const Node& n : in) { const float r = std::max(0.004f, n.r); if (q.empty() || length(n.at - q.back().at) + fabsf(r - q.back().r) > 0.012f) q.push_back({n.at, r}); }
+    if (q.size() < 2) return o;
+    if (q.front().at.y > q.back().at.y) std::reverse(q.begin(), q.end());
+    const int N = 72;
+    uint32_t before = 0;
+    for (size_t i = 0; i < q.size(); ++i) {
+        const uint32_t first = uint32_t(o.p.size());
+        for (int k = 0; k < N; ++k) { const float a = 6.2831853f * float(k) / N; o.p.push_back({q[i].at.x + cosf(a) * q[i].r, q[i].at.y, q[i].at.z - sinf(a) * q[i].r}); }
+        if (i) join_rings(&o, before, first, N);
+        before = first;
+    }
+    close_ring(&o, 0, N, q.front().at, true);
+    close_ring(&o, before, N, q.back().at, false);
+    o.color.assign(o.p.size(), BARE);
+    o.settle();
+    return o;
 }
 
 // ---- shapes to begin with
@@ -292,6 +579,21 @@ float carve(float a, float b, float k) { return -join(-a, b, k); }
 float box(V p, V half, float r) {
     const V q{fabsf(p.x) - half.x + r, fabsf(p.y) - half.y + r, fabsf(p.z) - half.z + r};
     return length({std::max(q.x, 0.0f), std::max(q.y, 0.0f), std::max(q.z, 0.0f)}) + std::min(std::max({q.x, q.y, q.z}), 0.0f) - r;
+}
+float comic(V p) {
+    p.x = fabsf(p.x);
+    float d = ball(p, {0, 0.30f, -0.08f}, {0.64f, 0.63f, 0.70f});
+    d = join(d, ball(p, {0, -0.02f, 0.16f}, {0.55f, 0.50f, 0.47f}), 0.22f);
+    { const V o{-p.x, p.y, p.z}, a{0.33f, -0.18f, 0.10f}, b{0.02f, -0.50f, 0.40f}; d = join(d, join(bone(p, a, b, 0.17f, 0.075f), bone(o, a, b, 0.17f, 0.075f), 0.12f), 0.20f); }
+    d = join(d, ball(p, {0.27f, -0.20f, 0.34f}, {0.17f, 0.15f, 0.17f}), 0.16f);
+    d = carve(d, ball(p, {0.265f, 0.02f, 0.80f}, {0.185f, 0.150f, 0.23f}), 0.12f);
+    d = join(d, bone(p, {0, 0.02f, 0.565f}, {0, -0.17f, 0.640f}, 0.018f, 0.020f), 0.09f);
+    d = join(d, ball(p, {0, -0.335f, 0.505f}, {0.12f, 0.075f, 0.075f}), 0.10f);
+    float ear = ball(p, {0.60f, -0.02f + (p.z + 0.06f) * 0.3f, -0.06f}, {0.045f, 0.155f, 0.095f});
+    ear = carve(ear, ball(p, {0.665f, 0.0f, -0.035f}, {0.055f, 0.095f, 0.055f}), 0.05f);
+    d = join(d, ear, 0.06f);
+    d = join(d, bone(p, {0, -0.30f, -0.12f}, {0, -1.05f, -0.20f}, 0.19f, 0.215f), 0.16f);
+    return std::max(d, -1.0f - p.y);
 }
 float head(V p) {
     p.x = fabsf(p.x);
@@ -332,12 +634,18 @@ void make(int shape, int detail, Mesh* out) {
             case CUBE: d = box(p, {0.78f, 0.78f, 0.78f}, 0.06f); break;
             case ROLLER: { const float a = sqrtf(p.x * p.x + p.z * p.z) - 0.55f + 0.06f, b = fabsf(p.y) - 0.95f + 0.06f; d = sqrtf(std::max(a, 0.0f) * std::max(a, 0.0f) + std::max(b, 0.0f) * std::max(b, 0.0f)) + std::min(std::max(a, b), 0.0f) - 0.06f; break; }
             case HEAD: d = head(p); break;
+            case COMIC: d = comic(p); break;
+            case CONE: { const float a = sqrtf(p.x * p.x + p.z * p.z), h = (p.y + 0.85f) / 1.7f; d = std::max((a - 0.75f * (1 - h)) * 0.915f, -0.85f - p.y) - 0.03f; break; }
+            case RING: { const float a = sqrtf(p.x * p.x + p.z * p.z) - 0.66f; d = sqrtf(a * a + p.y * p.y) - 0.24f; break; }
+            case PILL: d = bone(p, {0, -0.55f, 0}, {0, 0.55f, 0}, 0.38f, 0.38f); break;
+            case PLATE: d = box(p, {0.92f, 0.10f, 0.92f}, 0.04f); break;
             default: d = length(p) - 0.9f;
             }
             const bool rim = !x || !y || !(z + s.z0) || x == g.nx - 1 || y == g.ny - 1 || z + s.z0 == g.nz - 1;
             s.d[size_t(z) * layer + size_t(y) * row + size_t(x)] = rim ? BAND : std::min(BAND, std::max(-BAND, d / g.cell));
         }
     }, out);
+    if (!out->parts.empty()) out->parts[0].kind = shape;
 }
 
 // ---- files
@@ -450,53 +758,114 @@ bool read_obj(const std::string& text, Mesh* out, int* holes) {
     if (volume < 0) for (size_t t = 0; t < m.tri.size(); t += 3) std::swap(m.tri[t + 1], m.tri[t + 2]);      // inside out
     if (holes) *holes = closed;
     m.settle();
+    m.parts[0].kind = MODEL;
     *out = std::move(m);
     return true;
 }
 
+namespace {
+template <class T> void put(std::string* s, const T* v, size_t n) { s->append(reinterpret_cast<const char*>(v), n * sizeof(T)); }
+template <class T> bool get(const std::string& d, size_t* at, T* v, size_t n) {
+    if (n > (d.size() - *at) / sizeof(T)) return false;
+    memcpy(v, d.data() + *at, n * sizeof(T));
+    *at += n * sizeof(T);
+    return true;
+}
+bool sane(const float* f, size_t n) { for (size_t i = 0; i < n; ++i) if (!(fabsf(f[i]) < 1e6f)) return false; return true; }
+}  // namespace
+
 std::string write_obj(const Mesh& m) {
-    std::string s = "# SAI2-Plugins\no clay\n";
+    std::string s = "# SAI2-Plugins\n";
     s.reserve(m.p.size() * 60 + m.tri.size() * 8);
     char b[160];
-    for (size_t i = 0; i < m.p.size(); ++i) {
-        const uint32_t c = m.color[i];
-        s.append(b, size_t(snprintf(b, sizeof b, "v %.6f %.6f %.6f %.4f %.4f %.4f\n", double(m.p[i].x), double(m.p[i].y), double(m.p[i].z), (c >> 16 & 255) / 255.0, (c >> 8 & 255) / 255.0, (c & 255) / 255.0)));
+    uint32_t p0 = 0, c0 = 0, gone = 0;
+    for (size_t k = 0; k < m.parts.size(); ++k) {
+        const Part& q = m.parts[k];
+        if (q.shown) {
+            s.append(b, size_t(snprintf(b, sizeof b, "o part%zu\n", k + 1)));
+            for (uint32_t i = p0; i < p0 + q.points; ++i) {
+                const uint32_t c = m.color[i];
+                s.append(b, size_t(snprintf(b, sizeof b, "v %.6f %.6f %.6f %.4f %.4f %.4f\n", double(m.p[i].x), double(m.p[i].y), double(m.p[i].z), (c >> 16 & 255) / 255.0, (c >> 8 & 255) / 255.0, (c & 255) / 255.0)));
+            }
+            for (uint32_t t = c0; t < c0 + q.corners; t += 3) s.append(b, size_t(snprintf(b, sizeof b, "f %u %u %u\n", m.tri[t] + 1 - gone, m.tri[t + 1] + 1 - gone, m.tri[t + 2] + 1 - gone)));
+        } else gone += q.points;
+        p0 += q.points; c0 += q.corners;
     }
-    for (size_t t = 0; t < m.tri.size(); t += 3) s.append(b, size_t(snprintf(b, sizeof b, "f %u %u %u\n", m.tri[t] + 1, m.tri[t + 1] + 1, m.tri[t + 2] + 1)));
+    return s;
+}
+std::string write_stl(const Mesh& m) {
+    std::string s(80, '\0');
+    uint32_t n = 0, c0 = 0;
+    put(&s, &n, 1);
+    for (const Part& q : m.parts) {
+        if (q.shown) for (uint32_t t = c0; t < c0 + q.corners; t += 3, ++n) {
+            const V a = m.p[m.tri[t]], b = m.p[m.tri[t + 1]], c = m.p[m.tri[t + 2]];
+            auto up = [](V v) { return V{v.x, -v.z, v.y}; };
+            const V f[4] = {up(unit(cross(b - a, c - a))), up(a), up(b), up(c)};
+            put(&s, f, 4);
+            const uint16_t none = 0;
+            put(&s, &none, 1);
+        }
+        c0 += q.corners;
+    }
+    memcpy(&s[80], &n, 4);
     return s;
 }
 
-static const char MARK[8] = {'S', '2', 'C', 'L', 'A', 'Y', '1', '\n'};
+static const char MARK[8] = {'S', '2', 'C', 'L', 'A', 'Y', '1', '\n'}, MARK2[8] = {'S', '2', 'C', 'L', 'A', 'Y', '2', '\n'};
 std::string save(const Mesh& m, const Look& l) {
-    const uint32_t n[2] = {uint32_t(m.p.size()), uint32_t(m.tri.size())};
-    std::string s(MARK, 8);
-    s.reserve(8 + sizeof l + 8 + m.p.size() * 16 + m.tri.size() * 4);
-    s.append(reinterpret_cast<const char*>(&l), sizeof l);
-    s.append(reinterpret_cast<const char*>(n), 8);
-    s.append(reinterpret_cast<const char*>(m.p.data()), m.p.size() * 12);
-    s.append(reinterpret_cast<const char*>(m.color.data()), m.color.size() * 4);
-    s.append(reinterpret_cast<const char*>(m.tri.data()), m.tri.size() * 4);
+    std::string s(MARK2, 8);
+    s.reserve(64 + sizeof l + m.p.size() * 16 + m.tri.size() * 4);
+    put(&s, &l, 1);
+    const uint32_t n[3] = {uint32_t(m.parts.size()), uint32_t(m.p.size()), uint32_t(m.tri.size())};
+    put(&s, n, 3);
+    for (const Part& p : m.parts) {
+        const uint32_t v[5] = {p.points, p.corners, uint32_t(p.shown), uint32_t(p.kind), uint32_t(p.nodes.size())};
+        put(&s, v, 5);
+        put(&s, p.nodes.data(), p.nodes.size());
+    }
+    put(&s, m.p.data(), m.p.size());
+    put(&s, m.color.data(), m.color.size());
+    put(&s, m.tri.data(), m.tri.size());
     return s;
 }
 bool load(const std::string& d, Mesh* out, Look* l) {
-    const size_t head_ = 16 + sizeof(Look);
-    uint32_t n[2];
+    if (d.size() < 8) return false;
+    const bool old = !memcmp(d.data(), MARK, 8);
+    if (!old && memcmp(d.data(), MARK2, 8)) return false;
+    size_t at = 8;
     Look look;
-    if (d.size() < head_ || memcmp(d.data(), MARK, 8)) return false;
-    memcpy(&look, d.data() + 8, sizeof look);
-    memcpy(n, d.data() + 8 + sizeof look, 8);
-    if (!n[0] || !n[1] || n[1] % 3 || n[1] / 3 > MOST || n[0] > n[1] || d.size() != head_ + size_t(n[0]) * 16 + size_t(n[1]) * 4) return false;
-    const float* f = reinterpret_cast<const float*>(&look);
-    for (size_t i = 0; i < sizeof look / 4; ++i) if (!std::isfinite(f[i])) return false;
     Mesh m;
-    m.p.resize(n[0]); m.color.resize(n[0]); m.tri.resize(n[1]);
-    const char* c = d.data() + head_;
-    memcpy(m.p.data(), c, size_t(n[0]) * 12); c += size_t(n[0]) * 12;
-    memcpy(m.color.data(), c, size_t(n[0]) * 4); c += size_t(n[0]) * 4;
-    memcpy(m.tri.data(), c, size_t(n[1]) * 4);
-    for (const V& v : m.p) if (!(fabsf(v.x) < 1e6f) || !(fabsf(v.y) < 1e6f) || !(fabsf(v.z) < 1e6f)) return false;
-    for (uint32_t i : m.tri) if (i >= n[0]) return false;
-    m.settle();
+    uint32_t n[3] = {1, 0, 0};
+    if (!get(d, &at, &look, 1) || !(old ? get(d, &at, n + 1, 2) : get(d, &at, n, 3))) return false;
+    if (!sane(reinterpret_cast<const float*>(&look), sizeof look / 4)) return false;
+    if (!n[0] || n[0] > 4096 || !n[1] || !n[2] || n[2] % 3 || n[2] / 3 > MOST || n[1] > n[2]) return false;
+    m.parts.resize(n[0]);
+    if (old) { m.parts[0].points = n[1]; m.parts[0].corners = n[2]; m.parts[0].kind = MODEL; }
+    else {
+        uint64_t points = 0, corners = 0;
+        for (Part& p : m.parts) {
+            uint32_t v[5];
+            if (!get(d, &at, v, 5) || v[1] % 3 || v[3] > 64 || v[4] > 4096) return false;
+            p.points = v[0]; p.corners = v[1]; p.shown = v[2] != 0; p.kind = int(v[3]);
+            p.nodes.resize(v[4]);
+            if (!get(d, &at, p.nodes.data(), p.nodes.size()) || !sane(reinterpret_cast<const float*>(p.nodes.data()), p.nodes.size() * 4)) return false;
+            points += p.points; corners += p.corners;
+        }
+        if (points != n[1] || corners != n[2]) return false;
+    }
+    if (d.size() - at != size_t(n[1]) * 16 + size_t(n[2]) * 4) return false;
+    m.p.resize(n[1]); m.color.resize(n[1]); m.tri.resize(n[2]);
+    get(d, &at, m.p.data(), m.p.size());
+    get(d, &at, m.color.data(), m.color.size());
+    get(d, &at, m.tri.data(), m.tri.size());
+    if (!sane(&m.p[0].x, m.p.size() * 3)) return false;
+    uint32_t p0 = 0, c0 = 0;
+    for (const Part& p : m.parts) {
+        for (uint32_t i = c0; i < c0 + p.corners; ++i) if (m.tri[i] < p0 || m.tri[i] >= p0 + p.points) return false;
+        p0 += p.points; c0 += p.corners;
+    }
+    if (old) m.settle(); else m.index();
     *out = std::move(m);
     if (l) *l = look;
     return true;

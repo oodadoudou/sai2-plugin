@@ -25,6 +25,13 @@ void Camera::ray(float u, float v, V* from, V* way) const {
     *from = from_eye({0, 0, distance});
     *way = clay::unit(from_eye({(u - x) * half, (v - y) * half, -1}));
 }
+bool Camera::where(V p, int w, int h, float* px, float* py) const {
+    const V o = to_eye(p);
+    const float d = distance - o.z;
+    *px = float(w) / 2 + (o.x / std::max(d, 0.05f) / half + x) * float(h) / 2;
+    *py = float(h) / 2 - (o.y / std::max(d, 0.05f) / half + y) * float(h) / 2;
+    return d > 0.05f;
+}
 static void times(const float* a, const float* b, float* out) {         // first b, then a
     const float q[4] = {a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0], a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]};
     const float l = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
@@ -47,19 +54,25 @@ cbuffer C : register(b0) {
     float4 back, ink;
     float4 size;                    // of the target in samples, samples per pixel, how wide a line is in samples
     float4 depth;                   // near, far, 1: with background, style
+    float4 cel;
+    float4 dusk;
+    float4 pen;
+    float4 frame;
+    float4 more;
 };
+cbuffer W : register(b1) { float4 which; };
 struct Vin { float3 p : P; float3 n : N; float4 c : C; };
-struct Mid { float4 at : SV_Position; float3 n : N; float3 e : E; float3 l : L; float3 c : C; };
+struct Mid { float4 at : SV_Position; float3 n : N; float3 e : E; float3 l : L; float4 c : C; };
 Mid vs(Vin i) {
     Mid o;
     float4 e = mul(eye, float4(i.p, 1));
-    o.at = mul(clip, e); o.n = mul((float3x3)eye, i.n); o.e = e.xyz; o.c = i.c.rgb;
+    o.at = mul(clip, e); o.n = mul((float3x3)eye, i.n); o.e = e.xyz; o.c = i.c;
     float4 l = mul(lamp, float4(i.p + i.n * 0.006, 1));
     o.l = l.xyz;
     return o;
 }
 float4 vs_lamp(float3 p : P) : SV_Position { return mul(lamp, float4(p, 1)); }
-struct Out { float4 c : SV_Target0; float4 n : SV_Target1; };
+struct Out { float4 c : SV_Target0; float4 n : SV_Target1; float4 m : SV_Target2; };
 Texture2D shade : register(t0);
 SamplerComparisonState cmp : register(s0);
 Out ps(Mid i) {
@@ -67,25 +80,68 @@ Out ps(Mid i) {
     float3 n = normalize(i.n);
     float2 uv = i.l.xy * float2(0.5, -0.5) + 0.5;
     float lit = 0;
-    [unroll] for (int y = -2; y <= 2; ++y) [unroll] for (int x = -2; x <= 2; ++x) lit += shade.SampleCmpLevelZero(cmp, uv + float2(x, y) * (1.1 / 2048), i.l.z - 0.002);
-    o.c = float4(i.c, lit / 25);
+    [unroll] for (int y = -2; y <= 2; ++y) [unroll] for (int x = -2; x <= 2; ++x) lit += shade.SampleCmpLevelZero(cmp, uv + float2(x, y) * (1.6 / 4096), i.l.z - 0.0015);
+    o.c = float4(i.c.rgb, lit / 25);
+    o.m = float4(i.c.a, which.x, 0, 1);
     o.n = float4(n, -i.e.z);
     return o;
 }
 float4 vs_all(uint i : SV_VertexID) : SV_Position { return float4(i == 1 ? 3 : -1, i == 2 ? -3 : 1, 0, 1); }
 Texture2D<float4> paint : register(t1);
 Texture2D<float4> form : register(t2);
+Texture2D<float4> mark : register(t3);
+Texture2D<float4> under : register(t4);
+SamplerState smooth_ : register(s1);
 float3 lin(float3 c) { return pow(max(c, 0), 2.2); }
 float4 look(int2 p) { return form.Load(int3(clamp(p, 0, (int2)size.xy - 1), 0)); }
+float whose(int2 p) { return mark.Load(int3(clamp(p, 0, (int2)size.xy - 1), 0)).g; }
+float4 own(int2 p, float id) { const float4 o = look(p); return whose(p) == id ? o : float4(o.xyz, 0); }
+static const int2 AROUND[8] = {int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1), int2(1, 1), int2(-1, 1), int2(1, -1), int2(-1, -1)};
+float dusk_at(int2 p, float4 m) {
+    float3 n = m.xyz * 2;
+    float lit = paint.Load(int3(p, 0)).a * 2, sum = 2;
+    const float id = whose(p);
+    const int r = max(1, (int)(ink.w / m.w * 0.42));
+    [unroll] for (int k = 0; k < 16; ++k) {
+        const int2 q = clamp(p + AROUND[k & 7] * (k < 8 ? r : max(1, r / 2)), 0, (int2)size.xy - 1);
+        const float4 o = look(q);
+        if (o.w <= 0 || abs(o.w - m.w) > 0.05 || whose(q) != id) continue;
+        n += o.xyz; lit += paint.Load(int3(q, 0)).a; sum += 1;
+    }
+    const float up = dot(normalize(n), light.xyz) - cel.x, thrown = cel.z > 0.5 ? (lit / sum - 0.5) * 0.8 : 1;
+    const float wide = 0.012 + cel.y * 0.5;
+    return 1 - smoothstep(-wide, wide, min(up, thrown));
+}
+float hollow(int2 p, float4 m) {
+    const float unit_ = ink.w / 0.045 / m.w, r = min(0.16 * unit_, 110 * size.z);
+    float sum = 0;
+    const float turn = ((p.x & 1) * 2 + (p.y & 1)) * 0.19635;
+    [loop] for (int k = 0; k < 24; ++k) {
+        const float a = turn + k * 0.7854 + (k / 8) * 0.26, far_ = r * ((k / 8) + 0.7) / 3;
+        const float2 o = float2(cos(a), sin(a)) * far_;
+        const float4 q = look(p + (int2)o);
+        if (q.w <= 0) continue;
+        const float3 v = float3(o.x / unit_, -o.y / unit_, m.w - q.w);
+        const float d2 = dot(v, v);
+        sum += max(0, dot(m.xyz, v) / sqrt(d2 + 1e-6) - 0.12) * saturate(1 - d2 / 0.0484);
+    }
+    return saturate(1 - sum / 24 * more.x);
+}
 // How much more it turns on one side of p than on the other. Bends less than r wide are 0 in their middle.
-float bend(int2 p, int2 r, float d) {
-    const float4 a = look(p - r), m = look(p), b = look(p + r);
+float bend(int2 p, int2 r, float d, float id) {
+    const float4 a = own(p - r, id), m = own(p, id), b = own(p + r, id);
     if (a.w <= 0 || m.w <= 0 || b.w <= 0 || abs(a.w + b.w - 2 * m.w) > d) return 9;
     return acos(clamp(dot(a.xyz, m.xyz), -1, 1)) - acos(clamp(dot(b.xyz, m.xyz), -1, 1));
 }
+float fold(int2 p, int2 d, int r, float id) {
+    const int2 h = d * max(1, r / 2);
+    const float f0 = bend(p - h, d * r, 0.06, id), f1 = bend(p + h, d * r, 0.06, id);
+    return f0 > 8 || f1 > 8 || f0 * f1 >= 0 ? 0 : abs(f0 - f1);
+}
 // 1 where the shape ends, lies before something, or bends sharply.
 float edge(int2 p, float4 m) {
-    const int w = max(1, (int)(size.w + 0.5));
+    const int w = max(1, (int)(size.w * pen.y + 0.5));
+    const float id = whose(p);
     const int2 D[2] = {int2(1, 0), int2(0, 1)};
     const int r = max(3, (int)(ink.w / m.w));       // as wide on the clay wherever it is
     float e = 0;
@@ -95,26 +151,38 @@ float edge(int2 p, float4 m) {
         if (a.w <= 0) a.w = 1e6;
         if (b.w <= 0) b.w = 1e6;
         if (max(a.w, b.w) - m.w - max(m.w - min(a.w, b.w), 0) * 1.5 > 0.035) e = 1;
-        const float4 u = look(p - D[j] * r), v = look(p + D[j] * r);
-        if (u.w <= 0 || v.w <= 0 || dot(u.xyz, v.xyz) > 0.6) continue;
+        const float ia = whose(p + D[j] * w), ib = whose(p - D[j] * w);
+        if ((a.w < 1e5 && ia != id && (m.w < a.w - 0.03 || (abs(m.w - a.w) <= 0.03 && id > ia))) || (b.w < 1e5 && ib != id && (m.w < b.w - 0.03 || (abs(m.w - b.w) <= 0.03 && id > ib)))) e = 1;
+        if (pen.x < 0.02) continue;
+        const float4 u = own(p - D[j] * r, id), v = own(p + D[j] * r, id);
+        if (u.w <= 0 || v.w <= 0 || dot(u.xyz, v.xyz) > lerp(0.1, 1.1, pen.x)) continue;
         const float open = j ? u.y - v.y : v.x - u.x;       // a ridge, not a valley (down the picture y goes the other way)
         if (open < 0.5) continue;
         const int2 h = D[j] * max(1, r / 2);
-        const float f0 = bend(p - h, D[j] * r, 0.06), f = bend(p, D[j] * r, 0.06), f1 = bend(p + h, D[j] * r, 0.06);
-        if (f0 > 8 || f1 > 8 || f > 8 || f0 * f1 >= 0 || abs(f0 - f1) < 0.45) continue;
-        if (abs(f) <= abs(f0 - f1) / (2 * (r / 2)) * w * 0.5) e = 1;
+        const float f0 = bend(p - h, D[j] * r, 0.06, id), f = bend(p, D[j] * r, 0.06, id), f1 = bend(p + h, D[j] * r, 0.06, id);
+        if (f0 > 8 || f1 > 8 || f > 8 || f0 * f1 >= 0 || abs(f0 - f1) < lerp(0.8, 0.1, pen.x)) continue;
+        if (abs(f) > abs(f0 - f1) / (2 * (r / 2)) * w * 0.5) continue;
+        const int2 on = D[1 - j] * r;
+        if (max(fold(p + on, D[j], r, id), fold(p - on, D[j], r, id)) < lerp(0.8, 0.1, pen.x) * 0.75) continue;
+        e = 1;
     }
     // Valleys: the narrower the darker, like a pen pressed into them.
+    if (pen.x < 0.02) return e;
     const int q = max(w, (int)(r * 0.3));
-    const float4 a = look(p - int2(q, 0)), b = look(p + int2(q, 0)), c = look(p - int2(0, q)), d = look(p + int2(0, q));
-    if (a.w > 0 && b.w > 0 && c.w > 0 && d.w > 0 && max(abs(a.w - b.w), abs(c.w - d.w)) < 0.05) e = max(e, smoothstep(0.48, 0.72, a.x - b.x + d.y - c.y));
+    const float4 a = own(p - int2(q, 0), id), b = own(p + int2(q, 0), id), c = own(p - int2(0, q), id), d = own(p + int2(0, q), id);
+    if (a.w > 0 && b.w > 0 && c.w > 0 && d.w > 0 && max(abs(a.w - b.w), abs(c.w - d.w)) < 0.05) e = max(e, smoothstep(lerp(0.68, 0.28, pen.x), lerp(0.92, 0.52, pen.x), a.x - b.x + d.y - c.y));
     return e;
 }
 float4 one(int2 p) {
     const float4 c = paint.Load(int3(p, 0)), m = form.Load(int3(p, 0));
     const int style = (int)(depth.w + 0.5);
     float4 o = float4(0, 0, 0, 0);
-    if (m.w > 0) {
+    const int only_ = (int)(pen.w + 0.5);
+    if (m.w > 0 && (only_ > 0 || style == 3)) {
+        const float k = only_ == 1 || only_ == 2 ? 0 : dusk_at(p, m) * dusk.a;
+        if (only_ == 3) o = float4(dusk.rgb * k, k);
+        else if (only_ != 1) o = float4(lerp(c.rgb, dusk.rgb, k), 1);
+    } else if (m.w > 0) {
         const float3 n = m.xyz, l = light.xyz;
         const float up = dot(n, l);
         const float key = saturate(up) * c.a;
@@ -125,10 +193,18 @@ float4 one(int2 p) {
         k += rim * 0.10 * float3(0.8, 0.9, 1.0) * (0.4 + 0.6 * sky);
         const float3 h = normalize(l + float3(0, 0, 1));
         k += pow(saturate(dot(n, h)), 28) * 0.10 * c.a * step(0, up);
+        if (more.x > 0 && style != 1) k *= lerp(0.35, 1, hollow(p, m));
         o = float4(pow(saturate(k), 1 / 2.2), 1);
-        if (style == 1) { const float e = edge(p, m); o = float4(ink.rgb * e, e); }
+        if (style == 1) o = 0;
     }
-    if (depth.z > 0.5) o = float4(o.rgb + (style == 1 ? (m.w > 0 ? float3(0.965, 0.96, 0.95) : back.rgb) : back.rgb) * (1 - o.a), 1);
+    if (m.w > 0 && (only_ == 1 || (only_ == 0 && (style == 1 || cel.w > 0.5)))) { const float e = edge(p, m); o = float4(ink.rgb * e + o.rgb * (1 - e), e + o.a * (1 - e)); }
+    if (m.w > 0 && pen.z > 0.5) o = lerp(o, float4(0.10, 0.13, 0.20, 1), mark.Load(int3(p, 0)).r * 0.62);
+    if (depth.z > 0.5) {
+        float3 b = style == 1 && m.w > 0 ? float3(0.965, 0.96, 0.95) : back.rgb;
+        const float2 uv = (float2(p) + 0.5 - frame.xy) / max(frame.zw, 1);
+        if (more.y > 0.5 && all(uv > 0) && all(uv < 1)) { b = under.SampleLevel(smooth_, uv, 0).rgb; if (style != 1) o *= more.z; }
+        o = float4(o.rgb + b * (1 - o.a), 1);
+    }
     return o;
 }
 float4 ps_all(float4 at : SV_Position) : SV_Target {
@@ -143,10 +219,11 @@ struct Lmid { float4 at : SV_Position; float4 c : C; };
 Lmid vs_line(Lin i) { Lmid o; o.at = float4(i.p, 0, 1); o.c = i.c; return o; }
 float4 ps_line(Lmid i) : SV_Target { return i.c; }
 )";
-struct Consts { float eye[16], clip[16], lamp[16], light[4], back[4], ink[4], size[4], depth[4]; };
+struct Consts { float eye[16], clip[16], lamp[16], light[4], back[4], ink[4], size[4], depth[4], cel[4], dusk[4], pen[4], frame[4], more[4]; };
 struct Vertex { V p, n; uint32_t c; };
 template <class T> void drop(T*& p) { if (p) p->Release(); p = nullptr; }
-constexpr int SHADE = 2048;
+constexpr int SHADOW = 4096;
+constexpr size_t LINES_MOST = 24000;
 }  // namespace
 
 struct Stage::Inner {
@@ -164,6 +241,9 @@ struct Stage::Inner {
     std::vector<uint32_t> tri;
     struct Part { uint32_t from; std::vector<Vertex> v; };
     std::vector<Part> parts;
+    std::vector<uint32_t> picture_;
+    int picture_w = 0, picture_h = 0;
+    bool picture_new = false;
     struct Shot { View view; int w, h, pw, ph; RECT part; std::vector<uint16_t> px; bool done = false, ok = false; } *shot = nullptr;
 
     // the thread's own
@@ -172,17 +252,17 @@ struct Stage::Inner {
     IDXGISwapChain1* chain = nullptr;
     ID3D11RenderTargetView* screen = nullptr;
     int cw = 0, ch = 0;
-    ID3D11Buffer *points = nullptr, *faces = nullptr, *consts = nullptr, *lines = nullptr;
+    ID3D11Buffer *points = nullptr, *faces = nullptr, *consts = nullptr, *lines = nullptr, *which = nullptr;
     UINT corners = 0, count = 0;
     ID3D11VertexShader *vs = nullptr, *vs_lamp = nullptr, *vs_all = nullptr, *vs_line = nullptr;
     ID3D11PixelShader *ps = nullptr, *ps_all = nullptr, *ps_line = nullptr;
     ID3D11InputLayout *layout = nullptr, *line_layout = nullptr;
-    ID3D11Texture2D *shade = nullptr, *paint = nullptr, *form = nullptr, *deep = nullptr;
+    ID3D11Texture2D *shade = nullptr, *paint = nullptr, *form = nullptr, *mark = nullptr, *deep = nullptr, *under = nullptr;
     ID3D11DepthStencilView *shade_d = nullptr, *deep_d = nullptr;
-    ID3D11ShaderResourceView *shade_r = nullptr, *paint_r = nullptr, *form_r = nullptr;
-    ID3D11RenderTargetView *paint_t = nullptr, *form_t = nullptr;
+    ID3D11ShaderResourceView *shade_r = nullptr, *paint_r = nullptr, *form_r = nullptr, *mark_r = nullptr, *under_r = nullptr;
+    ID3D11RenderTargetView *paint_t = nullptr, *form_t = nullptr, *mark_t = nullptr;
     int gw = 0, gh = 0;
-    ID3D11SamplerState* cmp = nullptr;
+    ID3D11SamplerState *cmp = nullptr, *soft = nullptr;
     ID3D11RasterizerState *solid = nullptr, *both = nullptr;
     ID3D11DepthStencilState *test = nullptr, *none = nullptr;
     ID3D11BlendState* over = nullptr;
@@ -196,7 +276,7 @@ struct Stage::Inner {
     bool resize(int w, int h);
     void take();
     void consts_for(const View& v, int w, int h, const RECT& part, int pw, int ph, int samples, bool back, const RECT& tile, Consts* k);
-    void draw(const Consts& k, ID3D11RenderTargetView* to, int w, int h);
+    void draw(const Consts& k, const View& v, ID3D11RenderTargetView* to, int w, int h);
     void overlay(const View& v, int w, int h);
     bool shoot(Shot& s);
     void run();
@@ -260,10 +340,12 @@ bool Stage::Inner::begin() {
     D3D11_BUFFER_DESC b{};
     b.ByteWidth = sizeof(Consts); b.Usage = D3D11_USAGE_DEFAULT; b.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     ok = ok && SUCCEEDED(dev->CreateBuffer(&b, nullptr, &consts));
-    b.ByteWidth = 24 * 4096; b.Usage = D3D11_USAGE_DYNAMIC; b.BindFlags = D3D11_BIND_VERTEX_BUFFER; b.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    b.ByteWidth = 16;
+    ok = ok && SUCCEEDED(dev->CreateBuffer(&b, nullptr, &which));
+    b.ByteWidth = 24 * UINT(LINES_MOST); b.Usage = D3D11_USAGE_DYNAMIC; b.BindFlags = D3D11_BIND_VERTEX_BUFFER; b.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
     ok = ok && SUCCEEDED(dev->CreateBuffer(&b, nullptr, &lines));
     D3D11_TEXTURE2D_DESC t{};
-    t.Width = t.Height = SHADE; t.MipLevels = t.ArraySize = 1; t.Format = DXGI_FORMAT_R32_TYPELESS; t.SampleDesc.Count = 1; t.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
+    t.Width = t.Height = SHADOW; t.MipLevels = t.ArraySize = 1; t.Format = DXGI_FORMAT_R32_TYPELESS; t.SampleDesc.Count = 1; t.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
     ok = ok && SUCCEEDED(dev->CreateTexture2D(&t, nullptr, &shade));
     D3D11_DEPTH_STENCIL_VIEW_DESC dv{};
     dv.Format = DXGI_FORMAT_D32_FLOAT; dv.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
@@ -274,6 +356,8 @@ bool Stage::Inner::begin() {
     sd.Filter = D3D11_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT; sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_BORDER; sd.ComparisonFunc = D3D11_COMPARISON_LESS_EQUAL;
     for (float& e : sd.BorderColor) e = 1;
     ok = ok && SUCCEEDED(dev->CreateSamplerState(&sd, &cmp));
+    sd.Filter = D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT; sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP; sd.ComparisonFunc = D3D11_COMPARISON_NEVER;
+    ok = ok && SUCCEEDED(dev->CreateSamplerState(&sd, &soft));
     D3D11_RASTERIZER_DESC rd{};
     rd.FillMode = D3D11_FILL_SOLID; rd.CullMode = D3D11_CULL_NONE; rd.DepthClipEnable = TRUE; rd.FrontCounterClockwise = TRUE;
     ok = ok && SUCCEEDED(dev->CreateRasterizerState(&rd, &both));
@@ -293,7 +377,7 @@ bool Stage::Inner::begin() {
 void Stage::Inner::finish() {
     if (c) { c->ClearState(); c->Flush(); }
     drop(screen); drop(chain);
-    drop(points); drop(faces); drop(consts); drop(lines);
+    drop(points); drop(faces); drop(consts); drop(lines); drop(which); drop(under_r); drop(under); drop(mark_r); drop(mark_t); drop(mark); drop(soft);
     drop(vs); drop(vs_lamp); drop(vs_all); drop(vs_line); drop(ps); drop(ps_all); drop(ps_line); drop(layout); drop(line_layout);
     drop(shade_d); drop(deep_d); drop(shade_r); drop(paint_r); drop(form_r); drop(paint_t); drop(form_t);
     drop(shade); drop(paint); drop(form); drop(deep);
@@ -306,12 +390,14 @@ void Stage::Inner::finish() {
 bool Stage::Inner::targets(int w, int h) {
     if (w <= gw && h <= gh && deep_d) return true;
     w = std::max(w, gw); h = std::max(h, gh);
-    drop(paint_t); drop(form_t); drop(paint_r); drop(form_r); drop(deep_d); drop(paint); drop(form); drop(deep);
+    drop(paint_t); drop(form_t); drop(mark_t); drop(paint_r); drop(form_r); drop(mark_r); drop(deep_d); drop(paint); drop(form); drop(mark); drop(deep);
     gw = gh = 0;
     D3D11_TEXTURE2D_DESC t{};
     t.Width = UINT(w); t.Height = UINT(h); t.MipLevels = t.ArraySize = 1; t.SampleDesc.Count = 1; t.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
     t.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
     if (FAILED(dev->CreateTexture2D(&t, nullptr, &paint)) || FAILED(dev->CreateRenderTargetView(paint, nullptr, &paint_t)) || FAILED(dev->CreateShaderResourceView(paint, nullptr, &paint_r))) return false;
+    t.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    if (FAILED(dev->CreateTexture2D(&t, nullptr, &mark)) || FAILED(dev->CreateRenderTargetView(mark, nullptr, &mark_t)) || FAILED(dev->CreateShaderResourceView(mark, nullptr, &mark_r))) return false;
     t.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
     if (FAILED(dev->CreateTexture2D(&t, nullptr, &form)) || FAILED(dev->CreateRenderTargetView(form, nullptr, &form_t)) || FAILED(dev->CreateShaderResourceView(form, nullptr, &form_r))) return false;
     t.Format = DXGI_FORMAT_D32_FLOAT; t.BindFlags = D3D11_BIND_DEPTH_STENCIL;
@@ -334,6 +420,17 @@ bool Stage::Inner::resize(int w, int h) {
 }
 
 void Stage::Inner::take() {         // the lock is held
+    if (picture_new) {
+        picture_new = false;
+        drop(under_r); drop(under);
+        if (picture_w > 0) {
+            D3D11_TEXTURE2D_DESC t{};
+            t.Width = UINT(picture_w); t.Height = UINT(picture_h); t.MipLevels = t.ArraySize = 1; t.SampleDesc.Count = 1; t.BindFlags = D3D11_BIND_SHADER_RESOURCE; t.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+            const D3D11_SUBRESOURCE_DATA d{picture_.data(), UINT(picture_w) * 4, 0};
+            if (SUCCEEDED(dev->CreateTexture2D(&t, &d, &under))) dev->CreateShaderResourceView(under, nullptr, &under_r);
+        }
+        std::vector<uint32_t>().swap(picture_);
+    }
     if (whole) {
         whole = false;
         parts.clear();
@@ -396,16 +493,33 @@ void Stage::Inner::consts_for(const View& v, int w, int h, const RECT& part, int
     k->size[0] = tw * float(samples); k->size[1] = th * float(samples); k->size[2] = float(samples);
     k->size[3] = std::max(1.0f, float(ph) / 900.0f * 1.3f) * float(samples) / 1.0f;
     k->depth[0] = near_; k->depth[1] = far_; k->depth[2] = back; k->depth[3] = float(v.style);
+    k->cel[0] = v.edge; k->cel[1] = v.soft; k->cel[2] = v.cast; k->cel[3] = v.inked;
+    for (int i = 0; i < 3; ++i) k->dusk[i] = float(v.shade >> (16 - 8 * i) & 255) / 255;
+    k->dusk[3] = v.dark;
+    k->pen[0] = v.inner; k->pen[1] = v.weight; k->pen[2] = back && v.veil; k->pen[3] = float(v.pass);
+    const float m = float(samples);
+    k->frame[0] = float(v.frame.left) * m; k->frame[1] = float(v.frame.top) * m; k->frame[2] = float(v.frame.right - v.frame.left) * m; k->frame[3] = float(v.frame.bottom - v.frame.top) * m;
+    k->more[0] = fine > 1 ? 3.4f : 0; k->more[1] = back && v.behind && under_r; k->more[2] = 0.72f;
 }
 
-void Stage::Inner::draw(const Consts& k, ID3D11RenderTargetView* to, int w, int h) {
+void Stage::Inner::draw(const Consts& k, const View& v, ID3D11RenderTargetView* to, int w, int h) {
     const int sw = int(k.size[0]), sh = int(k.size[1]);
     if (!targets(sw, sh)) return;
     c->UpdateSubresource(consts, 0, nullptr, &k, 0, 0);
     c->VSSetConstantBuffers(0, 1, &consts);
     c->PSSetConstantBuffers(0, 1, &consts);
-    ID3D11ShaderResourceView* off[3] = {};
-    c->PSSetShaderResources(0, 3, off);
+    ID3D11ShaderResourceView* off[5] = {};
+    c->PSSetShaderResources(0, 5, off);
+    c->PSSetConstantBuffers(1, 1, &which);
+    auto clay_ = [&](bool named) {
+        if (!corners) return;
+        if (v.ranges.empty()) { c->DrawIndexed(corners, 0, 0); return; }
+        for (const Range& r : v.ranges) {
+            if (r.from >= corners) continue;
+            if (named) { const float id[4] = {float(r.id % 250 + 1) / 255, 0, 0, 0}; c->UpdateSubresource(which, 0, nullptr, id, 0, 0); }
+            c->DrawIndexed(std::min(r.count, corners - r.from), r.from, 0);
+        }
+    };
     const UINT stride = sizeof(Vertex), at = 0;
     if (points && faces) { c->IASetVertexBuffers(0, 1, &points, &stride, &at); c->IASetIndexBuffer(faces, DXGI_FORMAT_R32_UINT, 0); }
     c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -413,29 +527,31 @@ void Stage::Inner::draw(const Consts& k, ID3D11RenderTargetView* to, int w, int 
     c->OMSetBlendState(nullptr, nullptr, 0xffffffff);
     c->OMSetDepthStencilState(test, 0);
     // What the lamp sees.
-    D3D11_VIEWPORT port{0, 0, SHADE, SHADE, 0, 1};
+    D3D11_VIEWPORT port{0, 0, SHADOW, SHADOW, 0, 1};
     c->RSSetViewports(1, &port);
     c->RSSetState(both);
     c->OMSetRenderTargets(0, nullptr, shade_d);
     c->ClearDepthStencilView(shade_d, D3D11_CLEAR_DEPTH, 1, 0);
     c->VSSetShader(vs_lamp, nullptr, 0);
     c->PSSetShader(nullptr, nullptr, 0);
-    if (corners) c->DrawIndexed(corners, 0, 0);
+    clay_(false);
     // What the eye sees.
     port = {0, 0, float(sw), float(sh), 0, 1};
     c->RSSetViewports(1, &port);
     c->RSSetState(solid);
-    ID3D11RenderTargetView* two[2] = {paint_t, form_t};
-    c->OMSetRenderTargets(2, two, deep_d);
+    ID3D11RenderTargetView* three[3] = {paint_t, form_t, mark_t};
+    c->OMSetRenderTargets(3, three, deep_d);
     const float zero[4] = {};
     c->ClearRenderTargetView(paint_t, zero);
     c->ClearRenderTargetView(form_t, zero);
+    c->ClearRenderTargetView(mark_t, zero);
     c->ClearDepthStencilView(deep_d, D3D11_CLEAR_DEPTH, 1, 0);
     c->VSSetShader(vs, nullptr, 0);
     c->PSSetShader(ps, nullptr, 0);
     c->PSSetShaderResources(0, 1, &shade_r);
     c->PSSetSamplers(0, 1, &cmp);
-    if (corners) c->DrawIndexed(corners, 0, 0);
+    c->PSSetSamplers(1, 1, &soft);
+    clay_(true);
     // Light and lines, several samples to a pixel.
     port = {0, 0, float(w), float(h), 0, 1};
     c->RSSetViewports(1, &port);
@@ -445,10 +561,10 @@ void Stage::Inner::draw(const Consts& k, ID3D11RenderTargetView* to, int w, int 
     c->IASetInputLayout(nullptr);
     c->VSSetShader(vs_all, nullptr, 0);
     c->PSSetShader(ps_all, nullptr, 0);
-    ID3D11ShaderResourceView* in[3] = {nullptr, paint_r, form_r};
-    c->PSSetShaderResources(0, 3, in);
+    ID3D11ShaderResourceView* in[5] = {nullptr, paint_r, form_r, mark_r, under_r};
+    c->PSSetShaderResources(0, 5, in);
     c->Draw(3, 0);
-    c->PSSetShaderResources(0, 3, off);
+    c->PSSetShaderResources(0, 5, off);
 }
 
 void Stage::Inner::overlay(const View& v, int w, int h) {
@@ -456,10 +572,10 @@ void Stage::Inner::overlay(const View& v, int w, int h) {
     std::vector<P> p;
     const float W = float(w), H = float(h);
     const Camera e(v.look);
-    auto where = [&](V q, float* x, float* y) { const V o = e.to_eye(q); const float d = e.distance - o.z; *x = W / 2 + (o.x / d / e.half + e.x) * H / 2; *y = H / 2 - (o.y / d / e.half + e.y) * H / 2; return d > 0.05f; };
+    auto where = [&](V q, float* x, float* y) { return e.where(q, w, h, x, y); };
     auto line = [&](float x0, float y0, float x1, float y1, float wide, uint32_t col, float a) {
         const float dx = x1 - x0, dy = y1 - y0, l = sqrtf(dx * dx + dy * dy);
-        if (l < 1e-3f || p.size() > 4000) return;
+        if (l < 1e-3f || p.size() + 6 > LINES_MOST) return;
         const float nx = -dy / l * wide / 2, ny = dx / l * wide / 2;
         const float q[6][2] = {{x0 + nx, y0 + ny}, {x1 + nx, y1 + ny}, {x1 - nx, y1 - ny}, {x0 + nx, y0 + ny}, {x1 - nx, y1 - ny}, {x0 - nx, y0 - ny}};
         for (const auto& o : q) p.push_back({o[0] / W * 2 - 1, 1 - o[1] / H * 2, {float(col >> 16 & 255) / 255, float(col >> 8 & 255) / 255, float(col & 255) / 255, a}});
@@ -487,6 +603,7 @@ void Stage::Inner::overlay(const View& v, int w, int h) {
             px = x; py = y; had = ok;
         }
     }
+    for (const Stroke& s : v.strokes) line(s.x0, s.y0, s.x1, s.y1, s.wide, s.color, s.a);
     if (v.lamp) {           // a small ball in the corner of the frame that shows the light
         const bool framed = v.frame.right > v.frame.left;
         const float r = std::max(26.0f, H / 18), cx = (framed ? float(v.frame.right) : W) - r - 14, cy = (framed ? float(v.frame.top) : 0) + r + 14;
@@ -499,7 +616,7 @@ void Stage::Inner::overlay(const View& v, int w, int h) {
     if (p.empty()) return;
     D3D11_MAPPED_SUBRESOURCE m;
     if (FAILED(c->Map(lines, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
-    memcpy(m.pData, p.data(), std::min<size_t>(p.size(), 4096) * sizeof(P));
+    memcpy(m.pData, p.data(), p.size() * sizeof(P));
     c->Unmap(lines, 0);
     const UINT stride = sizeof(P), at = 0;
     c->IASetVertexBuffers(0, 1, &lines, &stride, &at);
@@ -507,7 +624,7 @@ void Stage::Inner::overlay(const View& v, int w, int h) {
     c->VSSetShader(vs_line, nullptr, 0);
     c->PSSetShader(ps_line, nullptr, 0);
     c->OMSetBlendState(over, nullptr, 0xffffffff);
-    c->Draw(UINT(std::min<size_t>(p.size(), 4096)), 0);
+    c->Draw(UINT(p.size()), 0);
 }
 
 bool Stage::Inner::shoot(Shot& s) {
@@ -524,7 +641,7 @@ bool Stage::Inner::shoot(Shot& s) {
         const RECT tile{x - RIM, y - RIM, x + TILE + RIM, y + TILE + RIM};
         Consts k;
         consts_for(s.view, s.w, s.h, s.part, s.pw, s.ph, samples, false, tile, &k);
-        draw(k, v, TILE + 2 * RIM, TILE + 2 * RIM);
+        draw(k, s.view, v, TILE + 2 * RIM, TILE + 2 * RIM);
         c->OMSetRenderTargets(0, nullptr, nullptr);
         c->CopyResource(back, t);
         D3D11_MAPPED_SUBRESOURCE m;
@@ -543,7 +660,7 @@ bool Stage::Inner::shoot(Shot& s) {
     }
     drop(v); drop(t); drop(back);
     // The large targets are only for this.
-    drop(paint_t); drop(form_t); drop(paint_r); drop(form_r); drop(deep_d); drop(paint); drop(form); drop(deep);
+    drop(paint_t); drop(form_t); drop(mark_t); drop(paint_r); drop(form_r); drop(mark_r); drop(deep_d); drop(paint); drop(form); drop(mark); drop(deep);
     gw = gh = 0;
     return ok;
 }
@@ -571,7 +688,7 @@ void Stage::Inner::run() {
             Consts k;
             const RECT all_{0, 0, w_, h_};
             consts_for(v, w_, h_, all_, w_, h_, fine, true, all_, &k);
-            draw(k, screen, w_, h_);
+            draw(k, v, screen, w_, h_);
             overlay(v, w_, h_);
             chain->Present(1, 0);
         }
@@ -619,10 +736,17 @@ void Stage::show(const View& v, int w, int h) {
     { std::lock_guard<std::mutex> hold(in->lock); in->view = v; in->w = w; in->h = h; in->want = true; }
     SetEvent(in->wake);
 }
+void Stage::backdrop(const uint32_t* px, int w, int h) {
+    if (!in) return;
+    std::lock_guard<std::mutex> hold(in->lock);
+    in->picture_.assign(px, px + size_t(w) * size_t(h));
+    in->picture_w = w; in->picture_h = h;
+    in->picture_new = true;
+}
 void Stage::update(clay::Work& w) {
     if (!in) return;
     const clay::Mesh& m = w.m;
-    auto one = [&](size_t i) { return Vertex{m.p[i], m.n[i], m.color[i] | 0xff000000}; };
+    auto one = [&](size_t i) { return Vertex{m.p[i], m.n[i], m.color[i]}; };
     std::vector<Vertex> v;
     if (w.all_stale) {
         v.resize(m.p.size());

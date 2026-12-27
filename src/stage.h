@@ -6,14 +6,23 @@
 #include "core/clay.h"
 
 namespace stage {
-enum Style { GREY, LINES, COLOR, STYLES };
+enum Style { GREY, LINES, COLOR, CEL, STYLES };
+enum Pass { WHOLE, INK, FLAT, SHADE };
 constexpr float DISTANCE = 4.2f;                // how far the eye is when a whole model fills the picture, for a view of `angle()`
 
+struct Stroke { float x0, y0, x1, y1, wide; uint32_t color; float a; };
+struct Range { uint32_t from, count; int id; };
 struct View {
     clay::Look look;
     int style = GREY;
     uint32_t back = 0x303030;                   // behind it, 0x00RRGGBB
     uint32_t line = 0x201c1a;
+    int pass = WHOLE;
+    bool inked = false, cast = true, veil = true, behind = false;
+    float weight = 1, inner = 0.5f, edge = 0, soft = 0, dark = 0.45f;
+    uint32_t shade = 0x3a3264;
+    std::vector<Range> ranges;
+    std::vector<Stroke> strokes;
     bool ring = false;                          // the brush on the surface
     clay::V at, normal;
     float radius = 0;
@@ -30,6 +39,7 @@ struct Camera {                                 // from the clay to the eye and 
     clay::V from_eye(clay::V v) const { return {r[0] * v.x + r[3] * v.y + r[6] * v.z, r[1] * v.x + r[4] * v.y + r[7] * v.z, r[2] * v.x + r[5] * v.y + r[8] * v.z}; }
     // u, v: from the middle of the picture, in half heights, v upwards.
     void ray(float u, float v, clay::V* from, clay::V* way) const;
+    bool where(clay::V p, int w, int h, float* px, float* py) const;
 };
 void turn(clay::Look* l, float dx, float dy);           // like rolling a ball under the hand; radians
 void side(clay::Look* l, float yaw, float pitch);       // looked at from there
@@ -41,6 +51,7 @@ public:
     bool is_open() const { return thread != nullptr; }
     bool lost();                                // it has stopped working: open it again
     void show(const View& v, int w, int h);     // the newest one wins
+    void backdrop(const uint32_t* px, int w, int h);
     void update(clay::Work& w);                 // takes over what became stale
     // b, g, r, alpha up to 16384, colour multiplied by alpha; without the background. The middle and the scale are
     // those of `part` of a window w x h. Waits.

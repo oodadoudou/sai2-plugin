@@ -11,6 +11,8 @@ struct ToolSettings {
     int groups = 1 | 4;         // sliders shown: 1 HSV, 2 RGB, 4 LCH
     bool mixing = true;
     int mix_way = 0;            // pigment::Way
+    int clay_style = 0, clay_edge = 50, clay_soft = 0, clay_dark = 45, clay_weight = 50, clay_inner = 30, clay_shade = 0x3a3264;
+    bool clay_ink = false, clay_cast = true;
     int gray_how = 0;           // color::Gray
     bool diary_strip = true;    // the drawing diary in the status bar
     bool tip_cursor = true;     // the brush picture under the mouse

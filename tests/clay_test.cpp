@@ -56,13 +56,13 @@ int main() {
         Mesh start = ball;
         w.start(std::move(start));
         Brush b;
-        b.tool = tool; b.radius = 0.25f; b.strength = 0.6f; b.invert = turn; b.color = 0x3060c0;
+        b.tool = tool; b.radius = 0.25f; b.strength = 0.6f; b.invert = turn; b.color = 0x3060c0; b.by = V{0.4f, 0, sqrtf(0.65f)} * (tool == PULL ? 0.01f : 0);
         const V at{0.4f, 0, sqrtf(0.81f - 0.16f)};
         w.begin();
         for (int i = 0; i < 12; ++i) w.dab(b, at);
         w.end();
         CHECK(sound(w.m));
-        CHECK(w.can_undo());
+        CHECK(w.can_undo() || (tool == MASK && turn));
         const V way = unit(at) * -1, from = at * 4;
         const float d = length(from) - 0.9f - reach(w.m, from, way);           // how much further out it is now
         const float o = length(from) - 0.9f - reach(w.m, {-from.x, from.y, from.z}, {-way.x, way.y, way.z});
@@ -70,6 +70,8 @@ int main() {
         if (tool == HEAP || tool == SWELL) CHECK(turn ? d < -0.01f : d > 0.01f);
         if (tool == CREASE) CHECK(turn ? d > 0.01f : d < -0.01f);
         if (tool == FLAT || tool == SMOOTH) CHECK(d < 0.001f && d > -0.05f);
+        if (tool == PULL) CHECK(d > 0.05f);
+        if (tool == MASK) { CHECK(fabsf(d) < 1e-3f); CHECK(w.covered() != bool(turn)); if (turn) { CHECK(!w.can_undo()); continue; } }
         if (tool == PAINT) { Hit h; CHECK(fabsf(d) < 1e-3f); CHECK(w.m.hit(from, way, &h) && h.color != BARE); }
         CHECK(fabsf(reach(w.m, {0, -5, 0}, {0, 1, 0}) - 4.1f) < 0.002f);        // elsewhere nothing
         const Mesh after = w.m;
@@ -155,13 +157,142 @@ int main() {
         std::string bad = s; const uint32_t big = 0xfffffff0; memcpy(&bad[bad.size() - 4], &big, 4);
         CHECK(!load(bad, &m, &k));
     }
+    auto same = [](const Mesh& a, const Mesh& b) { return a.p.size() == b.p.size() && a.tri == b.tri && a.color == b.color && !memcmp(a.p.data(), b.p.data(), a.p.size() * 12) && a.parts.size() == b.parts.size(); };
+    auto piece_of = [](int shape, int detail, V at, float size) { Mesh m; make(shape, detail, &m); Matrix x; x.r[0] = x.r[4] = x.r[8] = size; x.by = at; return moved(m.piece(0), x); };
+    auto part_volume = [](const Mesh& m, int k) { return volume(m.only({k})); };
+    {
+        Mesh start = ball; w.start(std::move(start));
+        w.splice(1, 0, {piece_of(CUBE, 60, {1.4f, 0, 0}, 0.3f)}, 1);
+        w.splice(2, 0, {piece_of(CUBE, 60, {-1.4f, 0, 0}, 0.3f)}, 2, true);
+        CHECK(w.m.parts.size() == 3 && w.active == 2 && sound(w.m) && closed(w.m));
+        CHECK(fabs(part_volume(w.m, 0) - volume(ball)) < 1e-5 && fabs(part_volume(w.m, 1) - part_volume(w.m, 2)) < 1e-4);
+        const Mesh three = w.m;
+        CHECK(w.undo() && w.m.parts.size() == 1 && same(w.m, ball) && w.active == 0 && !w.can_undo());
+        CHECK(w.redo() && same(w.m, three) && w.active == 2 && !w.can_redo());
+        Hit h;
+        CHECK(w.m.hit({5, 0, 0}, {-1, 0, 0}, &h) && h.part == 1);
+        CHECK(w.m.hit({5, 0, 0}, {-1, 0, 0}, &h, 0) && h.part == 0 && fabsf(h.at.x - 0.9f) < 0.01f);
+        w.show(1, false);
+        CHECK(w.m.hit({5, 0, 0}, {-1, 0, 0}, &h) && h.part == 0);
+        w.show(1, true);
+        w.active = 1;
+        Brush b; b.tool = SWELL; b.radius = 0.2f; b.strength = 1;
+        const V at{1.4f + 0.234f, 0, 0};
+        w.begin(at, b); for (int i = 0; i < 10; ++i) w.dab(b, at); w.end();
+        CHECK(sound(w.m) && part_volume(w.m, 1) > part_volume(three, 1) + 1e-4 && fabs(part_volume(w.m, 1) - part_volume(w.m, 2)) < 2e-4 && fabs(part_volume(w.m, 0) - volume(ball)) < 1e-6);
+        CHECK(w.undo() && same(w.m, three));
+        w.splice(0, 1, {}, 0);
+        CHECK(w.m.parts.size() == 2 && sound(w.m) && closed(w.m));
+        CHECK(w.undo() && same(w.m, three));
+        std::string f = save(three, Look()); Mesh back; Look l;
+        CHECK(load(f, &back, &l) && same(back, three) && sound(back));
+        for (size_t cut_ : {size_t(9), size_t(70), size_t(90), f.size() / 3, f.size() - 1}) CHECK(!load(f.substr(0, cut_), &back, &l));
+        Mesh again; int holes;
+        CHECK(read_obj(write_obj(three), &again, &holes) && again.tri.size() == three.tri.size());
+        CHECK(write_stl(three).size() == 84 + three.tri.size() / 3 * 50);
+        std::vector<Piece> apart = loose(again.piece(0));
+        CHECK(apart.size() == 3 && apart[0].tri.size() == ball.tri.size());
+        const Matrix flip{{-1, 0, 0, 0, 1, 0, 0, 0, 1}, {}};
+        w.splice(2, 1, {moved(w.m.piece(1), flip)}, 1);
+        CHECK(closed(w.m) && part_volume(w.m, 2) > 0 && w.twin(1) == 2 && w.twin(2) == 1 && w.twin(0) == -1);
+    }
+    {
+        Mesh start = ball; w.start(std::move(start));
+        Brush b; b.tool = MASK; b.radius = 0.5f; b.strength = 1; b.mirror = false;
+        w.begin(); for (int i = 0; i < 3; ++i) w.dab(b, {0, 0.9f, 0}); w.end();
+        CHECK(w.covered());
+        const Mesh masked = w.m;
+        b = Brush(); b.tool = SWELL; b.radius = 0.3f; b.strength = 1;
+        w.begin(); for (int i = 0; i < 10; ++i) w.dab(b, {0, 0.9f, 0}); w.end();
+        CHECK(fabsf(reach(w.m, {0.01f, 5, 0}, {0, -1, 0}) - reach(masked, {0.01f, 5, 0}, {0, -1, 0})) < 1e-4f);
+        b.tool = PAINT; b.color = 0xff0000;
+        w.begin(); w.dab(b, {0, 0.9f, 0}); w.end();
+        Hit h; CHECK(w.m.hit({0.01f, 5, 0}, {0, -1, 0}, &h) && h.color == BARE);
+        while (w.m.p.size() && !same(w.m, masked)) if (!w.undo()) break;
+        CHECK(same(w.m, masked));
+        w.cover(INVERT);
+        CHECK(w.m.color[0] >> 24 == 255 - (masked.color[0] >> 24) && w.undo() && same(w.m, masked));
+        auto between = [](const Mesh& m) { size_t n = 0; for (uint32_t c : m.color) n += (c >> 24) > 5 && (c >> 24) < 250; return n; };
+        const size_t rim = between(w.m);
+        w.cover(SOFTEN); CHECK(between(w.m) > rim); w.cover(HARDEN); w.cover(HARDEN); w.cover(HARDEN); w.cover(HARDEN); CHECK(between(w.m) < rim);
+        w.cover(CLEAR); CHECK(!w.covered());
+        while (!same(w.m, masked)) if (!w.undo()) break;
+        Piece coat; CHECK(shell(w.m.piece(0), 0.08f, &coat));
+        Mesh c; c.splice(0, 0, {coat}); CHECK(closed(c) && volume(c) > 0.02 && volume(c) < 0.09 && c.all().hi.y > 0.97f && c.all().hi.y < 1.0f);
+        V mid; Motion x; CHECK(w.pose(&mid));
+        CHECK(fabsf(mid.x) < 0.02f && fabsf(mid.z) < 0.02f && mid.y > 0.6f && mid.y < 0.9f);
+        x.middle = mid; x.axis = {0, 0, 1}; x.angle = 0.6f; w.pose(x); w.pose(x); w.end();
+        CHECK(sound(w.m) && w.undo() && same(w.m, masked));
+        w.cover(CLEAR); CHECK(w.pose(&mid) && length(mid) < 0.01f);
+        x = Motion(); x.by = {0.5f, 0, 0}; x.grow = {2, 2, 2}; w.pose(x); w.end();
+        CHECK(fabs(volume(w.m) / volume(ball) - 8) < 0.01 && fabsf(w.m.all().hi.x - 2.3f) < 0.01f);
+        x.axis = unit(V{1, 2, 3}); x.angle = 0.7f; x.middle = {0.1f, 0.2f, 0.3f}; x.grow = {1.2f, 0.8f, 1};
+        const V p{0.3f, -0.4f, 0.7f}, q{-0.3f, -0.4f, 0.7f};
+        const V u = x(p, 1), v = x.flipped()(q, 1), m = x.all()(p);
+        CHECK(length(V{-v.x, v.y, v.z} - u) < 1e-5f && length(m - u) < 1e-5f && length(x(p, 0) - p) < 1e-6f);
+    }
+    {
+        const Mesh block = [&] { Mesh m; m.splice(0, 0, {piece_of(CUBE, 100, {0.8f, 0, 0}, 0.5f)}); return m; }();
+        const double a = volume(ball), b = volume(block);
+        Mesh n; const float cell = cell_of(ball);
+        CHECK(combine(ball, block, TOGETHER, cell, &n) == FINE && closed(n)); const double all = volume(n);
+        CHECK(combine(ball, block, MINUS, cell, &n) == FINE && closed(n)); const double less = volume(n);
+        CHECK(combine(ball, block, COMMON, cell, &n) == FINE && closed(n)); const double both = volume(n);
+        printf("ball %.4f block %.4f: together %.4f minus %.4f common %.4f\n", a, b, all, less, both);
+        CHECK(fabs(all + both - a - b) < 0.02 && fabs(less + both - a) < 0.02 && both > 0.05);
+        const double t = now();
+        CHECK(cut(ball, cell, [](V p) { return p.x - 0.2f; }, &n) == FINE && closed(n));
+        printf("cut %.0f ms, %zu of %zu triangles\n", now() - t, n.tri.size() / 3, ball.tri.size() / 3);
+        CHECK(fabsf(n.all().hi.x - 0.2f) < 0.01f && fabs(volume(n) - 3.14159 * (0.729 * 2 / 3 + 0.81 * 0.2 - 0.008 / 3)) < 0.02);
+        CHECK(cut(ball, cell, [](V) { return 1.0f; }, &n) == EMPTY);
+    }
+    {
+        Piece t = tube({{{0, -1, 0}, 0.1f}, {{0, 0, 0}, 0.1f}, {{0, 1, 0}, 0.1f}});
+        Mesh m; m.splice(0, 0, {t});
+        CHECK(closed(m) && sound(m) && fabs(volume(m) - 3.14159 * (0.01 * 2 + 0.001 * 4 / 3)) < 0.004);
+        t = tube({{{0, 0, 0}, 0.2f}, {{0.5f, 0.5f, 0.2f}, 0.1f}, {{0.2f, 1, 0.5f}, 0.05f}, {{-0.5f, 0.6f, 0.9f}, 0.01f}});
+        m = Mesh(); m.splice(0, 0, {t}); CHECK(closed(m) && volume(m) > 0.02 && t.part.nodes.size() == 4);
+        for (V p : m.p) CHECK(std::isfinite(p.x + p.y + p.z) && length(p) < 3);
+        const Piece same_ = tube(t.part.nodes); CHECK(same_.tri == t.tri && !memcmp(same_.p.data(), t.p.data(), t.p.size() * 12));
+        {
+            Mesh start = ball; w.start(std::move(start));
+            const Matrix flip{{-1, 0, 0, 0, 1, 0, 0, 0, 1}, {}};
+            const Piece one = tube({{{1, 0, 0}, 0.1f}, {{1.2f, 0.5f, 0}, 0.1f}, {{1.1f, 1, 0.2f}, 0.05f}});
+            w.splice(1, 0, {one, moved(one, flip)}, 1);
+            const Mesh was = w.m; V mid;
+            CHECK(w.twin(1) == 2 && w.pose(&mid, true));
+            Motion x; x.middle = mid; x.axis = {0, 0, 1}; x.angle = 0.5f; x.grow = {2, 2, 2}; x.by = {0.3f, 0, 0}; w.pose(x); w.end();
+            CHECK(w.twin(1) == 2 && w.m.parts[1].nodes.size() == 3 && length(w.m.parts[1].nodes[1].at - x(was.parts[1].nodes[1].at, 1)) < 1e-6f && fabsf(w.m.parts[2].nodes[2].at.x + w.m.parts[1].nodes[2].at.x) < 1e-5f && fabsf(w.m.parts[1].nodes[0].r - 0.2f) < 1e-5f);
+            Mesh fresh_; fresh_.splice(0, 0, {tube(w.m.parts[2].nodes)});
+            CHECK(fabs(volume(fresh_) / volume(w.m.only({2})) - 1) < 0.02);
+            CHECK(w.undo() && same(w.m, was) && w.m.parts[1].nodes[0].r == 0.1f && w.redo() && w.m.parts[1].nodes[0].r > 0.19f && w.undo());
+            Brush b; b.tool = SWELL; b.radius = 0.2f; b.mirror = false; w.active = 1; w.begin({1.3f, 0.5f, 0}, b); w.dab(b, {1.3f, 0.5f, 0}); w.end();
+            CHECK(w.m.parts[1].nodes.empty() && w.m.parts[2].nodes.size() == 3 && !w.last(1).empty() && w.last(2).empty() && w.undo() && w.m.parts[1].nodes.size() == 3);
+        }
+        CHECK(!tube({{{0, 0, 0}, 0.2f}}).p.empty() && tube({}).p.empty());
+        t = lathe({{{0, -0.5f, 0}, 0.4f}, {{0, 0.5f, 0}, 0.4f}}); m = Mesh(); m.splice(0, 0, {t});
+        CHECK(closed(m) && fabs(volume(m) - 3.14159 * 0.16) < 0.003);
+        t = lathe({{{0, 0.5f, 0}, 0.1f}, {{0, -0.5f, 0}, 0.4f}}); m = Mesh(); m.splice(0, 0, {t}); CHECK(closed(m) && volume(m) > 0.1);
+    }
+    {
+        Mesh start = ball; w.start(std::move(start));
+        Brush b; b.tool = GRAB; b.radius = 0.35f; b.mirror = false;
+        w.begin(); w.hold(b, {0.9f, 0, 0}); w.drag({0.9f, 0, 0}); w.end();
+        Piece o = w.m.piece(0); const size_t was = o.tri.size(); const double v = volume(w.m), t = now();
+        const float edge = cell_of(ball) * 2;
+        CHECK(refine(&o, edge) && o.tri.size() > was);
+        Mesh m; m.splice(0, 0, {o}); float most = 0;
+        for (size_t i = 0; i < m.tri.size(); ++i) most = std::max(most, length(m.p[m.tri[i]] - m.p[m.tri[i % 3 == 2 ? i - 2 : i + 1]]));
+        printf("refine %.0f ms, %zu to %zu triangles, longest %.4f of %.4f\n", now() - t, was / 3, o.tri.size() / 3, double(most), double(edge));
+        CHECK(closed(m) && fabs(volume(m) / v - 1) < 0.01 && most < edge * 1.4f && !refine(&o, 10));
+    }
     // Speed: what one drop of the brush costs on a fine model.
     for (int detail : {200, 400}) {
         Mesh m; double t = now(); make(BALL, detail, &m); const double made = now() - t;
         const size_t n = m.tri.size() / 3;
         w.start(std::move(m));
         printf("%zu triangles: made %.0f ms", n, made);
-        const char* const N[] = {"heap", "swell", "pinch", "grab", "smooth", "flat", "crease", "paint"};
+        const char* const N[] = {"heap", "swell", "pinch", "grab", "smooth", "flat", "crease", "paint", "pull", "mask"};
         for (int tool = 0; tool < TOOLS; ++tool) {
             Brush b; b.tool = tool; b.radius = 0.25f;
             w.begin(); if (tool == GRAB) w.hold(b, {0.4f, 0, 0.8f});

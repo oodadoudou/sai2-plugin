@@ -53,8 +53,7 @@ void Mesh::index() {
     each(int(face.size()), [&](int g) { group_faces(size_t(g)); });
 }
 
-void Mesh::settle() {
-    // Along a curve that visits near places one after another.
+void Piece::settle() {
     Box b;
     for (V v : p) b.add(v);
     const float side = std::max({b.hi.x - b.lo.x, b.hi.y - b.lo.y, b.hi.z - b.lo.z, 1e-9f}), k = 1023 / side;
@@ -63,7 +62,7 @@ void Mesh::settle() {
     std::vector<uint64_t> order(N);
     std::vector<uint8_t> used(N, 0);
     for (uint32_t i : tri) used[i] = 1;
-    for (size_t i = 0; i < N; ++i) {        // points no triangle needs go to the end, and away
+    for (size_t i = 0; i < N; ++i) {
         const V q = (p[i] - b.lo) * k;
         order[i] = (used[i] ? uint64_t(spread(uint32_t(q.x)) | spread(uint32_t(q.y)) << 1 | spread(uint32_t(q.z)) << 2) : uint64_t(0xffffffff)) << 32 | i;
     }
@@ -81,20 +80,118 @@ void Mesh::settle() {
     std::vector<uint32_t> nt(tri.size());
     for (size_t t = 0; t < T; ++t) memcpy(&nt[t * 3], &tri[size_t(uint32_t(faces[t])) * 3], 12);
     tri.swap(nt);
+    part.points = uint32_t(p.size());
+    part.corners = uint32_t(tri.size());
+}
+void Mesh::settle() {
+    Piece one;
+    if (parts.size() == 1) one.part = parts[0];
+    one.p.swap(p); one.color.swap(color); one.tri.swap(tri);
+    one.settle();
+    p.swap(one.p); color.swap(one.color); tri.swap(one.tri);
+    parts.assign(1, one.part);
     index();
 }
 
-bool Mesh::hit(V from, V way, Hit* out) const {
+void Mesh::range(int k, uint32_t* p0, uint32_t* p1, uint32_t* t0, uint32_t* t1) const {
+    uint32_t a = 0, c = 0;
+    for (int i = 0; i < k; ++i) { a += parts[size_t(i)].points; c += parts[size_t(i)].corners; }
+    *p0 = a; *p1 = a + parts[size_t(k)].points;
+    if (t0) { *t0 = c / 3; *t1 = (c + parts[size_t(k)].corners) / 3; }
+}
+Piece Mesh::piece(int k) const {
+    uint32_t p0, p1, t0, t1;
+    range(k, &p0, &p1, &t0, &t1);
+    Piece o;
+    o.part = parts[size_t(k)];
+    o.p.assign(p.begin() + p0, p.begin() + p1);
+    o.color.assign(color.begin() + p0, color.begin() + p1);
+    o.tri.assign(tri.begin() + size_t(t0) * 3, tri.begin() + size_t(t1) * 3);
+    for (uint32_t& i : o.tri) i -= p0;
+    return o;
+}
+void Mesh::splice(int at, int count, const std::vector<Piece>& in) {
+    uint32_t p0 = 0, c0 = 0, pn = 0, cn = 0, np = 0;
+    for (int i = 0; i < at; ++i) { p0 += parts[size_t(i)].points; c0 += parts[size_t(i)].corners; }
+    for (int i = at; i < at + count; ++i) { pn += parts[size_t(i)].points; cn += parts[size_t(i)].corners; }
+    std::vector<V> v;
+    std::vector<uint32_t> c, t;
+    std::vector<Part> h;
+    for (const Piece& o : in) {
+        v.insert(v.end(), o.p.begin(), o.p.end());
+        c.insert(c.end(), o.color.begin(), o.color.end());
+        for (uint32_t i : o.tri) t.push_back(i + p0 + np);
+        np += uint32_t(o.p.size());
+        h.push_back(o.part);
+        h.back().points = uint32_t(o.p.size());
+        h.back().corners = uint32_t(o.tri.size());
+    }
+    for (size_t i = c0 + cn; i < tri.size(); ++i) tri[i] = tri[i] - pn + np;
+    p.erase(p.begin() + p0, p.begin() + p0 + pn); p.insert(p.begin() + p0, v.begin(), v.end());
+    color.erase(color.begin() + p0, color.begin() + p0 + pn); color.insert(color.begin() + p0, c.begin(), c.end());
+    tri.erase(tri.begin() + c0, tri.begin() + c0 + cn); tri.insert(tri.begin() + c0, t.begin(), t.end());
+    parts.erase(parts.begin() + at, parts.begin() + at + count); parts.insert(parts.begin() + at, h.begin(), h.end());
+    index();
+}
+Mesh Mesh::only(const std::vector<int>& which) const {
+    Mesh o;
+    std::vector<Piece> in;
+    for (int k : which) in.push_back(piece(k));
+    o.splice(0, 0, in);
+    return o;
+}
+Box Mesh::box(int k) const {
+    uint32_t p0, p1;
+    range(k, &p0, &p1);
+    Box b;
+    for (uint32_t i = p0; i < p1; ++i) b.add(p[i]);
+    return b;
+}
+float Mesh::edge(int k) const {
+    uint32_t p0, p1, t0, t1;
+    range(k, &p0, &p1, &t0, &t1);
+    double sum = 0;
+    size_t n = 0;
+    for (uint32_t t = t0; t < t1; t += 1 + (t1 - t0) / 20000) { const uint32_t* q = &tri[size_t(t) * 3]; for (int i = 0; i < 3; ++i) { sum += double(length(p[q[i]] - p[q[(i + 1) % 3]])); ++n; } }
+    return n ? float(sum / double(n)) : 0;
+}
+
+V Motion::operator()(V v, float share) const {
+    V q = v - middle;
+    q = {q.x * (1 + (grow.x - 1) * share), q.y * (1 + (grow.y - 1) * share), q.z * (1 + (grow.z - 1) * share)};
+    if (angle != 0) { const float c = cosf(angle * share), s = sinf(angle * share); q = q * c + cross(axis, q) * s + axis * (dot(axis, q) * (1 - c)); }
+    return middle + q + by * share;
+}
+Motion Motion::flipped() const {
+    Motion m = *this;
+    m.middle.x = -m.middle.x;
+    m.axis = {axis.x, -axis.y, -axis.z};
+    m.by.x = -m.by.x;
+    return m;
+}
+Matrix Motion::all() const {
+    Matrix m;
+    m.by = (*this)({0, 0, 0}, 1);
+    for (int i = 0; i < 3; ++i) { const V e = (*this)({float(i == 0), float(i == 1), float(i == 2)}, 1) - m.by; m.r[i] = e.x; m.r[3 + i] = e.y; m.r[6 + i] = e.z; }
+    return m;
+}
+
+bool Mesh::hit(V from, V way, Hit* out, int only) const {
     float best = 1e30f;
     size_t which = 0;
     const V inv{1 / (fabsf(way.x) < 1e-12f ? 1e-12f : way.x), 1 / (fabsf(way.y) < 1e-12f ? 1e-12f : way.y), 1 / (fabsf(way.z) < 1e-12f ? 1e-12f : way.z)};
     float bu = 0, bv = 0;
-    for (size_t g = 0; g < face.size(); ++g) {
+    uint32_t c0 = 0;
+    for (int k = 0; k < int(parts.size()); ++k) {
+        const size_t t0 = c0 / 3, t1 = (c0 + parts[size_t(k)].corners) / 3;
+        c0 += parts[size_t(k)].corners;
+        if (!parts[size_t(k)].shown || (only >= 0 && only != k) || t0 == t1) continue;
+        for (size_t g = t0 / GROUP; g <= (t1 - 1) / GROUP; ++g) {
         const Box& b = face[g];
         const float x0 = (b.lo.x - from.x) * inv.x, x1 = (b.hi.x - from.x) * inv.x, y0 = (b.lo.y - from.y) * inv.y, y1 = (b.hi.y - from.y) * inv.y, z0 = (b.lo.z - from.z) * inv.z, z1 = (b.hi.z - from.z) * inv.z;
         const float in = std::max({std::min(x0, x1), std::min(y0, y1), std::min(z0, z1)}), exit = std::min({std::max(x0, x1), std::max(y0, y1), std::max(z0, z1)});
         if (exit < std::max(in, 0.0f) || in > best) continue;
-        for (size_t t = g * GROUP, z = std::min(tri.size() / 3, t + GROUP); t < z; ++t) {
+        for (size_t t = std::max(t0, g * GROUP), z = std::min(t1, g * GROUP + GROUP); t < z; ++t) {
             const V a = p[tri[t * 3]], e = p[tri[t * 3 + 1]] - a, f = p[tri[t * 3 + 2]] - a, q = cross(way, f);
             const float det = dot(e, q);
             if (det <= 1e-20f) continue;            // edge-on, or its back
@@ -102,7 +199,8 @@ bool Mesh::hit(V from, V way, Hit* out) const {
             const float u = dot(s, q), v = dot(way, r);
             if (u < 0 || v < 0 || u + v > det) continue;
             const float d = dot(f, r) / det;
-            if (d > 0 && d < best) { best = d; which = t; bu = u / det; bv = v / det; }
+            if (d > 0 && d < best) { best = d; which = t; bu = u / det; bv = v / det; out->part = k; }
+        }
         }
     }
     if (best > 1e29f) return false;
@@ -110,17 +208,21 @@ bool Mesh::hit(V from, V way, Hit* out) const {
     out->t = best;
     out->at = from + way * best;
     out->normal = unit(n[t[0]] * (1 - bu - bv) + n[t[1]] * bu + n[t[2]] * bv);
-    out->color = color[bu + bv < 0.5f ? t[0] : bu > bv ? t[1] : t[2]];
+    out->color = color[bu + bv < 0.5f ? t[0] : bu > bv ? t[1] : t[2]] & 0xffffff;
     return true;
 }
 
 // ---- working on it
-template <class F> void Work::around(V at, float r, F f) const {
-    for (size_t g = 0; g < m.near_.size(); ++g) {
+template <class F> void Work::around(V at, float r, int part, F f) const {
+    if (part < 0 || part >= int(m.parts.size())) return;
+    uint32_t p0, p1;
+    m.range(part, &p0, &p1);
+    if (p0 == p1) return;
+    for (size_t g = p0 / Mesh::GROUP; g <= (p1 - 1) / Mesh::GROUP; ++g) {
         const Box& b = m.near_[g];
         const float x = std::max({b.lo.x - at.x, 0.0f, at.x - b.hi.x}), y = std::max({b.lo.y - at.y, 0.0f, at.y - b.hi.y}), z = std::max({b.lo.z - at.z, 0.0f, at.z - b.hi.z});
         if (x * x + y * y + z * z >= r * r) continue;
-        for (size_t i = g * Mesh::GROUP, e = std::min(m.p.size(), i + Mesh::GROUP); i < e; ++i) {
+        for (size_t i = std::max<size_t>(p0, g * Mesh::GROUP), e = std::min<size_t>(p1, g * Mesh::GROUP + Mesh::GROUP); i < e; ++i) {
             const V d = m.p[i] - at;
             const float q = dot(d, d) / (r * r);
             if (q < 1) f(uint32_t(i), q);
@@ -131,8 +233,31 @@ void Work::begin() {
     if (open) end();
     open = true;
     now = Step();
+    active = std::max(0, std::min(active, int(m.parts.size()) - 1));
+    other_ = active;
+    bent = rigid = false;
+    last_ = Motion();
     if (saved.size() != m.p.size()) { saved.assign(m.p.size(), 0); seen.assign(m.p.size(), 0); stroke = round = 0; }
     ++stroke;
+}
+void Work::begin(V at, const Brush& b) {
+    begin();
+    if (!b.mirror || m.parts.size() < 2) return;
+    at.x = -at.x;
+    float best = b.radius * b.radius * 0.5f;
+    around(at, b.radius, active, [&](uint32_t, float q) { best = std::min(best, q * b.radius * b.radius * 0.5f); });
+    for (int k = 0; k < int(m.parts.size()); ++k) if (k != active && m.parts[size_t(k)].shown) around(at, b.radius, k, [&](uint32_t, float q) { const float d = q * b.radius * b.radius; if (d < best) { best = d; other_ = k; } });
+}
+int Work::twin(int k) const {
+    if (k < 0 || k >= int(m.parts.size())) return -1;
+    const Box a = m.box(k);
+    const float near_ = length(a.hi - a.lo) * 0.002f;
+    for (int o = 0; o < int(m.parts.size()); ++o) {
+        if (o == k || m.parts[size_t(o)].points != m.parts[size_t(k)].points || m.parts[size_t(o)].corners != m.parts[size_t(k)].corners) continue;
+        const Box b = m.box(o);
+        if (length(V{-a.hi.x, a.lo.y, a.lo.z} - b.lo) < near_ && length(V{-a.lo.x, a.hi.y, a.hi.z} - b.hi) < near_) return o;
+    }
+    return -1;
 }
 void Work::save(uint32_t i) {
     if (saved[i] == stroke) return;
@@ -165,34 +290,37 @@ void Work::moved() {
 
 static float fall(float q) { const float k = 1 - q; return k * k; }             // q: distance squared, 0..1
 
-void Work::side(const Brush& b, V at) {
+void Work::side(const Brush& b, V at, int part) {
     // Which way the surface looks here, and where its middle is: from the points that face the same way.
     V way, middle, rough;
     float sum = 0;
     float best = 1e30f;
-    around(at, b.radius, [&](uint32_t i, float q) { if (q < best) { best = q; rough = m.n[i]; } });
+    around(at, b.radius, part, [&](uint32_t i, float q) { if (q < best) { best = q; rough = m.n[i]; } });
     if (best > 1e29f) return;
-    around(at, b.radius * 0.8f, [&](uint32_t i, float q) { if (dot(m.n[i], rough) < 0.2f) return; const float w = fall(q); way = way + m.n[i] * w; middle = middle + m.p[i] * w; sum += w; });
+    around(at, b.radius * 0.8f, part, [&](uint32_t i, float q) { if (dot(m.n[i], rough) < 0.2f) return; const float w = fall(q); way = way + m.n[i] * w; middle = middle + m.p[i] * w; sum += w; });
     if (sum <= 0) { way = rough; middle = at; } else { way = unit(way); middle = middle * (1 / sum); }
     const float r = b.radius, s = b.strength, sign = b.invert ? -1.0f : 1.0f;
     float patch = 0;                            // the area that belongs to one point here
     if (b.tool == SMOOTH) {
         size_t n = 0;
-        around(at, r, [&](uint32_t i, float) { for (uint32_t k = m.first[i]; k < m.first[i + 1]; ++k) { const uint32_t* t = &m.tri[size_t(m.ring[k]) * 3]; patch += length(cross(m.p[t[1]] - m.p[t[0]], m.p[t[2]] - m.p[t[0]])) / 6; } ++n; });
+        around(at, r, part, [&](uint32_t i, float) { for (uint32_t k = m.first[i]; k < m.first[i + 1]; ++k) { const uint32_t* t = &m.tri[size_t(m.ring[k]) * 3]; patch += length(cross(m.p[t[1]] - m.p[t[0]], m.p[t[2]] - m.p[t[0]])) / 6; } ++n; });
         patch /= float(std::max<size_t>(n, 1));
     }
     const V top = middle + way * (sign * r * 0.22f * (0.35f + s));
     const size_t before = moves.size();
-    around(at, r, [&](uint32_t i, float q) {
+    around(at, r, part, [&](uint32_t i, float q) {
+        const float loose_ = free_of(m.color[i]);
+        if (loose_ <= 0) return;
         const float w = fall(q);
         const V p = m.p[i];
-        if (b.tool != SMOOTH && b.tool != PAINT && dot(m.n[i], way) < -0.2f) return;        // the far side of something thin
+        if (b.tool != SMOOTH && b.tool != PULL && dot(m.n[i], way) < -0.2f) return;        // the far side of something thin
         V by;
         switch (b.tool) {
         case HEAP: { const float d = dot(top - p, way) * sign; if (d <= 0) return; by = way * (sign * std::min(d, r * 0.3f) * w * s * 0.30f); break; }
         case SWELL: by = m.n[i] * (sign * w * s * r * 0.045f); break;
         case PINCH: { const V d = at - p; by = (d - way * dot(d, way)) * (sign * w * s * 0.18f); break; }
         case FLAT: { const float d = dot(middle - p, way); by = way * (d * w * s * 0.40f); break; }
+        case PULL: { const float k = 1 - q * q * q; by = b.by * (k * k); break; }
         case CREASE: { const V d = at - p; const float narrow = w * w * w; by = way * (-sign * narrow * s * r * 0.075f) + (d - way * dot(d, way)) * (w * s * 0.10f); break; }
         case SMOOTH: {
             // As a soap film would: by how much the surface bends here, whatever the triangles are like. A plain mean of the
@@ -216,33 +344,42 @@ void Work::side(const Brush& b, V at) {
         }
         default: return;
         }
-        moves.push_back({i, by});
+        moves.push_back({i, by * loose_});
     });
     if (b.tool != SMOOTH) return;
     // Neighbours agree on how far they go: what is left of the triangles' unevenness goes too.
     if (push.size() != m.p.size()) push.assign(m.p.size(), V{});
     for (size_t k = before; k < moves.size(); ++k) push[moves[k].id] = moves[k].by;
-    for (size_t k = before; k < moves.size(); ++k) {
+        for (size_t k = before; k < moves.size(); ++k) {
         V a;
         float n = 0;
         const uint32_t i = moves[k].id;
         for (uint32_t q = m.first[i]; q < m.first[i + 1]; ++q) { const uint32_t* t = &m.tri[size_t(m.ring[q]) * 3]; a = a + push[t[0]] + push[t[1]] + push[t[2]]; n += 3; }
-        moves[k].by = a * (1 / n);
+        moves[k].by = a * (free_of(m.color[i]) / n);
     }
     for (size_t k = before; k < moves.size(); ++k) push[moves[k].id] = V{};
 }
 
 void Work::dab(const Brush& b, V at) {
     if (!open || m.p.empty()) return;
-    if (b.tool == PAINT) {
+    if (b.tool == PAINT || b.tool == MASK) {
         stale.resize(m.near_.size(), 0);
         for (int o = 0; o <= int(b.mirror); ++o) {
             if (o) at.x = -at.x;
-            around(at, b.radius, [&](uint32_t i, float q) {
-                const float k = std::min(1.0f, (1 - q) * 2.2f) * b.strength;
-                save(i);
+            around(at, b.radius, o ? other_ : active, [&](uint32_t i, float q) {
                 const uint32_t c = m.color[i];
-                uint32_t to = 0;
+                if (b.tool == MASK) {
+                    const float k = std::min(1.0f, (1 - q) * 3) * std::min(1.0f, b.strength * 1.5f), a = float(c >> 24), d = ((b.invert ? 0.0f : 255.0f) - a) * k;
+                    if (d == 0) return;
+                    save(i);
+                    m.color[i] = (c & 0xffffff) | uint32_t(std::min(255.0f, std::max(0.0f, a + (d > 0 ? ceilf(d) : floorf(d))))) << 24;
+                    stale[i / Mesh::GROUP] = 1;
+                    return;
+                }
+                const float k = std::min(1.0f, (1 - q) * 2.2f) * b.strength * free_of(c);
+                if (k <= 0) return;
+                save(i);
+                uint32_t to = c & 0xff000000;
                 for (int h = 0; h < 24; h += 8) {       // the smallest step still goes the right way
                     const float a = float(c >> h & 255), d = (float(b.color >> h & 255) - a) * k;
                     to |= uint32_t(std::min(255.0f, std::max(0.0f, a + (d > 0 ? ceilf(d - 0.02f) : floorf(d + 0.02f))))) << h;
@@ -254,16 +391,17 @@ void Work::dab(const Brush& b, V at) {
         return;
     }
     moves.clear();
+    bent = true;
     int times = 1;                              // only neighbours are evened out: on a fine model that takes more rounds
     if (b.tool == SMOOTH) {
         size_t n = 0;
-        around(at, b.radius, [&](uint32_t, float) { ++n; });
+        around(at, b.radius, active, [&](uint32_t, float) { ++n; });
         times = std::max(1, std::min(1 + int(b.strength * 9.9f), int(40000 / std::max<size_t>(n, 1))));
     }
     for (int t = 0; t < times; ++t) {
         moves.clear();
-        side(b, at);
-        if (b.mirror) side(b, {-at.x, at.y, at.z});
+        side(b, at, active);
+        if (b.mirror) { Brush o = b; o.by.x = -o.by.x; side(o, {-at.x, at.y, at.z}, other_); }
         for (const Move& o : moves) save(o.id);
         for (const Move& o : moves) { m.p[o.id] = m.p[o.id] + o.by; touched.push_back(o.id); }
         moved();
@@ -271,8 +409,17 @@ void Work::dab(const Brush& b, V at) {
 }
 void Work::fill(uint32_t color) {
     begin();
+    uint32_t p0, p1;
+    if (m.parts.empty()) { end(); return; }
+    m.range(active, &p0, &p1);
     stale.assign(m.near_.size(), 1);
-    for (uint32_t i = 0; i < m.p.size(); ++i) if (m.color[i] != color) { save(i); m.color[i] = color; }
+    for (uint32_t i = p0; i < p1; ++i) {
+        const uint32_t c = m.color[i];
+        const float k = free_of(c);
+        uint32_t to = c & 0xff000000;
+        for (int h = 0; h < 24; h += 8) to |= uint32_t(float(c >> h & 255) + (float(color >> h & 255) - float(c >> h & 255)) * k + 0.5f) << h;
+        if (to != c) { save(i); m.color[i] = to; }
+    }
     end();
 }
 void Work::hold(const Brush& b, V at) {
@@ -280,20 +427,139 @@ void Work::hold(const Brush& b, V at) {
     if (!open) return;
     for (int o = 0; o <= int(b.mirror); ++o) {
         if (o) at.x = -at.x;
-        around(at, b.radius, [&](uint32_t i, float q) { held.push_back({i, fall(q), m.p[i], o == 1}); save(i); });
+        around(at, b.radius, o ? other_ : active, [&](uint32_t i, float q) { const float k = free_of(m.color[i]); if (k > 0) { held.push_back({i, fall(q) * k, m.p[i], o == 1}); save(i); } });
     }
 }
 void Work::drag(V by) {
     if (!open) return;
+    bent = true;
     for (const Held& h : held) m.p[h.id] = h.from;
     for (const Held& h : held) { m.p[h.id] = m.p[h.id] + V{h.other ? -by.x : by.x, by.y, by.z} * h.w; touched.push_back(h.id); }
     moved();
 }
+bool Work::covered() const {
+    if (active >= int(m.parts.size())) return false;
+    uint32_t p0, p1;
+    m.range(active, &p0, &p1);
+    for (uint32_t i = p0; i < p1; ++i) if (m.color[i] >> 24) return true;
+    return false;
+}
+bool Work::middle(V* at) const {
+    if (active < 0 || active >= int(m.parts.size())) return false;
+    uint32_t p0, p1;
+    m.range(active, &p0, &p1);
+    V joint;
+    float seam = 0;
+    Box b;
+    for (uint32_t i = p0; i < p1; ++i) {
+        const float k = free_of(m.color[i]);
+        if (k <= 0) continue;
+        b.add(m.p[i]);
+        float low = k, high = k;
+        for (uint32_t r = m.first[i]; r < m.first[i + 1]; ++r) for (int c = 0; c < 3; ++c) { const float o = free_of(m.color[m.tri[size_t(m.ring[r]) * 3 + size_t(c)]]); low = std::min(low, o); high = std::max(high, o); }
+        joint = joint + m.p[i] * (high - low);
+        seam += high - low;
+    }
+    if (b.hi.x < b.lo.x) return false;
+    *at = seam > 0.5f ? joint * (1 / seam) : (b.lo + b.hi) * 0.5f;
+    return true;
+}
+bool Work::pose(V* at, bool mirror) {
+    V o;
+    const bool any = middle(&o);
+    if (at) *at = o;
+    const int pair = mirror && any ? twin(active) : -1;
+    begin();
+    held.clear();
+    if (!any) return false;
+    if (pair >= 0) other_ = pair;
+    rigid = true;
+    for (int side = 0; side < 2; ++side) {
+        if (side && other_ == active) break;
+        uint32_t p0, p1;
+        m.range(side ? other_ : active, &p0, &p1);
+        for (uint32_t i = p0; i < p1; ++i) {
+            const float k = free_of(m.color[i]);
+            if (k < 1) rigid = false;
+            if (k <= 0) continue;
+            held.push_back({i, k, m.p[i], side == 1});
+            save(i);
+        }
+    }
+    return true;
+}
+std::vector<uint8_t> Work::last(int part) const {
+    std::vector<uint8_t> on;
+    if (done.empty() || done.back().whole || part < 0 || part >= int(m.parts.size())) return on;
+    uint32_t p0, p1;
+    m.range(part, &p0, &p1);
+    for (uint32_t i : done.back().id) if (i >= p0 && i < p1) { if (on.empty()) on.assign(p1 - p0, 0); on[i - p0] = 1; }
+    return on;
+}
+void Work::pose(const Motion& x) {
+    if (!open) return;
+    const Motion o = x.flipped();
+    last_ = x;
+    bent = true;
+    for (const Held& h : held) { m.p[h.id] = (h.other ? o : x)(h.from, h.w); touched.push_back(h.id); }
+    moved();
+}
+void Work::cover(int how) {
+    begin();
+    if (m.parts.empty()) { end(); return; }
+    uint32_t p0, p1;
+    m.range(active, &p0, &p1);
+    stale.assign(m.near_.size(), 1);
+    auto put = [&](uint32_t i, float a) { const uint32_t c = (m.color[i] & 0xffffff) | uint32_t(std::min(255.0f, std::max(0.0f, a + 0.5f))) << 24; if (c != m.color[i]) { save(i); m.color[i] = c; } };
+    if (how == SOFTEN) {
+        std::vector<float> a(p1 - p0), b(p1 - p0);
+        for (uint32_t i = p0; i < p1; ++i) a[i - p0] = float(m.color[i] >> 24);
+        for (int turn = 0; turn < 6; ++turn) {
+            for (uint32_t i = p0; i < p1; ++i) { float s = 0, n = 0; for (uint32_t r = m.first[i]; r < m.first[i + 1]; ++r) for (int c = 0; c < 3; ++c) { s += a[m.tri[size_t(m.ring[r]) * 3 + size_t(c)] - p0]; ++n; } b[i - p0] = n > 0 ? s / n : a[i - p0]; }
+            a.swap(b);
+        }
+        for (uint32_t i = p0; i < p1; ++i) put(i, a[i - p0]);
+    } else for (uint32_t i = p0; i < p1; ++i) {
+        const float a = float(m.color[i] >> 24);
+        put(i, how == INVERT ? 255 - a : how == CLEAR ? 0 : (a - 127.5f) * 1.8f + 127.5f);
+    }
+    end();
+}
+void Work::show(int k, bool on) { if (k >= 0 && k < int(m.parts.size())) { m.parts[size_t(k)].shown = on; ++count; } }
+void Work::splice(int at, int put, std::vector<Piece>&& in, int then, bool with) {
+    end();
+    Step s;
+    s.whole = true;
+    s.with = with;
+    s.at = at;
+    s.put = int(in.size());
+    s.active = active;
+    for (int k = at; k < at + put; ++k) s.old.push_back(m.piece(k));
+    m.splice(at, put, in);
+    active = std::max(0, std::min(then, int(m.parts.size()) - 1));
+    done.push_back(std::move(s));
+    undone.clear();
+    saved.clear();
+    all_stale = true;
+    ++count;
+    trim();
+}
+
 void Work::end() {
     if (!open) return;
     open = false;
     held.clear();
     if (now.id.empty()) return;
+    if (bent) for (int side = 0; side < 2; ++side) {
+        const int k = side ? other_ : active;
+        if ((side && other_ == active) || k >= int(m.parts.size()) || m.parts[size_t(k)].nodes.empty()) continue;
+        std::vector<Node>& n = m.parts[size_t(k)].nodes;
+        now.nodes.push_back({k, n});
+        if (!rigid) { n.clear(); continue; }
+        const Motion x = side ? last_.flipped() : last_;
+        const float grow = cbrtf(fabsf(x.grow.x * x.grow.y * x.grow.z));
+        for (Node& o : n) { o.at = x(o.at, 1); o.r *= grow; }
+    }
     done.push_back(std::move(now));
     now = Step();
     undone.clear();
@@ -305,46 +571,55 @@ void Work::trim() {
     for (size_t i = done.size(); i--;) { sum += done[i].bytes(); if (sum > size_t(400) << 20 || done.size() - i > 120) { done.erase(done.begin(), done.begin() + ptrdiff_t(i) + (i + 1 < done.size() ? 1 : 0)); break; } }
 }
 void Work::replace(Mesh&& other) {
-    end();
-    Step s;
-    s.whole = true;
-    s.mesh = std::move(m);
-    m = std::move(other);
-    done.push_back(std::move(s));
-    undone.clear();
-    saved.clear();
-    all_stale = true;
-    ++count;
-    trim();
+    std::vector<Piece> in;
+    for (int k = 0; k < int(other.parts.size()); ++k) in.push_back(other.piece(k));
+    splice(0, int(m.parts.size()), std::move(in), 0);
 }
 void Work::start(Mesh&& other) {
     open = false;
     done.clear(); undone.clear(); held.clear(); saved.clear();
     m = std::move(other);
+    active = 0;
     all_stale = true;
     ++count;
 }
 void Work::swap(Step& s) {
-    if (s.whole) { std::swap(m, s.mesh); saved.clear(); all_stale = true; return; }
+    if (s.whole) {
+        std::vector<Piece> was;
+        for (int k = s.at; k < s.at + s.put; ++k) was.push_back(m.piece(k));
+        m.splice(s.at, s.put, s.old);
+        s.put = int(s.old.size());
+        s.old.swap(was);
+        std::swap(s.active, active);
+        saved.clear();
+        all_stale = true;
+        return;
+    }
     if (seen.size() != m.p.size()) { seen.assign(m.p.size(), 0); saved.assign(m.p.size(), 0); stroke = round = 0; }
     for (size_t k = 0; k < s.id.size(); ++k) { std::swap(m.p[s.id[k]], s.p[k]); std::swap(m.color[s.id[k]], s.color[k]); touched.push_back(s.id[k]); }
+    for (auto& n : s.nodes) if (n.first < int(m.parts.size())) m.parts[size_t(n.first)].nodes.swap(n.second);
     moved();
 }
 bool Work::undo() {
     end();
     if (done.empty()) return false;
-    swap(done.back());
-    undone.push_back(std::move(done.back()));
-    done.pop_back();
+    for (bool more = true; more && !done.empty();) {
+        more = done.back().with;
+        swap(done.back());
+        undone.push_back(std::move(done.back()));
+        done.pop_back();
+    }
     ++count;
     return true;
 }
 bool Work::redo() {
     end();
     if (undone.empty()) return false;
-    swap(undone.back());
-    done.push_back(std::move(undone.back()));
-    undone.pop_back();
+    do {
+        swap(undone.back());
+        done.push_back(std::move(undone.back()));
+        undone.pop_back();
+    } while (!undone.empty() && undone.back().with);
     ++count;
     return true;
 }

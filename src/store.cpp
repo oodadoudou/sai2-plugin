@@ -155,6 +155,15 @@ ToolSettings load_tools() {
     number("wheel", &s.wheel, 0, 2);
     number("groups", &s.groups, 0, 7);
     number("mix_way", &s.mix_way, 0, 4);
+    number("clay_style", &s.clay_style, 0, 3);
+    number("clay_edge", &s.clay_edge, 0, 100);
+    number("clay_soft", &s.clay_soft, 0, 100);
+    number("clay_dark", &s.clay_dark, 0, 100);
+    number("clay_weight", &s.clay_weight, 0, 100);
+    number("clay_inner", &s.clay_inner, 0, 100);
+    number("clay_shade", &s.clay_shade, 0, 0xffffff);
+    s.clay_ink = line_value(text, "clay_ink") == "1";
+    s.clay_cast = line_value(text, "clay_cast") != "0";
     number("gray", &s.gray_how, 0, 1);
     rect("picker_place", &s.picker);
     rect("gray_place", &s.gray);
@@ -179,6 +188,7 @@ bool save_tools(const ToolSettings& s) {
     auto line = [&](const char* format, auto... v) { snprintf(b, sizeof b, format, v...); all += b; };
     line("more_button=%d\n", int(s.more_button));
     line("mixing=%d\nmix_way=%d\n", int(s.mixing), s.mix_way);
+    line("clay_style=%d\nclay_edge=%d\nclay_soft=%d\nclay_dark=%d\nclay_weight=%d\nclay_inner=%d\nclay_shade=%d\nclay_ink=%d\nclay_cast=%d\n", s.clay_style, s.clay_edge, s.clay_soft, s.clay_dark, s.clay_weight, s.clay_inner, s.clay_shade, int(s.clay_ink), int(s.clay_cast));
     line("output_button=%d\n", int(s.output_button));
     line("reel_on=%d\nreel_every=%d\n", int(s.reel_on), s.reel_every);
     line("reels_place=%ld,%ld,%ld,%ld\n", s.reels.left, s.reels.top, s.reels.right, s.reels.bottom);

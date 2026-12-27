@@ -4,6 +4,7 @@
 #include <cmath>
 #include <stdint.h>
 #include <deque>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -21,13 +22,43 @@ struct Box { V lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f}; void add(V p
 constexpr uint32_t BARE = 0xd6d0c8;             // clay nobody has painted
 constexpr size_t MOST = 4000000;                // triangles
 
-struct Hit { float t = 0; V at, normal; uint32_t color = 0; };
+struct Hit { float t = 0; V at, normal; uint32_t color = 0; int part = 0; };
+
+struct Node { V at; float r = 0.05f; };
+struct Part {
+    uint32_t points = 0, corners = 0;
+    bool shown = true;
+    int kind = 0;
+    std::vector<Node> nodes;
+};
+struct Piece {
+    Part part;
+    std::vector<V> p;
+    std::vector<uint32_t> color, tri;
+    void settle();
+    size_t bytes() const { return p.size() * 16 + tri.size() * 4 + 64; }
+};
+struct Matrix {
+    float r[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    V by;
+    V operator()(V v) const { return {r[0] * v.x + r[1] * v.y + r[2] * v.z + by.x, r[3] * v.x + r[4] * v.y + r[5] * v.z + by.y, r[6] * v.x + r[7] * v.y + r[8] * v.z + by.z}; }
+};
+struct Motion {
+    V middle, axis{0, 1, 0};
+    float angle = 0;
+    V grow{1, 1, 1}, by;
+    V operator()(V v, float share) const;
+    Motion flipped() const;
+    Matrix all() const;
+};
+inline float free_of(uint32_t c) { return 1 - float(c >> 24) / 255; }
 
 struct Mesh {
     std::vector<V> p, n;                        // places and normals
-    std::vector<uint32_t> color;                // 0x00RRGGBB
+    std::vector<uint32_t> color;                // 0xMMRRGGBB, MM: how much it is protected
     std::vector<uint32_t> tri;                  // three corners each, counter-clockwise from outside
     std::vector<uint32_t> first, ring;          // triangles around point i: ring[first[i]] up to first[i + 1]
+    std::vector<Part> parts;
     enum { GROUP = 256 };
     std::vector<Box> near_, face;               // around each GROUP points, and each GROUP triangles
     void settle();                              // after p, color, tri were filled: neighbours lie side by side, the rest is worked out
@@ -35,29 +66,49 @@ struct Mesh {
     void normal(uint32_t i);
     void group_points(size_t g);
     void group_faces(size_t g);
-    bool hit(V from, V way, Hit* out) const;    // the first triangle that shows its outside
+    bool hit(V from, V way, Hit* out, int only = -1) const;    // the first triangle that shows its outside
     Box all() const;
+    Box box(int part) const;
+    void range(int part, uint32_t* p0, uint32_t* p1, uint32_t* t0 = nullptr, uint32_t* t1 = nullptr) const;
+    Piece piece(int part) const;
+    void splice(int at, int count, const std::vector<Piece>& in);
+    Mesh only(const std::vector<int>& which) const;
+    float edge(int part) const;
     size_t bytes() const { return p.size() * 32 + tri.size() * 8; }
 };
 
-enum Tool { HEAP, SWELL, PINCH, GRAB, SMOOTH, FLAT, CREASE, PAINT, TOOLS };
+enum Tool { HEAP, SWELL, PINCH, GRAB, SMOOTH, FLAT, CREASE, PAINT, PULL, MASK, TOOLS };
 constexpr float GAP = 0.08f;                    // drops of a stroke lie so many radii apart
 struct Brush {
     int tool = HEAP;
     float radius = 0.2f, strength = 0.5f;       // strength 0..1, pen pressure already in it
     bool invert = false, mirror = true;         // mirror: the other side of x = 0 as well
     uint32_t color = 0;
+    V by;
 };
+enum Cover { INVERT, CLEAR, SOFTEN, HARDEN };
 
 // The clay with everything that can be done to it and taken back.
 class Work {
 public:
     Mesh m;
+    int active = 0;
+    int twin(int part) const;
     void begin();                               // what follows until end() is one step for undo
+    void begin(V at, const Brush& b);
     void dab(const Brush& b, V at);             // not for GRAB
     void hold(const Brush& b, V at);            // GRAB: these points ...
     void drag(V by);                            // ... go there, counted from the start
     void end();
+    bool middle(V* at) const;
+    bool pose(V* middle, bool mirror = false);
+    std::vector<uint8_t> last(int part) const;
+    int other() const { return other_; }
+    void pose(const Motion& x);
+    void cover(int how);
+    bool covered() const;
+    void splice(int at, int count, std::vector<Piece>&& in, int then, bool with = false);
+    void show(int part, bool on);
     void fill(uint32_t color);                  // all of it one colour, one step
     void replace(Mesh&& other);                 // one step too
     void start(Mesh&& other);                   // nothing to take back
@@ -71,13 +122,25 @@ public:
     unsigned count = 0;                         // goes up with every step and undo
 
 private:
-    struct Step { bool whole = false; Mesh mesh; std::vector<uint32_t> id; std::vector<V> p; std::vector<uint32_t> color; size_t bytes() const { return whole ? mesh.bytes() : id.size() * 20; } };
+    struct Step {
+        bool whole = false, with = false;
+        int at = 0, put = 0, active = 0;
+        std::vector<Piece> old;
+        std::vector<uint32_t> id;
+        std::vector<V> p;
+        std::vector<uint32_t> color;
+        std::vector<std::pair<int, std::vector<Node>>> nodes;
+        size_t bytes() const { size_t n = id.size() * 20; for (const Piece& o : old) n += o.bytes(); return n; }
+    };
     std::deque<Step> done, undone;
     Step now;
     bool open = false;
     std::vector<uint32_t> saved, seen;          // the stroke, the round a point was last met in
     uint32_t stroke = 0, round = 0;
     struct Held { uint32_t id; float w; V from; bool other; };
+    int other_ = 0;
+    bool bent = false, rigid = false;
+    Motion last_;
     std::vector<Held> held;
     struct Move { uint32_t id; V by; };
     std::vector<Move> moves;
@@ -86,22 +149,33 @@ private:
     void save(uint32_t i);
     void moved();                               // touched: normals and boxes again
     void swap(Step& s);
-    void side(const Brush& b, V at);
-    template <class F> void around(V at, float r, F f) const;
+    void side(const Brush& b, V at, int part);
+    template <class F> void around(V at, float r, int part, F f) const;
     void trim();
 };
 
 // ---- laying the triangles anew, evenly, on a grid of `detail` steps along the longest side. Parts that overlap become one.
 enum Why { FINE, EMPTY, TOO_FINE };
 Why remesh(const Mesh& in, int detail, Mesh* out);
+enum Join { TOGETHER, MINUS, COMMON };
+Why combine(const Mesh& a, const Mesh& b, int how, float cell, Mesh* out);
+Why cut(const Mesh& a, float cell, const std::function<float(V)>& away, Mesh* out);
+float cell_of(const Mesh& m);
+bool refine(Piece* piece, float longest, const std::vector<uint8_t>* where = nullptr);
+std::vector<Piece> loose(const Piece& piece);
+bool shell(const Piece& piece, float thick, Piece* out);
+Piece tube(const std::vector<Node>& nodes);
+Piece lathe(const std::vector<Node>& profile);
+Piece moved(const Piece& piece, const Matrix& x);
 int close_holes(Mesh* m);                       // how many were closed; before settle()
 
-enum Shape { BALL, CUBE, ROLLER, HEAD, SHAPES };
+enum Shape { BALL, CUBE, ROLLER, HEAD, COMIC, CONE, RING, PILL, PLATE, SHAPES, TUBE = 16, LATHE, SHELL, MODEL };
 void make(int shape, int detail, Mesh* out);
 
 // ---- files
 bool read_obj(const std::string& text, Mesh* out, int* holes);          // moved to the middle, 2 units large
 std::string write_obj(const Mesh& m);
+std::string write_stl(const Mesh& m);
 struct Look { float turn[4] = {0, 0, 0, 1}; float zoom = 1, x = 0, y = 0, lens = 35; float light[3] = {-0.45f, 0.6f, 0.66f}; };    // how it was looked at
 std::string save(const Mesh& m, const Look& l);
 bool load(const std::string& data, Mesh* out, Look* l);

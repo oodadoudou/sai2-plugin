@@ -10,7 +10,7 @@
 <p align="center">English | <a href="README.zh-CN.md">简体中文</a></p>
 
 <p align="center">
-  <img src="assets/readme/screenshots/3d.webp" width="100%" alt="The 3D window with a small painted fox">
+  <img src="assets/readme/screenshots/3d.webp" width="100%" alt="The 3D window with a character head made of parts, in cel shading with lines">
 </p>
 
 > [!IMPORTANT]
@@ -22,14 +22,19 @@
 
 Shape a rough model, turn it to the angle you need and put it on the canvas as a new layer to draw over.
 
-- **Start from a shape** — ball, cube, cylinder or head, or open an OBJ model.
-- **Eight tools** — build up, inflate, pinch, grab, smooth, flatten, crease and paint, with pen pressure, left-right symmetry and undo.
+- **Start from a shape** — ball, cube, cylinder, cone, ring, capsule, plate, a realistic head or a manga head, or open an OBJ model.
+- **Sculpt** — build up, inflate, pull out, grab, smooth, flatten, pinch, crease and paint, with pen pressure, left-right symmetry and undo.
+- **Work in parts** — each shape is its own part. Move, turn and scale it with handles on the model; hide, copy, mirror, merge or subtract it.
+- **Draw tubes** — one stroke makes a strand of hair, a tail or an arm. Drag its points later to bend it or change how thick it is.
+- **Mask** — cover what must stay still, then turn the rest around the edge of the mask to pose an arm or a neck. A masked area can also become clothing with its own thickness.
+- **Turn and cut** — draw half an outline to get a vase or a hat; draw a loop to cut a piece off, or a line to cut it in two.
 - **Even it out** — one button lays the surface anew after big changes, as fine as you set it.
 - **Camera and light** — turn freely or jump to front, side, back, top and three-quarter views, change the lens from wide to long, and drag the light around.
-- **Three looks** — grey clay for light and shade, clean lines for tracing, or full colour. Each goes onto the canvas as one layer and one undo step.
-- **Keep it** — save the project, or export OBJ for other 3D programs. The last model is there again next time.
+- **Four looks** — grey clay for light and shade, clean lines for tracing, full colour, or cel shading with a hard shadow. Shadow size, softness, colour and line weight are adjustable.
+- **Onto the canvas** — as one layer, or as flat colour, shadow and lines on three separate layers. Either way it is one undo step. Your canvas can also show behind the model while you work.
+- **Keep it** — save the project, or export OBJ or STL for other 3D programs. The last model is there again next time.
 
-<img src="assets/readme/screenshots/3d-looks.webp" width="100%" alt="The same fox as grey clay, as lines and in colour">
+<img src="assets/readme/screenshots/3d-looks.webp" width="100%" alt="The same head as grey clay, as lines and in cel shading">
 
 ### Filters
 

@@ -149,6 +149,27 @@ EXPORT_ALL folder-output
 COLUMNS columns-2
 ROWS rows-2
 FILL paint-bucket
+MASK venetian-mask
+PULL move-up-right
+MOVE move-3d
+TUBE spline
+LATHE wine
+CUT lasso
+EYE eye
+EYE_OFF eye-off
+CONE cone
+RING torus
+PILL pill
+PLATE rectangle-horizontal
+UNITE squares-unite
+SUBTRACT squares-subtract
+APART ungroup
+SHELL shirt
+FEATHER feather
+ECLIPSE eclipse
+FACE smile
+CENTRE crosshair
+LAYERS layers
 '''
 
 def numbers(s):
