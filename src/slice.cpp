@@ -11,7 +11,7 @@ namespace G = Gdiplus;
 
 class Slice : public win::Window {
 public:
-    Slice() : Window(L"Sai2PluginSlice", L"切图导出", ToolSettings::SLICE, 640, 560, 520, 420) {}
+    Slice() : Window(L"Sai2PluginSlice", L"切图", ToolSettings::SLICE, 640, 560, 520, 420) {}
 private:
     win::Picture small_;
     int full_w = 0, full_h = 0, held = -1;      // held: a line, down ones first
@@ -24,7 +24,7 @@ private:
 
     void opened() override { fetch(); }
     void closed() override { if (job) { job->thread.join(); job.reset(); } small_ = {}; }
-    void fetch() { said.clear(); if (!win::canvas(1400, &small_, &name, &full_w, &full_h)) { small_ = {}; said = L"没有打开画布，或者 SAI2 正在忙。点「重新读画布」再试。"; } }
+    void fetch() { said.clear(); if (!win::canvas(1400, &small_, &name, &full_w, &full_h)) { small_ = {}; said = L"没有打开画布，或者 SAI2 正在忙。"; } }
     void even(int cols, int rows) { down.clear(); across.clear(); for (int i = 1; i < cols; ++i) down.push_back(double(i) / cols); for (int i = 1; i < rows; ++i) across.push_back(double(i) / rows); }
     std::vector<int> cuts(std::vector<double> v, int size) { std::sort(v.begin(), v.end()); std::vector<int> o{0}; for (double d : v) { const int at = int(d * size + 0.5); if (at > o.back() && at < size) o.push_back(at); } o.push_back(size); return o; }
     void save() {
@@ -99,16 +99,16 @@ private:
         int x = m, y = m;
         const bool free_ = !job;
         const int cols = int(down.size()) + 1, rows = int(across.size()) + 1;
-        text(g, L"竖着分", {x, y, x + px(46), y + px(26)}, px(13), ink(), 0); x += px(50);
-        x = row(g, x, y, L"−", [=] { even(cols - 1, rows); }, false, free_ && cols > 1);
+        icon::draw(g, icon::COLUMNS, {x, y, x + px(24), y + px(26)}, px(16), soft()); x += px(28);
+        x = row(g, x, y, icon::MINUS, L"少一列", [=] { even(cols - 1, rows); }, false, free_ && cols > 1);
         text(g, std::to_wstring(cols), {x - px(4), y, x + px(22), y + px(26)}, px(13), ink()); x += px(24);
-        x = row(g, x, y, L"+", [=] { even(cols + 1, rows); }, false, free_ && cols < 30);
-        text(g, L"横着分", {x + px(6), y, x + px(56), y + px(26)}, px(13), ink(), 0); x += px(58);
-        x = row(g, x, y, L"−", [=] { even(cols, rows - 1); }, false, free_ && rows > 1);
+        x = row(g, x, y, icon::PLUS, L"多一列", [=] { even(cols + 1, rows); }, false, free_ && cols < 30);
+        icon::draw(g, icon::ROWS, {x + px(6), y, x + px(30), y + px(26)}, px(16), soft()); x += px(34);
+        x = row(g, x, y, icon::MINUS, L"少一行", [=] { even(cols, rows - 1); }, false, free_ && rows > 1);
         text(g, std::to_wstring(rows), {x - px(4), y, x + px(22), y + px(26)}, px(13), ink()); x += px(24);
-        x = row(g, x, y, L"+", [=] { even(cols, rows + 1); }, false, free_ && rows < 30);
-        x = row(g, x + px(6), y, L"九宫格", [=] { even(3, 3); }, false, free_);
-        x = row(g, x, y, L"分均匀", [=] { even(cols, rows); }, false, free_);
+        x = row(g, x, y, icon::PLUS, L"多一行", [=] { even(cols, rows + 1); }, false, free_ && rows < 30);
+        x = row(g, x + px(6), y, icon::NINE, L"九宫格", [=] { even(3, 3); }, false, free_);
+        x = row(g, x, y, icon::EVEN, L"分均匀", [=] { even(cols, rows); }, false, free_);
         const RECT area = {m, y + px(34), b.w - m, b.h - px(74)};
         shown = {};
         if (!small_.px.empty()) {
@@ -127,13 +127,14 @@ private:
             }
         }
         const std::vector<int> cx = cuts(down, max(1, full_w)), cy = cuts(across, max(1, full_h));
-        const std::wstring size = small_.px.empty() ? L"" : L"画布 " + std::to_wstring(full_w) + L" × " + std::to_wstring(full_h) + L"，切成 " + std::to_wstring((cx.size() - 1) * (cy.size() - 1)) + L" 张。拖线改位置，右键去掉一条线。";
+        const std::wstring size = small_.px.empty() ? L"" : std::to_wstring(full_w) + L" × " + std::to_wstring(full_h) + L"　" + std::to_wstring((cx.size() - 1) * (cy.size() - 1)) + L" 张";
         text(g, said.empty() ? size : said, {m, b.h - px(68), b.w - m, b.h - px(46)}, px(12), soft(), 0);
         x = m; y = b.h - px(38);
         x = row(g, x, y, L"PNG", [this] { jpeg = false; }, !jpeg, free_);
         x = row(g, x, y, L"JPG", [this] { jpeg = true; }, jpeg, free_);
-        x = row(g, x + px(8), y, L"重新读画布", [this] { fetch(); }, false, free_);
-        x = row(g, x, y, L"导出 ...", [this] { save(); }, false, free_ && !small_.px.empty());
+        x = row(g, x + px(8), y, icon::REFRESH, L"重新读画布", [this] { fetch(); }, false, free_);
+        x = row(g, x, y, icon::EXPORT, L"导出", [this] { save(); }, false, free_ && !small_.px.empty());
+        help(g, x, y, L"拖线改位置，右键去掉一条线");
     }
 };
 }  // namespace

@@ -24,7 +24,7 @@ void all_rows(const mock::Shot& s, const win::Picture& p, int w, int h, bool fin
 
 class Mock : public win::Window {
 public:
-    Mock() : Window(L"Sai2PluginMock", L"周边打样", ToolSettings::MOCK, 560, 600, 460, 420) {}
+    Mock() : Window(L"Sai2PluginMock", L"打样", ToolSettings::MOCK, 560, 600, 460, 420) {}
 private:
     win::Picture p;
     mock::Shot s;
@@ -78,12 +78,13 @@ private:
             g.SetPixelOffsetMode(G::PixelOffsetModeHalf);
             g.DrawImage(&pic, INT(area.left), INT(area.top), INT(area.right - area.left), INT(area.bottom - area.top));
         }
-        text(g, said.empty() ? L"按住拖动来转，滚轮放大。立牌会把透明的地方切掉。" : said, {m, b.h - px(66), b.w - m, b.h - px(44)}, px(12), soft(), 0);
+        text(g, said, {m, b.h - px(66), b.w - m, b.h - px(44)}, px(12), soft(), 0);
         x = m; y = b.h - px(38);
-        x = row(g, x, y, L"重新读画布", [this] { fetch(); });
-        x = row(g, x, y, L"底色用前景色", [this] { s.color = host.color(); changed(); });
-        x = row(g, x, y, L"底色白", [this] { s.color = 0xf4f4f2; changed(); });
-        x = row(g, x, y, L"保存图片 ...", [this] { save(); }, false, !p.px.empty());
+        x = row(g, x, y, icon::REFRESH, L"重新读画布", [this] { fetch(); });
+        x = row(g, x, y, icon::RECOLOR, L"底色用前景色", [this] { s.color = host.color(); changed(); });
+        x = row(g, x, y, icon::RESET, L"底色还原", [this] { s.color = 0xf4f4f2; changed(); });
+        x = row(g, x, y, icon::EXPORT, L"保存图片", [this] { save(); }, false, !p.px.empty());
+        help(g, x, y, L"拖动转动，滚轮放大");
     }
 };
 }  // namespace

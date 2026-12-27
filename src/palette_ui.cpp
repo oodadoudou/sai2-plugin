@@ -1,3 +1,4 @@
+#include "board.h"
 #include "bridge.h"
 #include "core/lut.h"
 #include "core/palette.h"
@@ -18,7 +19,7 @@ private:
     std::vector<palette::Swatch> now;
     win::Picture source;
     std::vector<palette::Kept> kept;
-    std::wstring from = L"还没有取色。", said;
+    std::wstring from = L"", said;
     int want = 8, over = -1;
     bool loaded = false;
     std::vector<RECT> cells;
@@ -30,7 +31,7 @@ private:
     void from_canvas() {
         win::Picture p;
         std::wstring name;
-        if (!win::canvas(700, &p, &name)) { said = L"现在取不了：没有打开画布，或者 SAI2 正在忙。"; return; }
+        if (!win::canvas(700, &p, &name)) { said = L"没有打开画布，或 SAI2 正忙。"; return; }
         source = std::move(p); from = name.empty() ? L"来自画布" : L"来自画布：" + name; said.clear(); work_out();
     }
     void from_file(const std::wstring& path) {
@@ -66,63 +67,70 @@ private:
         }
         said = win::save_png(path, b.px, b.w, b.h, false) ? L"存好了。" : L"没有保存成功。";
     }
-    void menu(POINT p, std::function<void(HMENU)> fill, std::function<void(int)> then) {
-        HMENU m = CreatePopupMenu();
-        fill(m);
-        ClientToScreen(self, &p);
-        SetForegroundWindow(self);
-        const int c = TrackPopupMenu(m, TPM_RETURNCMD, p.x, p.y, 0, self, nullptr);
-        DestroyMenu(m);
-        if (c) then(c);
+    void mine(POINT p) {
+        constexpr int SAVE = 1, REMOVE = 2, FIRST = 100;
+        const auto listed = [&] {
+            board::Part all{board::Part::LIST};
+            for (size_t i = 0; i < kept.size(); ++i) all.items.push_back({FIRST + int(i), icon::NONE, theme::wide(kept[i].name), false, true, L"", kept[i].rgb});
+            return all;
+        };
+        const auto at = [&](int c) { return size_t(c - FIRST); };
+        const int c = board::pick_at(self, p, {{board::Part::LIST, L"", {{SAVE, icon::SAVE, L"保存这套", false, !now.empty()}, {REMOVE, icon::TRASH, L"删除", false, !kept.empty()}}}, listed()});
+        if (c == SAVE) {
+            std::vector<form::Field> f{{L"名字", L"色卡 " + std::to_wstring(kept.size() + 1)}};
+            if (!form::ask(self, L"保存色卡", &f)) return;
+            palette::Kept k{theme::utf8(f[0].value.substr(0, 60)), {}};
+            for (auto& s : now) k.rgb.push_back(s.rgb);
+            kept.push_back(k);
+            keep();
+        } else if (c == REMOVE) {
+            const int gone = board::pick_at(self, p, {listed()});
+            if (!gone || form::say(self, L"色卡", L"删掉「" + theme::wide(kept[at(gone)].name) + L"」？", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return;
+            kept.erase(kept.begin() + ptrdiff_t(at(gone)));
+            keep();
+        } else if (c) {
+            const palette::Kept& k = kept[at(c)];
+            now.clear();
+            source = {};
+            for (uint32_t v : k.rgb) now.push_back({v, 1.0f / float(k.rgb.size())});
+            from = theme::wide(k.name);
+            said.clear();
+        }
         again();
     }
-    void mine(POINT p) {
-        menu(p, [&](HMENU m) {
-            AppendMenuW(m, MF_STRING | (now.empty() ? MF_GRAYED : 0), 1, L"保存现在这套 ...");
-            if (!kept.empty()) AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-            for (size_t i = 0; i < kept.size() && i < 500; ++i) AppendMenuW(m, MF_STRING | (i && i % 30 == 0 ? MF_MENUBARBREAK : 0), 100 + i, theme::wide(kept[i].name).c_str());
-            if (!kept.empty()) { HMENU d = CreatePopupMenu(); for (size_t i = 0; i < kept.size() && i < 500; ++i) AppendMenuW(d, MF_STRING, 1000 + i, theme::wide(kept[i].name).c_str()); AppendMenuW(m, MF_SEPARATOR, 0, nullptr); AppendMenuW(m, MF_POPUP, UINT_PTR(d), L"删除"); }
-        }, [&](int c) {
-            if (c == 1) {
-                std::vector<form::Field> f{{L"名字", L"色卡 " + std::to_wstring(kept.size() + 1)}};
-                if (!form::ask(self, L"保存色卡", &f)) return;
-                palette::Kept k{theme::utf8(f[0].value.substr(0, 60)), {}};
-                for (auto& s : now) k.rgb.push_back(s.rgb);
-                kept.push_back(k);
-                keep();
-            } else if (c >= 1000) { const size_t i = size_t(c - 1000); if (form::say(self, L"色卡", L"删掉「" + theme::wide(kept[i].name) + L"」？", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES) { kept.erase(kept.begin() + ptrdiff_t(i)); keep(); } }
-            else { const palette::Kept& k = kept[size_t(c - 100)]; now.clear(); source = {}; for (uint32_t v : k.rgb) now.push_back({v, 1.0f / float(k.rgb.size())}); from = L"色卡：" + theme::wide(k.name); said.clear(); }
-        });
+    void change(int i, POINT p) {
+        const int c = board::pick_at(self, p, {{board::Part::LIST, L"", {{1, icon::PICKER, L"设为前景色"}, {2, icon::COPY, L"复制色值"}, {3, icon::RECOLOR, L"换成前景色"}, {4, icon::TRASH, L"去掉"}}}});
+        if (c == 1) pick(i);
+        if (c == 2) copy(theme::to_hex(now[size_t(i)].rgb));
+        if (c == 3) now[size_t(i)].rgb = host.color();
+        if (c == 4) now.erase(now.begin() + i);
+        again();
     }
     int cell_at(POINT p) { for (size_t i = 0; i < cells.size(); ++i) if (PtInRect(&cells[i], p)) return int(i); return -1; }
     void press(POINT p, Press how) override {
         const int i = cell_at(p);
         if (i < 0 || i >= int(now.size())) return;
         if (how == LEFT || how == DOUBLE) { pick(i); again(); }
-        if (how == RIGHT) menu(p, [&](HMENU m) { AppendMenuW(m, MF_STRING, 1, L"设为前景色"); AppendMenuW(m, MF_STRING, 2, L"复制色值"); AppendMenuW(m, MF_STRING, 3, L"换成现在的前景色"); AppendMenuW(m, MF_STRING, 4, L"去掉这一个"); },
-            [&](int c) { if (c == 1) pick(i); if (c == 2) copy(theme::to_hex(now[size_t(i)].rgb)); if (c == 3) now[size_t(i)].rgb = host.color(); if (c == 4) now.erase(now.begin() + i); });
+        if (how == RIGHT) change(i, p);
     }
     void hover(POINT p) override { const int i = cell_at(p); if (i != over) { over = i; again(); } }
     void paint(G::Graphics& g, Buffer& b) override {
         const int m = px(10);
         int y = m, x = m;
-        x = row(g, x, y, L"从画布取", [this] { from_canvas(); });
-        x = row(g, x, y, L"从图片取", [this] { std::wstring p; if (form::file(self, false, L"选一张图片", win::PICTURES, L"png", &p)) from_file(p); });
-        x = row(g, x, y, L"粘贴", [this] { win::Picture p; if (win::paste(self, 700, &p)) { source = std::move(p); from = L"来自剪贴板"; said.clear(); work_out(); } else said = L"剪贴板里没有图片。"; });
-        y += px(34); x = m;
-        text(g, L"颜色数", {x, y, x + px(52), y + px(26)}, px(13), ink(), 0);
-        x += px(54);
-        x = row(g, x, y, L"−", [this] { want = max(2, want - 1); work_out(); }, false, !source.px.empty() && want > 2);
+        x = row(g, x, y, icon::PICKER, L"从画布取", [this] { from_canvas(); });
+        x = row(g, x, y, icon::IMAGE, L"从图片取", [this] { std::wstring p; if (form::file(self, false, L"选一张图片", win::PICTURES, L"png", &p)) from_file(p); });
+        x = row(g, x, y, icon::PASTE, L"粘贴图片", [this] { win::Picture p; if (win::paste(self, 700, &p)) { source = std::move(p); from = L"来自剪贴板"; said.clear(); work_out(); } else said = L"剪贴板里没有图片。"; });
+        x += px(8);
+        x = row(g, x, y, icon::MINUS, L"少取几个", [this] { want = max(2, want - 1); work_out(); }, false, !source.px.empty() && want > 2);
         text(g, std::to_wstring(source.px.empty() ? int(now.size()) : want), {x - px(4), y, x + px(26), y + px(26)}, px(13), ink());
         x += px(28);
-        x = row(g, x, y, L"+", [this] { want = min(MOST, want + 1); work_out(); }, false, !source.px.empty() && want < MOST);
-        x = row(g, x + px(6), y, L"加前景色", [this] { if (now.size() < MOST) now.push_back({host.color(), 0}); });
+        x = row(g, x, y, icon::PLUS, L"多取几个", [this] { want = min(MOST, want + 1); work_out(); }, false, !source.px.empty() && want < MOST);
+        x = row(g, x + px(8), y, icon::INK, L"加入前景色", [this] { if (now.size() < MOST) now.push_back({host.color(), 0}); });
         y += px(34);
         const RECT area = {m, y, b.w - m, b.h - px(72)};
         cells.clear();
         if (now.empty()) {
-            text(g, L"把图片拖进来，或者点上面的按钮。", {area.left, area.top + px(40), area.right, area.top + px(64)}, px(13), ink());
-            text(g, L"点色块就换成前景色，右键有更多。", {area.left, area.top + px(66), area.right, area.top + px(90)}, px(12), soft());
+            text(g, L"把图片拖进来", area, px(13), soft());
         }
         // As many columns as keep the cells near a good shape.
         const int n = int(now.size()), wide = area.right - area.left, high = area.bottom - area.top;
@@ -145,9 +153,10 @@ private:
         text(g, said.empty() ? from : said, {m, y, b.w - m, y + px(22)}, px(12), soft(), 0);
         y += px(28); x = m;
         const int at = x;
-        x = row(g, x, y, L"我的色卡", [this, at, y] { mine({at, y}); });
-        x = row(g, x, y, L"做成渐变映射", [this] { to_gradient(); }, false, now.size() > 1);
-        x = row(g, x, y, L"存成图片", [this] { export_picture(); }, false, !now.empty());
+        x = row(g, x, y, icon::CARDS, L"我的色卡", [this, at, y] { mine({at, y}); });
+        x = row(g, x, y, icon::BLEND, L"做成渐变映射", [this] { to_gradient(); }, false, now.size() > 1);
+        x = row(g, x, y, icon::EXPORT, L"存成图片", [this] { export_picture(); }, false, !now.empty());
+        help(g, x, y, L"点色块换前景色，右键有更多");
     }
 };
 }  // namespace

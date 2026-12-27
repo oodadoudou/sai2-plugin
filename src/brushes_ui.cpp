@@ -3,9 +3,11 @@
 #include <memory>
 #include <set>
 #include <thread>
+#include "board.h"
 #include "brushbox.h"
 #include "form.h"
 #include "store.h"
+#include "tip.h"
 #include "tools_ui.h"
 #include <shellapi.h>
 
@@ -14,7 +16,7 @@ namespace {
 using namespace tools;
 using toolbox::Change;
 namespace G = Gdiplus;
-const wchar_t CLASS[] = L"Sai2PluginBrushes", TITLE[] = L"笔刷管理";
+const wchar_t CLASS[] = L"Sai2PluginBrushes", TITLE[] = L"笔刷";
 constexpr UINT ARRIVED = WM_APP, PROGRESS = WM_APP + 1;
 constexpr int ALL = -1;
 HWND self, search;
@@ -28,18 +30,22 @@ std::set<int> picked;
 std::wstring said;
 std::map<std::string, brushes::Gray> tips;      // small ones, by the brush's text
 
-enum { RENAME, MOVE, COPY, REMOVE, IMPORT, EXPORT, BACK, MORE, NEW_GROUP, NAME_GROUP, NO_GROUP, BUTTONS };
+enum { RENAME, MOVE, COPY, REMOVE, IMPORT, EXPORT, BACK, MORE, HELP, NEW_GROUP, NAME_GROUP, NO_GROUP, BUTTONS };
+int hot = -1;
+std::wstring name_of(int i) {
+    static const wchar_t* const NAMES[BUTTONS] = {L"改名", L"移动到分组", L"复制到分组", L"删除", L"导入", L"导出", L"撤销一步", L"更多", L"Ctrl 或 Shift 多选，拖到左边移动分组。\n改动在重开 SAI2 时生效，会先自动备份。", L"新分组", L"分组改名", L"解散分组"};
+    return NAMES[i];
+}
 int px(int v) { return MulDiv(v, window_dpi(self), 96); }
 RECT client() { RECT r; GetClientRect(self, &r); return r; }
-RECT groups_area() { const RECT c = client(); return {px(8), px(8), px(178), c.bottom - px(104)}; }
-RECT tools_area() { const RECT c = client(); return {px(186), px(42), c.right - px(8), c.bottom - px(104)}; }
-RECT search_area() { const RECT c = client(); return {px(236), px(8), c.right - px(8), px(34)}; }
+RECT groups_area() { const RECT c = client(); return {px(8), px(8), px(178), c.bottom - px(74)}; }
+RECT tools_area() { const RECT c = client(); return {px(186), px(42), c.right - px(8), c.bottom - px(74)}; }
+RECT search_area() { const RECT c = client(); return {px(214), px(8), c.right - px(8), px(34)}; }
 RECT button(int i) {
     const RECT c = client();
-    static const int wide[] = {64, 72, 72, 56, 64, 64, 84, 56, 54, 50, 50};
-    int x = i < NEW_GROUP ? px(186) : px(8);
-    for (int k = i < NEW_GROUP ? 0 : int(NEW_GROUP); k < i; ++k) x += px(wide[k] + 5);
-    return {x, c.bottom - px(96), x + px(wide[i]), c.bottom - px(66)};
+    constexpr int WIDE = 34, GAP = 6;
+    const int x = i < NEW_GROUP ? px(186) + i * px(WIDE + GAP) : px(8) + (i - NEW_GROUP) * px(WIDE + GAP);
+    return {x, c.bottom - px(66), x + px(WIDE), c.bottom - px(38)};
 }
 int row_high() { return px(40); }
 int group_high() { return px(26); }
@@ -149,37 +155,32 @@ void paint(Buffer& b) {
         g.FillRectangle(&s, INT(tr.right - px(5)), INT(tr.top + 1 + at), px(4), k);
     }
     g.ResetClip();
-    text(g, L"搜索", {px(186), px(8), px(232), px(34)}, px(13), soft, 0);
+    icon::draw(g, icon::SEARCH, {px(186), px(8), px(208), px(34)}, px(16), soft);
     const RECT se = search_area();
     g.DrawRectangle(&edge, INT(se.left - 1), INT(se.top - 1), INT(se.right - se.left + 1), INT(se.bottom - se.top + 1));
 
-    const wchar_t* const names[BUTTONS] = {L"改名", L"移动到", L"复制到", L"删除", L"导入", L"导出", L"撤销一步", L"更多", L"新分组", L"改名", L"解散"};
+    static const icon::Id ICONS[BUTTONS] = {icon::RENAME, icon::MOVE_TO, icon::COPY_TO, icon::TRASH, icon::IMPORT, icon::EXPORT, icon::UNDO, icon::MORE, icon::HELP, icon::PLUS, icon::RENAME, icon::UNGROUP};
     const bool some = !picked.empty(), gg = group > 0, ok = there && !reading;
-    const bool can[BUTTONS] = {ok && some, ok && some, ok && some, ok && some, ok, ok && !shown.empty(), ok && brushbox::can_step_back(), ok, ok, ok && gg, ok && gg};
-    for (int i = 0; i < BUTTONS; ++i) { tab(g, L"", button(i), px(13), false); text(g, names[i], button(i), px(13), can[i] ? ink : mix(panel, ink, 0.35)); }
+    const bool can[BUTTONS] = {ok && some, ok && some, ok && some, ok && some, ok, ok && !shown.empty(), ok && brushbox::can_step_back(), ok, true, ok, ok && gg, ok && gg};
+    for (int i = 0; i < BUTTONS; ++i) {
+        if (i == HELP) icon::draw(g, ICONS[i], button(i), px(16), hot == i ? ink : soft);
+        else icon::button(g, ICONS[i], button(i), window_dpi(self), false, can[i], hot == i);
+    }
     const RECT c = client();
-    std::wstring wait;
     const std::wstring back = there ? brushbox::restoring() : L"";
-    if (!back.empty()) wait = L"下次打开 SAI2 时，笔刷恢复到 " + back + L" 的备份。";
-    else if (brushbox::waiting()) wait = L"攒了 " + std::to_wstring(brushbox::waiting()) + L" 项改动，下次打开 SAI2 时生效（会先自动备份）。";
-    else wait = L"在这里做的改动，下次打开 SAI2 时生效，会先自动备份。";
-    text(g, wait, {px(8), c.bottom - px(60), c.right - px(8), c.bottom - px(38)}, px(12), back.empty() && !brushbox::waiting() ? soft : ink, 0);
-    text(g, reading ? L"正在读 " + std::to_wstring(read_done) + L" / " + std::to_wstring(read_all) + L" 个文件 ..." : !said.empty() ? said : some ? L"选中 " + std::to_wstring(picked.size()) + L" 支。拖到左边的分组上可以移动。" : L"共 " + std::to_wstring(shown.size()) + L" 支。按住 Ctrl 或 Shift 点可以多选，Ctrl+A 全选。", {px(8), c.bottom - px(36), c.right - px(8), c.bottom - px(12)}, px(12), soft, 0);
+    const std::wstring wait = !back.empty() ? L"重开 SAI2 后恢复到 " + back : brushbox::waiting() ? std::to_wstring(brushbox::waiting()) + L" 项改动，重开 SAI2 后生效" : L"";
+    const std::wstring line = reading ? L"正在读 " + std::to_wstring(read_done) + L" / " + std::to_wstring(read_all) : !said.empty() ? said : some ? L"选中 " + std::to_wstring(picked.size()) + L" 支" : L"共 " + std::to_wstring(shown.size()) + L" 支";
+    text(g, line, {px(8), c.bottom - px(32), c.right - px(8), c.bottom - px(8)}, px(12), soft, 0);
+    if (said.empty() || !wait.empty()) text(g, wait, {c.right / 2, c.bottom - px(32), c.right - px(8), c.bottom - px(8)}, px(12), ink, 2);
 }
 
 void done(int n, const wchar_t* what) { said = n ? what + std::wstring(L" ") + std::to_wstring(n) + L" 项。" : L"没有可以改的。"; list(); }
 int ask_group(int b) {       // -2: none chosen
-    HMENU m = CreatePopupMenu();
     const auto rows = brushbox::box().order;
-    for (size_t i = 0; i < rows.size(); ++i) AppendMenuW(m, MF_STRING | (i && i % 25 == 0 ? MF_MENUBREAK : 0), 10 + i, group_name(rows[i]).c_str());
-    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(m, MF_STRING, 1, L"新分组 ...");
-    const RECT r = button(b);
-    POINT at{r.left, r.top};
-    ClientToScreen(self, &at);
-    SetForegroundWindow(self);
-    const int c = TrackPopupMenu(m, TPM_RETURNCMD | TPM_BOTTOMALIGN, at.x, at.y, 0, self, nullptr);
-    DestroyMenu(m);
+    board::Part groups{board::Part::LIST}, more{board::Part::LIST};
+    more.items = {{1, icon::PLUS, L"新分组"}};
+    for (size_t i = 0; i < rows.size(); ++i) groups.items.push_back({int(10 + i), icon::FOLDER, group_name(rows[i])});
+    const int c = board::pick_under(self, button(b), {more, groups});
     return c == 1 ? ALL : c >= 10 ? rows[size_t(c - 10)] : -2;
 }
 bool ask_name(const wchar_t* title, std::wstring* name) {
@@ -239,7 +240,7 @@ void arrived(const brushbox::Read& r) {
     if (n && int(brushbox::box().order.size()) > had) { group = brushbox::box().order[size_t(had)]; SetWindowTextW(search, L""); group_scroll = 1 << 20; }
     picked.clear();
     list();
-    said = n ? L"导入了 " + std::to_wstring(n) + L" 支。SAI2 没有的效果（双重笔刷、颜色抖动等）会丢掉，手感要自己再调一调。" : L"没有导入笔刷。";
+    said = n ? L"导入了 " + std::to_wstring(n) + L" 支。双重笔刷、颜色抖动这类 SAI2 没有的效果没带过来。" : L"没有导入笔刷。";
     if (!wrong.empty()) form::say(self, TITLE, L"有些文件没导进来：\n\n" + wrong.substr(0, 1500));
 }
 void press(int i) {
@@ -279,18 +280,13 @@ void press(int i) {
         list();
     } break;
     case MORE: {
-        HMENU m = CreatePopupMenu(), old = CreatePopupMenu();
         const auto b = brushbox::backups();
-        for (size_t k = 0; k < b.size(); ++k) AppendMenuW(old, MF_STRING, 100 + k, b[k].c_str());
-        AppendMenuW(m, MF_STRING | (brushbox::waiting() || !brushbox::restoring().empty() ? 0 : MF_GRAYED), 1, L"撤掉所有还没生效的改动");
-        AppendMenuW(m, MF_POPUP | (b.empty() ? MF_GRAYED : 0), UINT_PTR(old), L"恢复到以前的备份");
-        AppendMenuW(m, MF_STRING, 2, L"打开备份所在的文件夹");
-        const RECT r = button(MORE);
-        POINT at{r.left, r.top};
-        ClientToScreen(self, &at);
-        SetForegroundWindow(self);
-        const int c = TrackPopupMenu(m, TPM_RETURNCMD | TPM_BOTTOMALIGN, at.x, at.y, 0, self, nullptr);
-        DestroyMenu(m);
+        int c = board::pick_under(self, button(MORE), {{board::Part::LIST, L"", {{1, icon::UNDO, L"撤掉未生效的改动", false, brushbox::waiting() || !brushbox::restoring().empty()}, {3, icon::HISTORY, L"恢复备份", false, !b.empty()}, {2, icon::OPEN, L"备份文件夹"}}}});
+        if (c == 3) {
+            board::Part old{board::Part::LIST};
+            for (size_t k = 0; k < b.size(); ++k) old.items.push_back({int(100 + k), icon::HISTORY, b[k]});
+            c = board::pick_under(self, button(MORE), {old});
+        }
         if (c == 1) { brushbox::drop_all(); said = L"还没生效的改动都撤掉了。"; picked.clear(); list(); }
         if (c == 2) ShellExecuteW(self, L"open", brushbox::folder().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         if (c >= 100 && form::say(self, TITLE, L"下次打开 SAI2 时，所有笔刷和分组都恢复到 " + b[size_t(c - 100)] + L" 的样子？那之后做的改动会没有，现在的样子也会先备份一份。", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES) { brushbox::restore(b[size_t(c - 100)]); list(); }
@@ -350,6 +346,7 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (w == VK_F2) press(RENAME);
         return 0;
     case WM_LBUTTONDOWN: {
+        tip::off();
         SetFocus(h);
         for (int i = 0; i < BUTTONS; ++i) { const RECT r = button(i); if (PtInRect(&r, at)) { press(i); return 0; } }
         if (!there || reading) return 0;
@@ -366,7 +363,9 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_LBUTTONDBLCLK: return 0;
+    case WM_MOUSELEAVE: tip::off(); if (hot >= 0) { hot = -1; again(); } return 0;
     case WM_MOUSEMOVE:
+        if (!pressed) { const int i = tip::over(h, at, BUTTONS, button, name_of); if (i != hot) { hot = i; again(); } }
         if (pressed && !dragging && !picked.empty() && (abs(at.x - press_at.x) > px(5) || abs(at.y - press_at.y) > px(5))) { dragging = true; SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_SIZEALL))); }
         if (dragging) { const int g = group_at(at); if (g != drop_on) { drop_on = g; again(); } }
         return 0;

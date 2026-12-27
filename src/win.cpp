@@ -3,6 +3,7 @@
 #include <shellapi.h>
 #include <string.h>
 #include "store.h"
+#include "tip.h"
 
 namespace win {
 using namespace tools;
@@ -20,7 +21,35 @@ void Window::draw(Buffer& b) {
 void Window::button(G::Graphics& g, const RECT& r, const wchar_t* s, std::function<void()> go, bool on, bool can) {
     tab(g, L"", r, px(13), on);
     text(g, s, r, px(13), can ? ink() : mix(back(), ink(), 0.35));
-    if (can) buttons_.push_back({r, std::move(go)});
+    buttons_.push_back({r, std::move(go), L"", can});
+}
+void Window::button(G::Graphics& g, const RECT& r, icon::Id id, const wchar_t* name, std::function<void()> go, bool on, bool can) {
+    icon::button(g, id, r, tools::window_dpi(self), on, can, PtInRect(&r, mouse_));
+    buttons_.push_back({r, std::move(go), name, can});
+}
+int Window::row(G::Graphics& g, int x, int y, icon::Id id, const wchar_t* name, std::function<void()> go, bool on, bool can) {
+    const int w = px(32);
+    button(g, {x, y, x + w, y + px(26)}, id, name, std::move(go), on, can);
+    return x + w + px(6);
+}
+void Window::labeled(G::Graphics& g, const RECT& r, icon::Id id, const wchar_t* name, std::function<void()> go, bool on, bool can) {
+    button(g, r, L"", std::move(go), on, can);
+    const uint32_t color = can ? ink() : mix(back(), ink(), 0.35);
+    icon::draw(g, id, {r.left + px(8), r.top, r.left + px(24), r.bottom}, px(16), color);
+    text(g, name, {r.left + px(28), r.top, r.right - px(4), r.bottom}, px(12), color, 0);
+}
+int Window::help(G::Graphics& g, int x, int y, const wchar_t* words) {
+    const RECT r{x, y, x + px(26), y + px(26)};
+    icon::draw(g, icon::HELP, r, px(16), PtInRect(&r, mouse_) ? ink() : soft());
+    buttons_.push_back({r, [] {}, words, true});
+    return r.right + px(6);
+}
+int Window::button_at(POINT p) const { for (size_t i = 0; i < buttons_.size(); ++i) if (PtInRect(&buttons_[i].r, p)) return int(i); return -1; }
+void Window::point(POINT p) {
+    mouse_ = p;
+    const int i = held_ ? -1 : button_at(p);
+    if (i >= 0) tip::at(self, buttons_[size_t(i)].r, buttons_[size_t(i)].name); else tip::off();
+    if (i != hot_) { hot_ = i; again(); }
 }
 int Window::row(G::Graphics& g, int x, int y, const wchar_t* s, std::function<void()> go, bool on, bool can) {
     int units = 0;
@@ -63,7 +92,7 @@ LRESULT Window::handle(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: {
-        for (const Button& b : buttons_) if (PtInRect(&b.r, at)) { if (busy_) return 0; const auto go = b.go; const Busy now(busy_); go(); again(); return 0; }
+        for (const Button& b : buttons_) if (PtInRect(&b.r, at)) { if (busy_ || !b.can) return 0; tip::off(); const auto go = b.go; const Busy now(busy_); go(); again(); return 0; }
         held_ = true;
         SetCapture(h);
         press(at, m == WM_LBUTTONDOWN ? LEFT : DOUBLE);
@@ -71,7 +100,10 @@ LRESULT Window::handle(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     case WM_MBUTTONDOWN: held_ = true; SetCapture(h); press(at, MIDDLE); return 0;
     case WM_RBUTTONUP: if (!busy_) { const Busy now(busy_); press(at, RIGHT); } return 0;
-    case WM_MOUSEMOVE: if (held_) drag(at); else hover(at); return 0;
+    case WM_MOUSELEAVE: point({-1, -1}); return 0;
+    case WM_MOUSEMOVE:
+        point(at);
+        if (held_) drag(at); else hover(at); return 0;
     case WM_LBUTTONUP: case WM_MBUTTONUP: if (held_) { held_ = false; ReleaseCapture(); lift(at); } return 0;
     case WM_CAPTURECHANGED: if (held_ && HWND(l) != h) { held_ = false; lift(at); } return 0;
     case WM_MOUSEWHEEL: { POINT p = at; ScreenToClient(h, &p); wheel(p, GET_WHEEL_DELTA_WPARAM(w) / WHEEL_DELTA); return 0; }
@@ -86,7 +118,7 @@ LRESULT Window::handle(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_CLOSE: if (!busy_ && may_close()) { close(); back_to_sai(); } return 0;
-    case WM_NCDESTROY: closed(); self = nullptr; held_ = false; buttons_.clear(); SetWindowLongPtrW(h, GWLP_USERDATA, 0); return DefWindowProcW(h, m, w, l);
+    case WM_NCDESTROY: tip::off(); mouse_ = {-1, -1}; hot_ = -1; closed(); self = nullptr; held_ = false; buttons_.clear(); SetWindowLongPtrW(h, GWLP_USERDATA, 0); return DefWindowProcW(h, m, w, l);
     }
     return DefWindowProcW(h, m, w, l);
 }

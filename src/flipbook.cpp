@@ -112,7 +112,7 @@ void collect(const Want& w, Got* g) {
 
 class Flip : public win::Window {
 public:
-    Flip() : Window(L"Sai2PluginFlip", L"动画和洋葱皮", ToolSettings::FRAMES_, 520, 520, 500, 380) {}
+    Flip() : Window(L"Sai2PluginFlip", L"动画", ToolSettings::FRAMES_, 520, 520, 500, 380) {}
     void drop_sheet() { if (sheet) DestroyWindow(sheet); sheet = nullptr; UnregisterClassW(SHEET, module_); }
 private:
     std::shared_ptr<Got> film = std::make_shared<Got>(), skin = std::make_shared<Got>();
@@ -263,12 +263,12 @@ private:
     void paint(G::Graphics& g, Buffer& b) override {
         const int m = px(10);
         int x = m, y = m;
-        x = row(g, x, y, onion ? L"洋葱皮：开" : L"洋葱皮：关", [this] { onion = !onion; }, onion);
+        x = row(g, x, y, icon::ONION, L"洋葱皮", [this] { onion = !onion; }, onion);
         text(g, L"前", {x, y, x + px(18), y + px(26)}, px(13), ink()); x += px(20);
         x = row(g, x, y, std::to_wstring(before).c_str(), [this] { before = (before + 1) % 4; }, false, onion);
         text(g, L"后", {x, y, x + px(18), y + px(26)}, px(13), ink()); x += px(20);
         x = row(g, x, y, std::to_wstring(after).c_str(), [this] { after = (after + 1) % 4; }, false, onion);
-        x = row(g, x + px(6), y, L"最下层当背景", [this] { ground = !ground; fetch(); }, ground);
+        x = row(g, x + px(6), y, icon::BACKDROP, L"最下层当背景", [this] { ground = !ground; fetch(); }, ground);
         screen = {m, y + px(34), b.w - m, b.h - px(98)};
         const int n = int(film->frames.size());
         G::SolidBrush floor(argb(host.look(theme::CANVAS)));
@@ -286,16 +286,17 @@ private:
             for (int i = 0; i < n; ++i) { const int l = screen.left + bar * i / n, r = screen.left + bar * (i + 1) / n; G::SolidBrush s(argb(i == at ? host.look(theme::ACCENT) : mix(back(), ink(), 0.22))); g.FillRectangle(&s, l, INT(screen.bottom) + px(8), max(1, r - l - (bar / n > 4 ? 2 : 0)), px(8)); }
         }
         y = b.h - px(70);
-        const std::wstring line = n ? L"第 " + std::to_wstring(at + 1) + L" / " + std::to_wstring(n) + L" 帧" + (film->frames[size_t(at)].name == L"图层" ? L"" : L"：" + film->frames[size_t(at)].name) : L"每个图层（或每个文件夹）是一帧，最下面的是第一帧。";
+        const std::wstring line = n ? std::to_wstring(at + 1) + L" / " + std::to_wstring(n) + (film->frames[size_t(at)].name == L"图层" ? L"" : L"　" + film->frames[size_t(at)].name) : L"没有图层";
         text(g, said.empty() ? line : said, {m, y, b.w - m, y + px(22)}, px(12), soft(), 0);
         y = b.h - px(38); x = m;
-        x = row(g, x, y, playing ? L"停" : L"播放", [this] { play(); }, playing, n > 1 || playing);
-        x = row(g, x, y, L"慢", [this] { speed(-1); });
-        text(g, std::to_wstring(fps) + L" 帧/秒", {x - px(4), y, x + px(56), y + px(26)}, px(12), ink()); x += px(56);
-        x = row(g, x, y, L"快", [this] { speed(1); });
-        x = row(g, x + px(4), y, L"重新读", [this] { fetch(); });
-        x = row(g, x, y, L"导出 GIF", [this] { save_gif(); }, false, n > 0);
-        x = row(g, x, y, L"导出每帧", [this] { save_all(); }, false, n > 0);
+        x = row(g, x, y, playing ? icon::PAUSE : icon::PLAY, playing ? L"停" : L"播放", [this] { play(); }, playing, n > 1 || playing);
+        x = row(g, x, y, icon::MINUS, L"慢一点", [this] { speed(-1); });
+        text(g, std::to_wstring(fps) + L" fps", {x - px(4), y, x + px(56), y + px(26)}, px(12), ink()); x += px(56);
+        x = row(g, x, y, icon::PLUS, L"快一点", [this] { speed(1); });
+        x = row(g, x + px(4), y, icon::REFRESH, L"重新读画布", [this] { fetch(); });
+        x = row(g, x, y, icon::FILM, L"导出 GIF", [this] { save_gif(); }, false, n > 0);
+        x = row(g, x, y, icon::EXPORT_ALL, L"导出每帧", [this] { save_all(); }, false, n > 0);
+        help(g, x, y, L"每个图层或文件夹是一帧，最下面的是第一帧");
     }
 };
 Flip& flip() { static Flip w; return w; }

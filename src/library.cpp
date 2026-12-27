@@ -52,22 +52,30 @@ void open_lut(HWND owner) {
     bridge::post([lut] { if (filter_host::ready()) { filters::lut_now = std::move(*lut); open("plugin.lut"); } });
 }
 
-HMENU gradient_menu(int first_id) {
+std::vector<uint32_t> strip(const filters::Gradient& g) {
+    constexpr int STEPS = 24, LAST = 1024;
+    static float t[3][LAST + 1];
+    filters::gradient_table(g, t);
+    std::vector<uint32_t> out;
+    for (int i = 0; i < STEPS; ++i) {
+        const int at = i * LAST / (STEPS - 1);
+        uint32_t c = 0;
+        for (int k = 0; k < 3; ++k) c = c << 8 | uint32_t(std::min(255.0f, std::max(0.0f, t[k][at] * 255 + 0.5f)));
+        out.push_back(c);
+    }
+    return out;
+}
+board::Parts gradients(int first_id) {
     load();
-    HMENU m = CreatePopupMenu();
+    board::Part own{board::Part::LIST}, mine{board::Part::LIST}, more{board::Part::LIST};
     int n = 0;
-    for (const auto& g : filters::own_gradients()) AppendMenuW(m, MF_STRING, UINT_PTR(first_id + n++), g.name.c_str());
-    if (!kept.empty()) AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    int row = n + 1;
+    for (const auto& g : filters::own_gradients()) own.items.push_back({first_id + n++, icon::NONE, g.name, false, true, L"", strip(g)});
     for (const auto& g : kept) {
         if (n == IMPORT) break;
-        AppendMenuW(m, MF_STRING | (row % 32 == 0 ? MF_MENUBARBREAK : 0), UINT_PTR(first_id + n++), g.name.c_str());
-        ++row;
+        mine.items.push_back({first_id + n++, icon::NONE, g.name, false, true, L"", strip(g)});
     }
-    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(m, MF_STRING, UINT_PTR(first_id + IMPORT), L"导入 .grd 渐变 ...");
-    if (!kept.empty()) AppendMenuW(m, MF_STRING, UINT_PTR(first_id + CLEAR), L"清掉导入的渐变 ...");
-    return m;
+    more.items = {{first_id + IMPORT, icon::IMPORT, L"导入"}, {first_id + CLEAR, icon::TRASH, L"清空导入的", false, !kept.empty()}};
+    return {more, own, mine};
 }
 
 void use(const filters::Gradient& g) { bridge::post([g] { if (filter_host::ready()) { filters::gradient_table(g, filters::gradient_now); open("plugin.preset"); } }); }

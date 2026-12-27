@@ -17,7 +17,7 @@ const int GROUP[] = {-1, 0, 1, 2, 3, 5};
 
 class Wall : public win::Window {
 public:
-    Wall() : Window(L"Sai2PluginWall", L"滤镜一览", ToolSettings::WALL, 760, 620, 420, 320) {}
+    Wall() : Window(L"Sai2PluginWall", L"一览", ToolSettings::WALL, 760, 620, 420, 320) {}
 private:
     struct Thumb { int filter; std::vector<uint32_t> px; };
     struct Job {        // the thread's, also after the window let go of it
@@ -119,7 +119,7 @@ private:
         const int m = px(10);
         int x = m, y = m;
         for (int i = 0; i < 6; ++i) x = row(g, x, y, GROUPS[i], [this, i] { group = i; scroll = 0; }, group == i);
-        x = row(g, x + px(8), y, L"重新读画布", [this] { fetch(); });
+        x = row(g, x + px(8), y, icon::REFRESH, L"重新读画布", [this] { fetch(); });
         const RECT area = {m, y + px(34), b.w - m, b.h - px(30)};
         cells.clear();
         std::vector<Thumb*> show;
@@ -140,14 +140,12 @@ private:
             else { G::SolidBrush s(argb(mix(back(), ink(), 0.08))); g.FillRectangle(&s, left, cy, w, h); }
             G::Pen edge(argb(t.filter == over ? host.look(theme::ACCENT) : host.look(theme::BORDER)), G::REAL(t.filter == over ? px(2) : 1));
             g.DrawRectangle(&edge, left, cy, w, h);
-            std::wstring n = filters::filter(t.filter).menu;
-            n = n.substr(0, n.find(L" ..."));
-            text(g, n, {cx, cy + ph + px(3), cx + pw, cy + ph + px(24)}, px(12), ink());
+            text(g, filters::filter(t.filter).menu, {cx, cy + ph + px(3), cx + pw, cy + ph + px(24)}, px(12), ink());
             RECT hit = {cx, max(LONG(cy), area.top), cx + pw, min(LONG(cy + ch), area.bottom)};
             cells.push_back({hit, t.filter});
         }
         g.ResetClip();
-        text(g, !said.empty() ? said : L"按默认参数预览整张画。点一下就打开那个滤镜，只改选中的图层。", {m, b.h - px(26), b.w - m, b.h - px(4)}, px(12), soft(), 0);
+        text(g, said, {m, b.h - px(26), b.w - m, b.h - px(4)}, px(12), soft(), 0);
     }
 };
 }  // namespace

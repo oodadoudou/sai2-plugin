@@ -1,5 +1,5 @@
-# test: core tests. dev: DLL with the command window. demo, tools, sculpt: the windows alone. release: what gets installed.
-param([ValidateSet('test', 'dev', 'demo', 'tools', 'sculpt', 'release')][string]$What = 'test', [string]$Out)
+# test: core tests. dev: DLL with the command window. demo, tools, sculpt: the windows alone. ui: pictures of every menu and window, made on a desktop nobody sees. release: what gets installed.
+param([ValidateSet('test', 'dev', 'demo', 'tools', 'sculpt', 'ui', 'release')][string]$What = 'test', [string]$Out)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $env:ZIG_GLOBAL_CACHE_DIR = "$root\.cache\g"; $env:ZIG_LOCAL_CACHE_DIR = "$root\.cache\l"
@@ -7,6 +7,7 @@ $zig = "$root\.devtools\zig\zig.exe"
 $common = '-std=c++17', '-target', 'x86_64-windows-gnu', '-O2', '-Wall', '-s'
 New-Item -ItemType Directory -Force "$root\build" | Out-Null
 $src = (Get-ChildItem "$root\src\*.cpp", "$root\src\core\*.cpp").FullName
+$ui = "$root\src\tools_ui.cpp", "$root\src\icon.cpp", "$root\src\tip.cpp", "$root\src\board.cpp"
 $libs = '-luser32', '-lgdi32', '-lgdiplus', '-lcomdlg32', '-lshell32', '-lole32', '-lcomctl32', '-ldwmapi'
 switch ($What) {
     'test' {
@@ -30,9 +31,10 @@ switch ($What) {
         $bad = 0; foreach ($t in 'core_test', 'color_test', 'filter_test', 'area_test', 'liquify_test', 'frame_test', 'diary_test', 'box_test', 'lut_test', 'tag_test', 'patch_test', 'action_test', 'reel_test', 'movie_test', 'brush_test', 'extras_test', 'clay_test') { & "$root\build\$t.exe"; $bad += $LASTEXITCODE }; exit $bad
     }
     'dev' { if (-not $Out) { $Out = "$root\build\dev.dll" }; & $zig c++ @common -DPLUGIN_DEV -shared -o $Out @src @libs }
-    'demo' { & $zig c++ @common -DPANEL_DEMO -municode -o "$root\build\panel_demo.exe" "$root\tests\panel_demo.cpp" "$root\src\panel.cpp" "$root\src\store.cpp" "$root\src\core\theme.cpp" @libs }
-    'tools' { & $zig c++ @common -DPANEL_DEMO -municode -o "$root\build\tools_demo.exe" "$root\tests\tools_demo.cpp" "$root\src\picker.cpp" "$root\src\gray.cpp" "$root\src\tools_ui.cpp" "$root\src\store.cpp" "$root\src\core\theme.cpp" "$root\src\core\color.cpp" @libs }
-    'sculpt' { & $zig c++ @common -DPLUGIN_DEV -municode -o "$root\build\sculpt_demo.exe" "$root\tests\sculpt_demo.cpp" "$root\src\sculpt_ui.cpp" "$root\src\stage.cpp" "$root\src\win.cpp" "$root\src\form.cpp" "$root\src\tools_ui.cpp" "$root\src\store.cpp" (Get-ChildItem "$root\src\core\*.cpp").FullName @libs }
+    'demo' { & $zig c++ @common -DPANEL_DEMO -municode -o "$root\build\panel_demo.exe" "$root\tests\panel_demo.cpp" $ui "$root\src\panel.cpp" "$root\src\store.cpp" "$root\src\core\theme.cpp" @libs }
+    'tools' { & $zig c++ @common -DPANEL_DEMO -municode -o "$root\build\tools_demo.exe" "$root\tests\tools_demo.cpp" "$root\src\picker.cpp" "$root\src\gray.cpp" $ui "$root\src\store.cpp" "$root\src\core\theme.cpp" "$root\src\core\color.cpp" @libs }
+    'sculpt' { & $zig c++ @common -DPLUGIN_DEV -municode -o "$root\build\sculpt_demo.exe" "$root\tests\sculpt_demo.cpp" "$root\src\sculpt_ui.cpp" "$root\src\stage.cpp" "$root\src\win.cpp" "$root\src\form.cpp" $ui "$root\src\store.cpp" (Get-ChildItem "$root\src\core\*.cpp").FullName @libs }
+    'ui' { & $zig c++ @common -DPLUGIN_DEV -municode -o "$root\build\ui_demo.exe" "$root\tests\ui_demo.cpp" ($src | Where-Object { $_ -notmatch '\\src\\(main|filters|bridge)\.cpp$' }) @libs }
     'release' { & $zig c++ @common -shared -o "$root\build\mscms.dll" @src "$root\src\mscms.def" @libs }
 }
 exit $LASTEXITCODE

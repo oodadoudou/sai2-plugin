@@ -158,12 +158,12 @@ LRESULT CALLBACK small_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             g.SetTextRenderingHint(G::TextRenderingHintClearTypeGridFit);
             g.Clear(argb(host.look(theme::PANEL)));
             const double size = 12.0 * window_dpi(h) / 96;
-            tab(g, L"明度（推荐）", tab_rect(h, 0), size, settings->gray_how == 0);
-            tab(g, L"亮度 Y", tab_rect(h, 1), size, settings->gray_how == 1);
+            tab(g, L"明度", tab_rect(h, 0), size, settings->gray_how == 0);
+            tab(g, L"亮度", tab_rect(h, 1), size, settings->gray_how == 1);
             const RECT body{0, strip(h), r.right, r.bottom};
             const RECT at = picture();
             if (shown.px) BitBlt(b.dc, at.left, at.top, shown.w, shown.h, shown.dc, 0, 0, SRCCOPY);
-            else text(g, L"打开一张画布就会显示", body, size, host.look(theme::TEXT_DISABLED));
+            else text(g, L"没有画布", body, size, host.look(theme::TEXT_DISABLED));
             BitBlt(dc, 0, 0, r.right, r.bottom, b.dc, 0, 0, SRCCOPY);
         }
         EndPaint(h, &ps);

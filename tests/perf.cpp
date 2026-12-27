@@ -2,6 +2,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <thread>
@@ -12,18 +13,20 @@
 using namespace filters;
 
 static double now() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
-constexpr int W = 4096, H = 4096;
+static int W = 4096, H = 4096;
+constexpr int VIEW_W = 2560, VIEW_H = 1376, VIEW_LEVELS = 3;
 
-template <class F> static double all_tiles(int threads, F work) {
+template <class F> static double all_tiles(int threads, F work, int w = W, int h = H) {
     std::atomic<int> next{0};
     std::vector<std::thread> crew;
     const double t = now();
-    for (int i = 0; i < threads; ++i) crew.emplace_back([&] { alignas(16) uint16_t out[4096]; for (int k; (k = next++) < (W / 32) * (H / 32);) work(k % (W / 32) * 32, k / (W / 32) * 32, out); });
+    for (int i = 0; i < threads; ++i) crew.emplace_back([&] { alignas(16) uint16_t out[4096]; for (int k; (k = next++) < (w / 32) * (h / 32);) work(k % (w / 32) * 32, k / (w / 32) * 32, out); });
     for (auto& c : crew) c.join();
     return now() - t;
 }
 
 int main(int argc, char** argv) {
+    if (argc > 3) { W = atoi(argv[2]) & ~31; H = atoi(argv[3]) & ~31; }
     static Source s;
     s.width = W; s.height = H; s.full = 32768;
     Level& v = s.level[0];
@@ -39,7 +42,7 @@ int main(int argc, char** argv) {
     }
     const double t0 = now();
     for (int l = 1; l < Source::LEVELS; ++l) s.smaller(l);
-    printf("%d x %d, copies in smaller sizes %.0f ms\n%-22s %8s %8s\n", W, H, now() - t0, "filter", "1 thread", "all");
+    printf("%d x %d, copies in smaller sizes %.0f ms\n%-22s %8s %8s\n", W, H, now() - t0, "filter", "view", "all");
     static liquify::Field field; field.start(W, H); field.stroke();
     double d = now();
     for (int i = 0; i < 200; ++i) field.dab(liquify::PUSH, 500.f + float(i) * 15, 2000, 300, 0.6f, {15, 0});
@@ -57,8 +60,13 @@ int main(int argc, char** argv) {
         if (i < COUNT && f.count) w.v[0] = f.slider[0].min + (f.slider[0].max - f.slider[0].min) / 3;     // some start where they change nothing
         prepare(f, w);
         auto one = [&](int x, int y, uint16_t* out) { if (i < COUNT) run(f, w, 1024, out, v.tile[size_t(y / 32 * v.x1 + x / 32)]); else run_area(f, w, s, 0, x, y, out); };
-        const double a = all_tiles(1, one), b = all_tiles(cores, one);
-        printf("%-22s %8.0f %8.0f%s\n", f.id, a, b, w.same ? "  (changes nothing)" : "");
+        const double b = all_tiles(cores, one);
+        double view = 0;
+        for (int l = 0; l < VIEW_LEVELS; ++l) {
+            auto part = [&](int x, int y, uint16_t* out) { if (i < COUNT) run(f, w, 1024, out, v.tile[0]); else run_area(f, w, s, l, x, y, out); };
+            view = std::max(view, all_tiles(cores, part, std::min(VIEW_W, W >> l), std::min(VIEW_H, H >> l)));
+        }
+        printf("%-22s %8.0f %8.0f%s\n", f.id, view, b, w.same ? "  (changes nothing)" : "");
         fflush(stdout);
     }
 }

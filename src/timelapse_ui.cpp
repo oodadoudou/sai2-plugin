@@ -3,10 +3,12 @@
 #include <memory>
 #include <mutex>
 #include <thread>
+#include "board.h"
 #include "core/reel.h"
 #include "form.h"
 #include "movie.h"
 #include "store.h"
+#include "tip.h"
 #include "timelapse.h"
 #include "tools_ui.h"
 #include <shellapi.h>
@@ -31,19 +33,20 @@ struct Film { std::atomic<double> done{0}; std::atomic<bool> stop{false}, over{f
 std::unique_ptr<Film> film;
 
 enum { RECORD, EXPORT, EXPORT_ALL, REMOVE, MORE, BUTTONS };
+int hot = -1;
+std::wstring name_of(int i) { return i == RECORD ? seen.on ? L"停止录制" : L"开始录制" : i == EXPORT ? film ? L"停止导出" : L"导出 MP4" : i == EXPORT_ALL ? L"全部导出" : i == REMOVE ? L"删除" : L"更多"; }
 int px(int v) { return MulDiv(v, window_dpi(self), 96); }
 RECT client() { RECT r; GetClientRect(self, &r); return r; }
 RECT list_area() { const RECT c = client(); return {px(8), px(8), px(218), c.bottom - px(46)}; }
 RECT picture() { const RECT c = client(); return {px(228), px(8), c.right - px(8), c.bottom - px(108)}; }
-RECT slider() { const RECT c = client(); return {px(300), c.bottom - px(100), c.right - px(68), c.bottom - px(76)}; }
-RECT play_button() { const RECT c = client(); return {px(228), c.bottom - px(100), px(290), c.bottom - px(76)}; }
+RECT slider() { const RECT c = client(); return {px(272), c.bottom - px(100), c.right - px(68), c.bottom - px(76)}; }
+RECT play_button() { const RECT c = client(); return {px(228), c.bottom - px(100), px(262), c.bottom - px(74)}; }
 RECT speed_button() { const RECT c = client(); return {c.right - px(58), c.bottom - px(100), c.right - px(8), c.bottom - px(76)}; }
 RECT button(int i) {
     const RECT c = client();
-    static const int wide[] = {92, 84, 84, 64, 64};
-    int x = px(8);
-    for (int k = 0; k < i; ++k) x += px(wide[k] + 6);
-    return {x, c.bottom - px(38), x + px(wide[i]), c.bottom - px(8)};
+    constexpr int WIDE = 34, GAP = 6;
+    const int x = px(8) + i * px(WIDE + GAP);
+    return {x, c.bottom - px(38), x + px(WIDE), c.bottom - px(10)};
 }
 int row_high() { return px(46); }
 void again() { if (self) InvalidateRect(self, nullptr, FALSE); }
@@ -112,11 +115,11 @@ void paint(Buffer& b) {
         SetStretchBltMode(b.dc, playing || dragging ? COLORONCOLOR : HALFTONE);
         SetBrushOrgEx(b.dc, 0, 0, nullptr);
         StretchDIBits(b.dc, (p.left + p.right - w) / 2, (p.top + p.bottom - h) / 2, w, h, 0, 0, reader.w, reader.h, reader.px.data(), &bi, DIB_RGB_COLORS, SRCCOPY);
-    } else text(g, seen.on ? L"开着呢。画一笔，停下来就会记一帧" : L"按「开始录制」，以后每画一步就记一帧", p, px(13), soft);
+    } else text(g, seen.on ? L"正在录" : L"还没有录像", p, px(13), soft);
     // place, and how fast
-    tab(g, playing ? L"暂停" : L"播放", play_button(), px(13), playing);
+    icon::button(g, playing ? icon::PAUSE : icon::PLAY, play_button(), window_dpi(self), playing, n > 1);
     wchar_t s[80];
-    swprintf(s, 80, L"%d 倍", speed);
+    swprintf(s, 80, L"%d×", speed);
     tab(g, s, speed_button(), px(13), false);
     const RECT q = slider();
     const int mid = (q.top + q.bottom) / 2, at = q.left + (n > 1 ? int(double(q.right - q.left) * max(0, frame) / (n - 1)) : 0);
@@ -129,9 +132,9 @@ void paint(Buffer& b) {
     else if (!seen.trouble.empty()) line = seen.trouble;
     else if (n) { swprintf(s, 80, L"第 %d / %d 帧　", frame + 1, n); line = s + when(reader.when(frame)); }
     text(g, line, {px(228), q.bottom + px(4), b.w - px(8), q.bottom + px(26)}, px(12), soft, 0);
-    const wchar_t* const names[BUTTONS] = {seen.on ? L"停止录制" : L"开始录制", film ? L"停止导出" : L"导出 MP4", L"全部导出", L"删除", L"更多"};
+    const icon::Id icons[BUTTONS] = {seen.on ? icon::STOP : icon::RECORD, film ? icon::CLOSE : icon::EXPORT, icon::EXPORT_ALL, icon::TRASH, icon::MORE};
     const bool can[BUTTONS] = {true, film || n > 0, !film && !items.empty(), !film && !chosen.empty(), true};
-    for (int i = 0; i < BUTTONS; ++i) { tab(g, L"", button(i), px(13), i == RECORD && seen.on); text(g, names[i], button(i), px(13), can[i] ? ink : mix(panel, ink, 0.35)); }
+    for (int i = 0; i < BUTTONS; ++i) icon::button(g, icons[i], button(i), window_dpi(self), i == RECORD && seen.on, can[i], hot == i);
 }
 
 bool ask_way(movie::Way* way, int frames) {
@@ -149,7 +152,7 @@ bool ask_way(movie::Way* way, int frames) {
         const movie::Way w = read(v);
         wchar_t b[200];
         const double t = double(movie::length_of(frames, w)) / movie::FPS;
-        swprintf(b, 200, frames ? L"这段录像有 %d 帧，导出的视频长 %.1f 秒，每秒 %d 帧。" : L"每段录像各导出一个视频，按各自的帧数算。", frames, t, movie::FPS);
+        swprintf(b, 200, frames ? L"%d 帧，%.1f 秒" : L"", frames, t);
         return std::wstring(b);
     });
     if (!ok) return false;
@@ -183,7 +186,7 @@ void press(int i) {
         if (host.changed) host.changed();
         seen = timelapse::state();
         if (!settings->reel_on) refresh();
-        if (settings->reel_on && !seen.on) form::say(self, L"缩时录像", L"这台电脑的 Windows 太旧，录不了。");
+        if (settings->reel_on && !seen.on) form::say(self, L"缩时", L"这台电脑的 Windows 太旧，录不了。");
         break;
     case EXPORT: {
         if (film) { film->stop = true; break; }
@@ -210,7 +213,7 @@ void press(int i) {
         if (chosen.empty() || film) break;
         std::wstring name;
         for (auto& t : items) if (t.path == chosen) name = t.name;
-        if (form::say(self, L"缩时录像", L"把「" + name + L"」的录像放进回收站？画本身不受影响。", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) break;
+        if (form::say(self, L"缩时", L"把「" + name + L"」的录像放进回收站？画本身不受影响。", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) break;
         const std::wstring path = chosen;
         choose(L"", false);
         timelapse::let_go(path);
@@ -225,16 +228,10 @@ void press(int i) {
         break;
     }
     case MORE: {
-        HMENU m = CreatePopupMenu(), every = CreatePopupMenu();
-        for (int s : {1, 2, 5, 10}) AppendMenuW(every, MF_STRING | (settings->reel_every == s ? MF_CHECKED : 0), UINT_PTR(100 + s), (L"最快每 " + std::to_wstring(s) + L" 秒一帧").c_str());
-        AppendMenuW(m, MF_POPUP, UINT_PTR(every), L"多久记一帧");
-        AppendMenuW(m, MF_STRING, 1, L"打开录像所在的文件夹");
-        const RECT r = button(MORE);
-        POINT at{r.left, r.top};
-        ClientToScreen(self, &at);
-        SetForegroundWindow(self);
-        const int c = TrackPopupMenu(m, TPM_RETURNCMD | TPM_BOTTOMALIGN, at.x, at.y, 0, self, nullptr);
-        DestroyMenu(m);
+        board::Part every{board::Part::TILES, L"几秒一帧"}, folder{board::Part::LIST};
+        for (int s : {1, 2, 5, 10}) every.items.push_back({100 + s, icon::CLOCK, std::to_wstring(s) + L" 秒", settings->reel_every == s});
+        folder.items = {{1, icon::OPEN, L"录像文件夹"}};
+        const int c = board::pick_under(self, button(MORE), {every, folder});
         if (c > 100) { settings->reel_every = c - 100; timelapse::set(seen.on, settings->reel_every); store::save_tools(*settings); }
         if (c == 1) ShellExecuteW(self, L"open", timelapse::folder().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         break;
@@ -259,7 +256,7 @@ void watch() {
             const std::wstring said = film->said;
             film.reset();
             again();
-            if (!said.empty()) form::say(self, L"缩时录像", said);
+            if (!said.empty()) form::say(self, L"缩时", said);
         }
     }
 }
@@ -289,6 +286,7 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_LBUTTONDOWN: {
+        tip::off();
         for (int i = 0; i < BUTTONS; ++i) { const RECT r = button(i); if (PtInRect(&r, at)) { press(i); return 0; } }
         const RECT li = list_area(), pl = play_button(), sp = speed_button(), sl = slider();
         if (PtInRect(&li, at)) { const int i = scroll + (at.y - li.top - 1) / row_high(); if (i >= 0 && i < int(items.size())) choose(items[size_t(i)].path, false); }
@@ -298,10 +296,14 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         again();
         return 0;
     }
-    case WM_MOUSEMOVE: if (dragging) slide(at.x); return 0;
+    case WM_MOUSELEAVE: tip::off(); if (hot >= 0) { hot = -1; again(); } return 0;
+    case WM_MOUSEMOVE:
+        if (dragging) slide(at.x);
+        else { const int i = tip::over(h, at, BUTTONS, button, name_of); if (i != hot) { hot = i; again(); } }
+        return 0;
     case WM_LBUTTONUP: case WM_CAPTURECHANGED: if (dragging) { dragging = false; if (m == WM_LBUTTONUP) ReleaseCapture(); again(); } return 0;
     case WM_CLOSE: if (!IsWindowEnabled(h)) return 0;
-        if (film && form::say(h, L"缩时录像", L"视频还在导出，关掉窗口就不导了。关掉吗？", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return 0;
+        if (film && form::say(h, L"缩时", L"视频还在导出，关掉窗口就不导了。关掉吗？", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return 0;
         remember(h, &settings->reels); store::save_tools(*settings); DestroyWindow(h); back_to_sai(); return 0;
     case WM_DESTROY: if (film) { film->stop = true; film->thread.join(); film.reset(); } reader.close(); chosen.clear(); items.clear(); self = nullptr; return 0;
     }
@@ -309,7 +311,7 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
 }
 }  // namespace
 
-void toggle() { if (self) SendMessageW(self, WM_CLOSE, 0, 0); else make_window(CLASS, L"缩时录像", proc, settings->reels, 760, 520); }
+void toggle() { if (self) SendMessageW(self, WM_CLOSE, 0, 0); else make_window(CLASS, L"缩时", proc, settings->reels, 760, 520); }
 bool open() { return self != nullptr; }
 void look_changed() { if (self) { dress(self); again(); } }
 void close() { if (self) DestroyWindow(self); UnregisterClassW(CLASS, module_); }

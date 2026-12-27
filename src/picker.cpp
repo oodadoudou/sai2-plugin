@@ -256,7 +256,7 @@ void paint(Buffer& b) {
     }
     G::Graphics g(b.dc);
     g.SetTextRenderingHint(G::TextRenderingHintClearTypeGridFit);
-    static const wchar_t* const WHEELS[] = {L"方形", L"三角", L"保明度"};
+    static const wchar_t* const WHEELS[] = {L"方形", L"三角", L"等明度"};
     static const wchar_t* const GROUPS[] = {L"HSV", L"RGB", L"LCH"};
     for (int i = 0; i < 3; ++i) { tab(g, WHEELS[i], a.wheel_tab[i], size, settings->wheel == i); tab(g, GROUPS[i], a.group_tab[i], size, settings->groups >> i & 1); }
     tab(g, L"屏幕取色", a.screen, size, false);

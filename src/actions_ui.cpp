@@ -1,9 +1,11 @@
 #include "actions_ui.h"
 #include "actions.h"
+#include "board.h"
 #include "core/area.h"
 #include "filters.h"
 #include "form.h"
 #include "store.h"
+#include "tip.h"
 #include "tools_ui.h"
 
 namespace actions_ui {
@@ -22,6 +24,8 @@ struct Row { int action, step; };
 std::vector<Row> rows;
 struct { bool down, moved; int row, y; } hold;
 enum { NEW, RECORD, PLAY, UNDO, MORE, BUTTONS };
+int hot = -1;
+std::wstring name_of(int i) { return i == NEW ? L"新建" : i == RECORD ? now.recording ? L"停止" : L"录制" : i == PLAY ? now.playing ? L"停止" : L"播放" : i == UNDO ? L"撤销这一遍" : L"更多"; }
 
 int px(int v) { return MulDiv(v, window_dpi(self), 96); }
 int row_high() { return px(24); }
@@ -65,8 +69,7 @@ void paint(Buffer& b) {
     scroll = max(0, min(scroll, int(rows.size()) - lines()));
     if (rows.empty()) {
         text(g, L"还没有动作。", {a.left, a.top + px(30), a.right, a.top + px(54)}, px(14), ink);
-        text(g, L"按「新建」起个名字，再按「录制」，", {a.left, a.top + px(60), a.right, a.top + px(82)}, px(12), soft);
-        text(g, L"去 SAI2 里照常操作，做完按「停止」。", {a.left, a.top + px(82), a.right, a.top + px(104)}, px(12), soft);
+        text(g, L"新建 → 录制 → 画 → 停止", {a.left, a.top + px(60), a.right, a.top + px(82)}, px(12), soft);
     }
     g.SetClip(G::Rect(a.left, a.top, a.right - a.left, a.bottom - a.top));
     for (int i = scroll; i < int(rows.size()) && i <= scroll + lines(); ++i) {
@@ -99,13 +102,9 @@ void paint(Buffer& b) {
     if (now.recording) { G::SolidBrush red(G::Color(224, 60, 60)); g.FillEllipse(&red, px(10), a.bottom + px(13), px(9), px(9)); }
     text(g, now.note, {now.recording ? px(24) : px(10), a.bottom + px(6), b.w - px(8), a.bottom + px(30)}, px(12), soft, 0);
     const bool can = chosen >= 0 && !list[size_t(chosen)].steps.empty() && !now.recording && !now.playing;
-    const wchar_t* const names[BUTTONS] = {L"新建", now.recording ? L"停止" : L"录制", now.playing ? L"停止" : L"播放", L"撤销", L"更多"};
+    const icon::Id icons[BUTTONS] = {icon::PLUS, now.recording ? icon::STOP : icon::RECORD, now.playing ? icon::STOP : icon::PLAY, icon::UNDO, icon::MORE};
     const bool live[BUTTONS] = {!now.recording && !now.playing, now.recording || (chosen >= 0 && !now.playing), now.playing || can, now.can_undo && !now.recording && !now.playing, !now.recording && !now.playing};
-    for (int i = 0; i < BUTTONS; ++i) {
-        const RECT r = button(i);
-        tab(g, L"", r, px(13), (i == RECORD && now.recording) || (i == PLAY && now.playing));
-        text(g, names[i], r, px(13), live[i] ? ink : mix(panel, ink, 0.35));
-    }
+    for (int i = 0; i < BUTTONS; ++i) icon::button(g, icons[i], button(i), window_dpi(self), (i == RECORD && now.recording) || (i == PLAY && now.playing), live[i], hot == i);
 }
 
 // ---- what the menus do
@@ -200,20 +199,14 @@ void key() {
     list[size_t(chosen)].key = k;
     put();
 }
-void menu(POINT at) {
+void menu(const RECT& at) {
     if (now.recording || now.playing) return;
-    HMENU m = CreatePopupMenu();
-    const bool one = chosen >= 0, s = one && step >= 0;
-    auto item = [&](int id, const wchar_t* t, bool on = true) { AppendMenuW(m, MF_STRING | (on ? 0 : MF_GRAYED), UINT_PTR(id), t); };
-    if (s) { item(1, L"改这一步的数字 ..."); item(2, L"从这一步开始播放"); item(3, L"复制这一步"); item(4, L"删掉这一步"); AppendMenuW(m, MF_SEPARATOR, 0, nullptr); }
-    item(10, L"改名字 ...", one); item(11, L"快捷键 ...", one); item(12, L"复制这个动作", one); item(13, L"删掉这个动作", one);
-    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    item(20, L"导入 ..."); item(21, L"导出这个动作 ...", one); item(22, L"全部导出 ...", one);
-    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    item(30, L"加入几个自带的例子");
-    SetForegroundWindow(self);
-    const int c = TrackPopupMenu(m, TPM_RETURNCMD, at.x, at.y, 0, self, nullptr);
-    DestroyMenu(m);
+    const bool one = chosen >= 0;
+    board::Part steps{board::Part::LIST}, action{board::Part::LIST}, files{board::Part::LIST};
+    if (one && step >= 0) steps.items = {{1, icon::SLIDERS, L"改数字"}, {2, icon::PLAY, L"从这步播放"}, {3, icon::COPY, L"复制这步"}, {4, icon::TRASH, L"删除这步"}};
+    action.items = {{10, icon::RENAME, L"改名", false, one}, {11, icon::KEYBOARD, L"快捷键", false, one}, {12, icon::COPY, L"复制动作", false, one}, {13, icon::TRASH, L"删除动作", false, one}};
+    files.items = {{20, icon::IMPORT, L"导入"}, {21, icon::EXPORT, L"导出", false, one}, {22, icon::EXPORT_ALL, L"全部导出", false, one}, {30, icon::SAMPLES, L"添加示例"}};
+    const int c = board::pick_under(self, at, {steps, action, files});
     switch (c) {
     case 1: edit_step(); break;
     case 2: actions::play(chosen, step); break;
@@ -234,7 +227,7 @@ void press(int i) {
     if (i == RECORD && !now.playing && chosen >= 0) { actions::record(now.recording ? -1 : chosen); back_to_sai(); }
     if (i == PLAY) { if (now.playing) actions::halt(); else if (!now.recording && chosen >= 0) { actions::play(chosen); back_to_sai(); } }
     if (i == UNDO && now.can_undo) { actions::undo_last(); back_to_sai(); }
-    if (i == MORE) { const RECT r = button(MORE); POINT p{r.left, r.top}; ClientToScreen(self, &p); menu(p); }
+    if (i == MORE) menu(button(MORE));
 }
 int row_at(int y) { const RECT a = area(); if (y < a.top || y >= a.bottom) return -1; const int i = scroll + (y - a.top) / row_high(); return i < int(rows.size()) ? i : -1; }
 void drag(int y) {
@@ -262,6 +255,7 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_ERASEBKGND: return 1;
     case WM_PAINT: { PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps); RECT r; GetClientRect(h, &r); static Buffer b; if (b.size(r.right, r.bottom)) { paint(b); BitBlt(dc, 0, 0, b.w, b.h, b.dc, 0, 0, SRCCOPY); } EndPaint(h, &ps); return 0; }
     case WM_LBUTTONDOWN: case WM_RBUTTONDOWN: {
+        tip::off();
         for (int i = 0; i < BUTTONS; ++i) { const RECT r = button(i); if (PtInRect(&r, at)) { if (m == WM_LBUTTONDOWN) press(i); return 0; } }
         const int i = row_at(at.y);
         if (i < 0 || now.recording || now.playing) return 0;
@@ -276,11 +270,17 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         InvalidateRect(h, nullptr, FALSE);
         return 0;
     }
-    case WM_MOUSEMOVE: drag(at.y); return 0;
+    case WM_MOUSELEAVE: tip::off(); if (hot >= 0) { hot = -1; InvalidateRect(h, nullptr, FALSE); } return 0;
+    case WM_MOUSEMOVE: {
+        drag(at.y);
+        const int i = tip::over(h, at, BUTTONS, button, name_of);
+        if (i != hot) { hot = i; InvalidateRect(h, nullptr, FALSE); }
+        return 0;
+    }
     case WM_LBUTTONUP: hold.down = false; ReleaseCapture(); return 0;
     case WM_CAPTURECHANGED: hold.down = false; return 0;
     case WM_LBUTTONDBLCLK: if (row_at(at.y) >= 0 && !now.recording && !now.playing) { if (step >= 0) edit_step(); else if (at.x >= px(26)) { opened = opened == chosen ? -1 : chosen; fetch(); InvalidateRect(h, nullptr, FALSE); } } return 0;
-    case WM_RBUTTONUP: if (row_at(at.y) >= 0) { POINT p = at; ClientToScreen(h, &p); menu(p); } return 0;
+    case WM_RBUTTONUP: if (row_at(at.y) >= 0) menu({at.x, at.y, at.x, at.y}); return 0;
     case WM_APP: again(); return 0;
     case WM_CLOSE: if (!IsWindowEnabled(h)) return 0; if (now.recording) actions::record(-1); remember(h, &settings->actions); store::save_tools(*settings); DestroyWindow(h); back_to_sai(); return 0;
     case WM_DESTROY: self = nullptr; return 0;

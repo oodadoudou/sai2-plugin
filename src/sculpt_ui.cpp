@@ -1,5 +1,6 @@
 #include <math.h>
 #include <memory>
+#include "board.h"
 #include "bridge.h"
 #include "core/clay.h"
 #include "edits.h"
@@ -18,7 +19,8 @@ constexpr long long LARGEST = 800ll << 20;     // bytes of a file that is opened
 constexpr UINT_PTR BEGIN = 1, KEEP = 2;
 constexpr UINT CANVAS = WM_APP + 1;             // to the picture: how large SAI2's canvas is
 const wchar_t* const TOOLS_[] = {L"堆", L"膨胀", L"捏", L"抓", L"抹平", L"压平", L"刻线", L"上色"};
-const wchar_t* const SHAPES_[] = {L"球", L"方块", L"圆柱", L"人头大形"};
+const icon::Id ICONS_[] = {icon::HEAP, icon::SWELL, icon::PINCH, icon::GRAB, icon::SMOOTH, icon::FLATTEN, icon::CREASE, icon::OIL};
+const wchar_t* const SHAPES_[] = {L"球", L"方块", L"圆柱", L"人头"};
 const wchar_t KINDS[] = L"3D 工程和模型 (*.clay;*.obj)\0*.clay;*.obj\0\0";
 
 class Sculpt : public win::Window {
@@ -246,16 +248,14 @@ private:
         clay::Mesh m;
         clay::make(shape, shape == clay::HEAD ? max(200, detail()) : detail(), &m);       // a face needs more
         w.replace(std::move(m));
-        said = L"换成了" + std::wstring(SHAPES_[shape]) + L"。按「撤销」能回到原来的。";
+        said = L"";
         redraw();
     }
     void choose_shape(const RECT& r) {
-        HMENU m = CreatePopupMenu();
-        for (int i = 0; i < clay::SHAPES; ++i) AppendMenuW(m, MF_STRING, UINT_PTR(i + 1), SHAPES_[i]);
-        POINT p{r.left, r.bottom};
-        ClientToScreen(self, &p);
-        const int c = TrackPopupMenu(m, TPM_RETURNCMD, p.x, p.y, 0, self, nullptr);
-        DestroyMenu(m);
+        static const icon::Id ICONS[] = {icon::SPHERE, icon::CUBE, icon::CYLINDER, icon::HEAD};
+        board::Part all{board::Part::TILES};
+        for (int i = 0; i < clay::SHAPES; ++i) all.items.push_back({i + 1, ICONS[i], SHAPES_[i]});
+        const int c = board::pick_under(self, r, {all});
         if (c) fresh(c - 1);
     }
     void open_file(const std::wstring& p) {
@@ -276,19 +276,19 @@ private:
     void save_() {
         std::wstring p = path.empty() ? std::wstring(L"我的模型.clay") : path;
         if (!form::file(self, true, L"存 3D 工程", L"3D 工程 (*.clay)\0*.clay\0\0", L"clay", &p)) return;
-        if (store::write_file(p, clay::save(w.m, view.look))) { path = p; said = L"存好了，角度和灯光也在里面。"; } else said = L"没有存成功。";
+        if (store::write_file(p, clay::save(w.m, view.look))) { path = p; said = L"存好了。"; } else said = L"没有存成功。";
     }
     void export_() {
         std::wstring p = L"我的模型.obj";
         if (!form::file(self, true, L"导出模型", L"OBJ 模型 (*.obj)\0*.obj\0\0", L"obj", &p)) return;
         SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_WAIT)));
-        said = store::write_file(p, clay::write_obj(w.m)) ? L"导出好了，颜色写在每个点上（Nomad、ZBrush、Blender 都认）。" : L"没有导出成功。";
+        said = store::write_file(p, clay::write_obj(w.m)) ? L"导出好了。" : L"没有导出成功。";
     }
     void anew() {
         SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_WAIT)));
         clay::Mesh m;
         const clay::Why why = clay::remesh(w.m, detail(), &m);
-        if (why == clay::FINE) { w.replace(std::move(m)); said = L"重新布好了，可以接着捏。"; }
+        if (why == clay::FINE) { w.replace(std::move(m)); said = L"重新布好了。"; }
         else said = why == clay::TOO_FINE ? L"太密了，把密度调低一点。" : L"没有东西可以布线。";
         redraw();
     }
@@ -304,7 +304,7 @@ private:
         const wchar_t* name = NAME[view.style];
         auto ok = std::make_shared<bool>(false);
         const bool ran = bridge::run([=] { *ok = edits::new_layer(name, *px_, a, b); }, 30000);
-        said = ran && *ok ? L"放进画布了，是一个新图层；在 SAI2 里撤销一次就没了。" : L"现在放不进去：SAI2 正忙，或者画布换了。再点一次试试。";
+        said = ran && *ok ? L"放进画布了。" : L"现在放不进去：SAI2 正忙，或者画布换了。";
         ask_canvas();
     }
     void step(bool back_) { if (back_ ? w.undo() : w.redo()) { said.clear(); redraw(); } again(); }
@@ -353,32 +353,32 @@ private:
         int x = m;
         const int y = px(9);
         const int x0 = x;
-        x = row(g, x, y, L"新的 ▾", [this, x0] { choose_shape({x0, px(9), x0 + px(60), px(35)}); });
-        x = row(g, x, y, L"打开 ...", [this] { open_(); });
-        x = row(g, x, y, L"存工程 ...", [this] { save_(); });
-        x = row(g, x, y, L"导出 OBJ ...", [this] { export_(); }) + px(10);
-        x = row(g, x, y, L"撤销", [this] { step(true); }, false, w.can_undo());
-        x = row(g, x, y, L"重做", [this] { step(false); }, false, w.can_redo()) + px(10);
-        x = row(g, x, y, L"重新布线", [this] { anew(); });
+        x = row(g, x, y, icon::PLUS, L"新的", [this, x0] { choose_shape({x0, px(9), x0 + px(60), px(35)}); });
+        x = row(g, x, y, icon::OPEN, L"打开", [this] { open_(); });
+        x = row(g, x, y, icon::SAVE, L"存工程", [this] { save_(); });
+        x = row(g, x, y, icon::EXPORT, L"导出 OBJ", [this] { export_(); }) + px(10);
+        x = row(g, x, y, icon::UNDO, L"撤销", [this] { step(true); }, false, w.can_undo());
+        x = row(g, x, y, icon::REDO, L"重做", [this] { step(false); }, false, w.can_redo()) + px(10);
+        x = row(g, x, y, icon::MESH, L"重新布线", [this] { anew(); });
         slider(g, {x, px(4), min(x + px(170), b.w - m), px(40)}, L"密度", std::to_wstring(detail()), &dense);
 
         // down the side: the hand
         int yy = top + px(4);
-        for (int i = 0; i < clay::TOOLS; ++i, yy += px(30)) button(g, {m, yy, m + rail - px(12), yy + px(27)}, TOOLS_[i], [this, i] { tool = i; lamp = false; if (i == clay::PAINT) view.style = stage::COLOR; redraw(); }, tool == i && !lamp);
+        for (int i = 0; i < clay::TOOLS; ++i, yy += px(30)) labeled(g, {m, yy, m + rail - px(12), yy + px(27)}, ICONS_[i], TOOLS_[i], [this, i] { tool = i; lamp = false; if (i == clay::PAINT) view.style = stage::COLOR; redraw(); }, tool == i && !lamp);
         yy += px(6);
         const RECT wide{m, 0, m + rail - px(12), 0};
         auto slot = [&](int high) { const RECT r{wide.left, yy, wide.right, yy + px(high)}; yy += px(high + 4); return r; };
         slider(g, slot(38), L"大小", std::to_wstring(int(pixels() * 96 / float(px(96)) + 0.5f)), &size);
         slider(g, slot(38), L"力度", std::to_wstring(int(strength * 100 + 0.5f)), &strength);
-        button(g, slot(26), L"左右对称", [this] { mirror = !mirror; redraw(); }, mirror);
-        button(g, slot(26), L"反过来", [this] { invert = !invert; }, invert);
+        labeled(g, slot(26), icon::MIRROR, L"对称", [this] { mirror = !mirror; redraw(); }, mirror);
+        labeled(g, slot(26), icon::NEGATE, L"反向", [this] { invert = !invert; }, invert);
         const RECT c = slot(26);
         shown = host.color();
         G::SolidBrush now(argb(shown));
         G::Pen edge(argb(host.look(theme::BORDER)));
         g.FillRectangle(&now, c.left, c.top, px(26), c.bottom - c.top);
         g.DrawRectangle(&edge, INT(c.left), INT(c.top), px(26), INT(c.bottom - c.top - 1));
-        button(g, {c.left + px(30), c.top, c.right, c.bottom}, L"涂满", [this] { w.fill(host.color()); view.style = stage::COLOR; redraw(); });
+        button(g, {c.left + px(30), c.top, c.right, c.bottom}, icon::FILL, L"涂满", [this] { w.fill(host.color()); view.style = stage::COLOR; redraw(); });
 
         // the picture
         const RECT at_{m + rail, top, b.w - m, b.h - low};
@@ -392,20 +392,20 @@ private:
         }
 
         // along the bottom: how it looks, and onto the canvas
-        const std::wstring tip = !said.empty() ? said : lamp ? L"在画面里拖动，灯就跟着转。再点一次「灯光」回去捏。" : L"在模型上画；拖空白处转，滚轮放大，空格拖动平移。Shift 抹平，Ctrl 反过来，右键拖动转、点一下吸颜色。";
         const std::wstring many = L"三角形 " + (w.m.tri.size() < 30000 ? std::to_wstring(w.m.tri.size() / 3) : std::to_wstring(w.m.tri.size() / 30000) + L" 万");
-        text(g, tip, {m + rail, b.h - low + px(4), b.w - m - px(110), b.h - low + px(24)}, px(12), soft(), 0);
+        text(g, said, {m + rail + px(32), b.h - low + px(4), b.w - m - px(110), b.h - low + px(24)}, px(12), soft(), 0);
+        help(g, m + rail, b.h - low + px(3), L"拖空白处转，滚轮放大，空格拖动平移\nShift 抹平，Ctrl 反向，右键拖动也能转\n[ ] 改大小，X 对称，F 回正面，L 灯光");
         text(g, many, {b.w - m - px(110), b.h - low + px(4), b.w - m, b.h - low + px(24)}, px(12), soft(), 2);
         x = m; const int by = b.h - px(38);
         static const wchar_t* const LOOKS[] = {L"灰模", L"线条", L"颜色"};
         for (int i = 0; i < stage::STYLES; ++i) x = row(g, x, by, LOOKS[i], [this, i] { view.style = i; redraw(); }, view.style == i);
         x += px(8);
-        x = row(g, x, by, L"灯光", [this] { lamp = !lamp; said.clear(); redraw(); }, lamp) + px(8);
+        x = row(g, x, by, icon::LAMP, L"灯光", [this] { lamp = !lamp; said.clear(); redraw(); }, lamp) + px(8);
         static const struct { const wchar_t* n; float a, b; } SIDES[] = {{L"正", 0, 0}, {L"侧", -1.5708f, 0}, {L"背", 3.14159f, 0}, {L"上", 0, 1.5708f}, {L"3/4", -0.7f, 0.12f}};
         for (const auto& s : SIDES) x = row(g, x, by, s.n, [this, s] { from_side(s.a, s.b); }) - px(2);
         x += px(8);
         slider(g, {x, b.h - px(43), x + px(110), b.h - px(7)}, L"镜头", std::to_wstring(int(24 * powf(8.0f, lens) + 0.5f)) + L" mm", &lens);
-        button(g, {b.w - m - px(112), by, b.w - m, by + px(26)}, L"放进画布", [this] { place_it(); }, true, !broken);
+        labeled(g, {b.w - m - px(112), by, b.w - m, by + px(26)}, icon::PLACE, L"放进画布", [this] { place_it(); }, true, !broken);
     }
 
     LRESULT message(HWND h, UINT m, WPARAM a, LPARAM b) {

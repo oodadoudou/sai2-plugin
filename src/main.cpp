@@ -26,6 +26,8 @@
 #include "thumb.h"
 #include "timelapse.h"
 #include "timelapse_ui.h"
+#include "tip.h"
+#include "board.h"
 #include "brushbox.h"
 #include "brushes_ui.h"
 #include "store.h"
@@ -42,11 +44,12 @@ bool beside;                    // development build next to an installed plugin
 ToolSettings tool_settings;
 bool paused;                    // SAI2 did not close normally last time: colours wait for the user
 std::atomic<HWND> main_window{nullptr};
-struct Button { const wchar_t* text; int width; HWND h; } buttons[] = {{L"主题配色", 64, nullptr}, {L"取色", 40, nullptr}, {L"灰度", 40, nullptr}, {L"滤镜", 40, nullptr}, {L"工具", 40, nullptr}};     // from the right
-enum { THEME, PICKER, GRAY, FILTER, MORE, BUTTONS };
+struct Button { icon::Id icon; const wchar_t* text; HWND h; } buttons[] = {{icon::THEME, L"配色", nullptr}, {icon::OUTPUT, L"成品", nullptr}, {icon::PAINT, L"画画", nullptr}, {icon::FILTERS, L"滤镜", nullptr}, {icon::COLORS, L"颜色", nullptr}, {icon::PICKER, L"取色", nullptr}};     // from the right
+enum { THEME, OUTPUT, PAINT, FILTER, COLORS, PICKER, BUTTONS };
+bool named = true;
 HWND hovered;
-bool offered(int i) { return i == THEME || (i == PICKER ? tool_settings.picker_button : i == GRAY ? tool_settings.gray_button : i == FILTER ? tool_settings.filter_button : tool_settings.more_button); }
-bool pressed(int i) { return i == PICKER ? tools::picker_open() : i == GRAY && (tools::gray_open() || tools::overlay_open()); }
+bool offered(int i) { return i == THEME || (i == PICKER ? tool_settings.picker_button : i == COLORS ? tool_settings.gray_button : i == FILTER ? tool_settings.filter_button : i == PAINT ? tool_settings.more_button : tool_settings.output_button); }
+bool pressed(int i) { return i == PICKER ? tools::picker_open() : i == COLORS && (tools::gray_open() || tools::overlay_open()); }
 void redraw_buttons() { for (Button& b : buttons) if (b.h) InvalidateRect(b.h, nullptr, TRUE); }
 
 void tables_for(const Settings& s, uint32_t out[2][sai::COLORS]) {
@@ -85,6 +88,15 @@ void apply(const Settings& s) {
 }
 
 void place_button();
+void tools_changed() {
+    store::save_tools(tool_settings);
+    if (!tool_settings.picker_button && tools::picker_open()) tools::toggle_picker();
+    if (!tool_settings.gray_button) { if (tools::gray_open()) tools::toggle_gray(); if (tools::overlay_open()) tools::toggle_overlay(); }
+    place_button();
+    stats::place();
+    cursor::enable(tool_settings.tip_cursor);
+    thumb::enable(tool_settings.big_thumb);
+}
 
 void open_panel() {
     if (!IsWindowEnabled(main_window)) { MessageBeep(MB_ICONWARNING); return; }   // SAI2 waits for a dialog
@@ -93,7 +105,7 @@ void open_panel() {
     h.scheme = engine::scheme;
     h.official = engine::official;
     h.tools = &tool_settings;
-    h.tools_changed = [] { store::save_tools(tool_settings); if (!tool_settings.picker_button && tools::picker_open()) tools::toggle_picker(); if (!tool_settings.gray_button) { if (tools::gray_open()) tools::toggle_gray(); if (tools::overlay_open()) tools::toggle_overlay(); } place_button(); stats::place(); cursor::enable(tool_settings.tip_cursor); thumb::enable(tool_settings.big_thumb); };
+    h.tools_changed = tools_changed;
     panel::open(main_window, g_module, h, &settings);
 }
 
@@ -112,22 +124,34 @@ void set_draw_color(uint32_t c) {
     bridge::post([] { waiting = false; engine::set_draw_color(latest); });
 }
 
-void gray_menu(HWND from) {
-    HMENU m = CreatePopupMenu();
-    AppendMenuW(m, MF_STRING | (tools::gray_open() ? MF_CHECKED : 0), 1, L"灰度小窗");
-    AppendMenuW(m, MF_STRING | (tools::overlay_open() ? MF_CHECKED : 0), 2, L"整个画布显示成灰度");
-    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(m, MF_STRING | (tool_settings.gray_how == 0 ? MF_CHECKED : 0), 3, L"按明度（推荐）");
-    AppendMenuW(m, MF_STRING | (tool_settings.gray_how == 1 ? MF_CHECKED : 0), 4, L"按亮度 Y");
+RECT anchor_of(HWND from) {
     RECT r;
     GetWindowRect(from, &r);
-    SetForegroundWindow(from);      // or the menu would not close on a click elsewhere
-    const int c = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTALIGN, r.right, r.bottom, 0, from, nullptr);
-    DestroyMenu(m);
-    if (c == 1) tools::toggle_gray();
-    if (c == 2) tools::toggle_overlay();
-    if (c == 3 || c == 4) tools::set_gray(c - 3);
+    if (from == main_window) r = {r.right - 120, r.top + 40, r.right - 80, r.top + 60};
+    return r;
+}
+int choose(HWND from, board::Parts parts, const board::Stay& stay = nullptr) {
+    const int c = board::pick(main_window, anchor_of(from), std::move(parts), stay, true);
     SetForegroundWindow(main_window);
+    return c;
+}
+
+void color_board(HWND from) {
+    enum { CARDS = 1, GRAY, CANVAS, HOW };
+    const auto parts = [] {
+        return board::Parts{
+            {board::Part::TILES, L"", {{CARDS, icon::CARDS, L"色卡", extras::palette().is_open()}, {GRAY, icon::CONTRAST, L"灰度小窗", tools::gray_open()}, {CANVAS, icon::GRAY_CANVAS, L"灰度画布", tools::overlay_open()}}},
+            {board::Part::TILES, L"", {{HOW, icon::SUN, L"按明度", tool_settings.gray_how == 0}, {HOW + 1, icon::SUN_DIM, L"按亮度", tool_settings.gray_how == 1}}}};
+    };
+    const int c = choose(from, parts(), [&](int id, board::Parts* p) {
+        if (id < HOW) return false;
+        tools::set_gray(id - HOW);
+        *p = parts();
+        return true;
+    });
+    if (c == CARDS) extras::palette().toggle();
+    if (c == GRAY) tools::toggle_gray();
+    if (c == CANVAS) tools::toggle_overlay();
 }
 
 // The plugin's own commands, on SAI2's thread; an action that is being recorded takes them in.
@@ -144,87 +168,105 @@ void recolor() {
     actions::run(s);
 }
 
-constexpr int STAMP = 1000, FRAME = 1001, LUT = 1002, EDIT = 1003, RECOLOR = 1004, WALL = 1005, LIVE = 2000, GRADIENTS = 3000;
-void filter_menu(HWND from) {
-    HMENU m = CreatePopupMenu();
-    const bool ready = filter_host::ready() && IsWindowEnabled(main_window);
-    static const wchar_t* const GROUPS[] = {L"调色", L"模糊", L"特效", L"风格", nullptr, L"漫画"};
-    for (int g = 0; g < 6; ++g) {
-        if (!GROUPS[g]) continue;
-        HMENU part = CreatePopupMenu();
-        for (int i = 0; i < filters::total(); ++i) if (filters::filter(i).group == g) AppendMenuW(part, MF_STRING | (ready ? 0 : MF_GRAYED), UINT_PTR(i + 1), filters::filter(i).menu);
-        if (g == 0) {
-            AppendMenuW(part, MF_STRING | (ready ? 0 : MF_GRAYED), LUT, filters::filter(filters::find("plugin.lut")).menu);
-            AppendMenuW(part, MF_POPUP | (ready ? 0 : MF_GRAYED), UINT_PTR(library::gradient_menu(GRADIENTS)), filters::filter(filters::find("plugin.preset")).menu);
+void filter_board(HWND from) {
+    enum { STAMP = 1000, FRAME, EDIT, RECOLOR, WALL, LAYER, GRADIENTS = 3000 };
+    static const int LUT = filters::find("plugin.lut"), PRESET = filters::find("plugin.preset");
+    static const struct { int group; const wchar_t* name; } GROUPS[] = {{0, L"调色"}, {1, L"模糊"}, {2, L"特效"}, {3, L"风格"}, {5, L"漫画"}};
+    constexpr int OWN_TOOLS = 4;
+    const bool ready = filter_host::ready() && IsWindowEnabled(main_window), mine = ready && live::is_live();
+    bool layer = false;
+    const auto item = [&](int i) { const filters::Filter& f = filters::filter(i); return board::Item{i + 1, icon::of_filter(f.id), f.menu, false, ready && (!layer || tag::can(f))}; };
+    const auto parts = [&] {
+        board::Parts all;
+        for (const auto& g : GROUPS) {
+            board::Part part{board::Part::COLUMN, g.name};
+            for (int i = 0; i < filters::total(); ++i) if (filters::filter(i).group == g.group) part.items.push_back(item(i));
+            if (g.group == 0) for (int i : {LUT, PRESET}) part.items.push_back(item(i));
+            all.push_back(part);
         }
-        AppendMenuW(m, MF_POPUP, UINT_PTR(part), GROUPS[g]);
-    }
-    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    HMENU layer = CreatePopupMenu();
-    AppendMenuW(layer, MF_STRING | (ready ? 0 : MF_GRAYED), UINT_PTR(LIVE + filters::find("plugin.outline")), L"描边（描下面那一层或那一组） ...");
-    AppendMenuW(layer, MF_SEPARATOR, 0, nullptr);
-    for (int i = 0; i < filters::total(); ++i) if (filters::filter(i).color && tag::can(filters::filter(i))) AppendMenuW(layer, MF_STRING | (ready ? 0 : MF_GRAYED), UINT_PTR(LIVE + i), filters::filter(i).menu);
-    AppendMenuW(layer, MF_SEPARATOR, 0, nullptr);
-    const bool mine = ready && live::is_live();
-    AppendMenuW(layer, MF_STRING | (mine ? 0 : MF_GRAYED), EDIT, L"修改选中的这一层 ...");
-    AppendMenuW(layer, MF_STRING | (mine ? 0 : MF_GRAYED), RECOLOR, L"这一层改用现在的前景色和背景色");
-    AppendMenuW(m, MF_POPUP, UINT_PTR(layer), L"可再编辑的图层");
-    for (int i = 0; i < filters::total(); ++i) if (filters::filter(i).group == 4) AppendMenuW(m, MF_STRING | (ready ? 0 : MF_GRAYED), UINT_PTR(i + 1), filters::filter(i).menu);
-    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(m, MF_STRING, WALL, L"滤镜一览（看着效果选）");
-    AppendMenuW(m, MF_STRING | (ready ? 0 : MF_GRAYED), STAMP, L"盖印可见图层");
-    AppendMenuW(m, MF_STRING | (ready ? 0 : MF_GRAYED), FRAME, L"拖动改画布大小 ...");
-    RECT r;
-    GetWindowRect(from, &r);
-    SetForegroundWindow(from);
-    const int c = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTALIGN, r.right, r.bottom, 0, from, nullptr);
-    DestroyMenu(m);
-    SetForegroundWindow(main_window);
+        board::Part low;
+        low.items.push_back({LAYER, icon::LAYER_EDIT, L"可改图层", layer, ready, L"", {}, L"做成一层，以后随时能改"});
+        if (mine) { low.items.push_back({EDIT, icon::LAYER_PEN, L"修改", false, true}); low.items.push_back({RECOLOR, icon::RECOLOR, L"换色", false, true, L"", {}, L"换成现在的前景色和背景色"}); }
+        for (int i = 0; i < filters::total(); ++i) if (filters::filter(i).group == OWN_TOOLS) low.items.push_back(item(i));
+        low.items.push_back({WALL, icon::WALL, L"一览", extras::wall().is_open()});
+        low.items.push_back({STAMP, icon::STAMP, L"盖印", false, ready});
+        low.items.push_back({FRAME, icon::CANVAS_SIZE, L"画布大小", false, ready});
+        all.push_back(low);
+        return all;
+    };
+    const int c = choose(from, parts(), [&](int id, board::Parts* p) {
+        if (id != LAYER) return false;
+        layer = !layer;
+        *p = parts();
+        return true;
+    });
     if (c == STAMP) bridge::post([] { stamp(); });
     else if (c == FRAME) bridge::post([] { frame::start(); });
     else if (c == WALL) extras::wall().toggle();
-    else if (c == LUT) library::open_lut(main_window);
     else if (c == EDIT) bridge::post([] { live::edit(); });
     else if (c == RECOLOR) bridge::post(recolor);
-    else if (c >= LIVE && c < GRADIENTS) bridge::post([c] { add_live(c - LIVE); });
-    else if (c >= GRADIENTS) library::gradient_chosen(main_window, c - GRADIENTS);
+    else if (c == LUT + 1) library::open_lut(main_window);
+    else if (c == PRESET + 1) { if (const int g = choose(from, library::gradients(GRADIENTS))) library::gradient_chosen(main_window, g - GRADIENTS); }
+    else if (c && layer) bridge::post([c] { add_live(c - 1); });
     else if (c) bridge::post([c] { filter_host::open(c - 1); });     // SAI2 itself says why when a layer is locked
 }
 
-void more_menu(HWND from) {
-    HMENU m = CreatePopupMenu();
-    AppendMenuW(m, MF_STRING | (actions_ui::open() ? MF_CHECKED : 0) | (actions::ready() ? 0 : MF_GRAYED), 1, L"动作（录下操作，一键重做）");
-    AppendMenuW(m, MF_STRING | (timelapse_ui::open() ? MF_CHECKED : 0), 2, tool_settings.reel_on ? L"缩时录像（正在录）" : L"缩时录像");
-    AppendMenuW(m, MF_STRING | (brushes_ui::open() ? MF_CHECKED : 0), 3, L"笔刷管理（改名、分组、导入导出）");
-    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    win::Window* const windows[] = {&extras::refs(), &extras::palette(), &extras::flipbook(), &extras::slice(), &extras::mock(), &extras::cards(), &extras::sculpt()};
-    static const wchar_t* const NAMES[] = {L"参考图", L"色卡（从图里取一套颜色）", L"动画和洋葱皮", L"切图导出", L"周边打样", L"展示图模板（胶片、唱片、车票）", L"3D（捏个大形，放进画布）"};
-    for (int i = 0; i < 7; ++i) AppendMenuW(m, MF_STRING | (windows[i]->is_open() ? MF_CHECKED : 0), UINT_PTR(10 + i), NAMES[i]);
-    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    HMENU pen = CreatePopupMenu();
-    AppendMenuW(pen, MF_STRING | (tool_settings.pen_sound ? 0 : MF_CHECKED), 20, L"关");
-    static const wchar_t* const PENS[] = {L"铅笔", L"蘸水笔", L"马克笔", L"毛笔"};
-    for (int i = 0; i < 4; ++i) AppendMenuW(pen, MF_STRING | (tool_settings.pen_sound && tool_settings.pen_kind == i ? MF_CHECKED : 0), UINT_PTR(21 + i), PENS[i]);
-    AppendMenuW(pen, MF_SEPARATOR, 0, nullptr);
-    const int loud[] = {15, 40, 80};
-    static const wchar_t* const LOUD[] = {L"小声", L"中等", L"大声"};
-    for (int i = 0; i < 3; ++i) AppendMenuW(pen, MF_STRING | (tool_settings.pen_volume == loud[i] ? MF_CHECKED : 0), UINT_PTR(30 + i), LOUD[i]);
-    AppendMenuW(m, MF_POPUP, UINT_PTR(pen), L"画画的声音");
-    RECT r;
-    GetWindowRect(from, &r);
-    SetForegroundWindow(from);
-    const int c = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTALIGN, r.right, r.bottom, 0, from, nullptr);
-    DestroyMenu(m);
-    SetForegroundWindow(main_window);
-    if (c == 1) actions_ui::toggle();
-    if (c == 2) timelapse_ui::toggle();
-    if (c == 3) brushes_ui::toggle();
-    if (c >= 10 && c < 17) windows[c - 10]->toggle();
-    if (c >= 20 && c < 33) {
-        if (c == 20) tool_settings.pen_sound = false; else if (c < 30) { tool_settings.pen_sound = true; tool_settings.pen_kind = c - 21; } else tool_settings.pen_volume = loud[c - 30];
-        store::save_tools(tool_settings);
-        sound::set(tool_settings.pen_sound, tool_settings.pen_kind, tool_settings.pen_volume);
-    }
+void paint_board(HWND from) {
+    enum { REFS = 1, BRUSHES, ACTIONS, CLAY, HABIT = 10, PEN = 30, VOLUME = 40 };
+    static const struct { icon::Id icon; const wchar_t *name, *help; bool ToolSettings::*on; } HABITS[] = {
+        {icon::MAGNET, L"吸附移动", L"移动图层时吸住画布中线和边，按 Alt 不吸", &ToolSettings::snap_move},
+        {icon::TURN, L"定角旋转", L"转画布时按 Shift，每 22.5° 停一下", &ToolSettings::snap_turn},
+        {icon::SOLO, L"长按单看", L"在图层上按住，只看这一层", &ToolSettings::solo},
+        {icon::FRAME_TURN, L"只转选框", L"自由变换时按 ~ 拖动", &ToolSettings::turn_frame},
+        {icon::UNLOCKED, L"避开锁定", L"取色时不取锁定的图层", &ToolSettings::pick_unlocked},
+        {icon::ERASER, L"锁定可擦", L"锁定透明度时，橡皮也能擦", &ToolSettings::erase_locked},
+        {icon::TIP, L"笔尖光标", L"鼠标处显示笔刷形状", &ToolSettings::tip_cursor},
+        {icon::THUMB, L"图层大图", L"鼠标停在图层上时显示", &ToolSettings::big_thumb}};
+    static const struct { icon::Id icon; const wchar_t* name; } PENS[] = {{icon::PENCIL, L"铅笔"}, {icon::NIB, L"蘸水笔"}, {icon::MARKER, L"马克笔"}, {icon::BRUSHES, L"毛笔"}};
+    static const struct { icon::Id icon; const wchar_t* name; int loud; } VOLUMES[] = {{icon::SOUND_LOW, L"小声", 15}, {icon::SOUND_MID, L"中等", 40}, {icon::SOUND, L"大声", 80}};
+    const auto parts = [&] {
+        board::Part windows, habits{board::Part::TILES, L"习惯"}, pens{board::Part::TILES, L"落笔声"}, volumes;
+        windows.items = {{REFS, icon::IMAGE, L"参考图", extras::refs().is_open()}, {BRUSHES, icon::BRUSHES, L"笔刷", brushes_ui::open()}, {ACTIONS, icon::REPEAT, L"动作", actions_ui::open(), actions::ready()}, {CLAY, icon::BOX, L"3D", extras::sculpt().is_open()}};
+        int n = 0;
+        for (const auto& h : HABITS) habits.items.push_back({HABIT + n++, h.icon, h.name, tool_settings.*h.on, true, L"", {}, h.help});
+        n = 0;
+        for (const auto& p : PENS) { pens.items.push_back({PEN + n, p.icon, p.name, tool_settings.pen_sound && tool_settings.pen_kind == n}); ++n; }
+        n = 0;
+        for (const auto& v : VOLUMES) volumes.items.push_back({VOLUME + n++, v.icon, v.name, tool_settings.pen_sound && tool_settings.pen_volume == v.loud, tool_settings.pen_sound});
+        return board::Parts{windows, habits, pens, volumes};
+    };
+    const int c = choose(from, parts(), [&](int id, board::Parts* p) {
+        if (id < HABIT) return false;
+        if (id < PEN) { bool& on = tool_settings.*HABITS[id - HABIT].on; on = !on; tools_changed(); }
+        else {
+            const int pen = id - PEN;
+            if (id >= VOLUME) tool_settings.pen_volume = VOLUMES[id - VOLUME].loud;
+            else if (tool_settings.pen_sound && tool_settings.pen_kind == pen) tool_settings.pen_sound = false;
+            else { tool_settings.pen_sound = true; tool_settings.pen_kind = pen; }
+            store::save_tools(tool_settings);
+            sound::set(tool_settings.pen_sound, tool_settings.pen_kind, tool_settings.pen_volume);
+        }
+        *p = parts();
+        return true;
+    });
+    if (c == REFS) extras::refs().toggle();
+    if (c == BRUSHES) brushes_ui::toggle();
+    if (c == ACTIONS) actions_ui::toggle();
+    if (c == CLAY) extras::sculpt().toggle();
+}
+
+void output_board(HWND from) {
+    enum { REEL = 1, DIARY, WINDOWS = 10 };
+    static const struct { win::Window& (*window)(); icon::Id icon; const wchar_t* name; } LIST[] = {{extras::flipbook, icon::FILM, L"动画"}, {extras::slice, icon::SLICE, L"切图"}, {extras::cards, icon::TICKET, L"展示图"}, {extras::mock, icon::CUP, L"打样"}};
+    board::Part all;
+    int n = 0;
+    all.items.push_back({REEL, tool_settings.reel_on ? icon::RECORD : icon::VIDEO, L"缩时", timelapse_ui::open()});
+    for (const auto& w : LIST) all.items.push_back({WINDOWS + n++, w.icon, w.name, w.window().is_open()});
+    all.items.push_back({DIARY, icon::STATS, L"绘画记录"});
+    const int c = choose(from, {all});
+    if (c == REEL) timelapse_ui::toggle();
+    if (c == DIARY) stats::toggle();
+    if (c >= WINDOWS) LIST[c - WINDOWS].window().toggle();
 }
 
 // The way in: small buttons on the empty part of SAI2's menu row.
@@ -237,14 +279,17 @@ void place_button() {
     ClientToScreen(main_window, &origin);
     RECT c;
     GetClientRect(main_window, &c);
-    int right = origin.x + c.right - MulDiv(72, dpi, 96);
+    int right = origin.x + c.right - MulDiv(72, dpi, 96), count = 0;
+    constexpr int OWN_MENUS = 560, WIDE = 52, NARROW = 26, GAP = 4;
+    for (int i = 0; i < BUTTONS; ++i) count += offered(i);
+    named = c.right - MulDiv(72 + OWN_MENUS + count * (WIDE + GAP), dpi, 96) >= 0;
     for (int i = 0; i < BUTTONS; ++i) {
         Button& b = buttons[i];
         if (!b.h) continue;
         if (!offered(i)) { ShowWindow(b.h, SW_HIDE); continue; }
-        const int w = MulDiv(b.width, dpi, 96);
+        const int w = MulDiv(named ? WIDE : NARROW, dpi, 96);
         SetWindowPos(b.h, nullptr, right - w, origin.y - h - 1, w, h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        right -= w + MulDiv(4, dpi, 96);
+        right -= w + MulDiv(GAP, dpi, 96);
     }
 }
 
@@ -258,10 +303,12 @@ LRESULT CALLBACK button_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
     case WM_LBUTTONUP:
+        tip::off();
         if (me == PICKER) tools::toggle_picker();
-        else if (me == GRAY) gray_menu(h);
-        else if (me == FILTER) filter_menu(h);
-        else if (me == MORE) more_menu(h);
+        else if (me == COLORS) color_board(h);
+        else if (me == FILTER) filter_board(h);
+        else if (me == PAINT) paint_board(h);
+        else if (me == OUTPUT) output_board(h);
         else open_panel();
         redraw_buttons();
         return 0;
@@ -271,9 +318,13 @@ LRESULT CALLBACK button_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             TRACKMOUSEEVENT t{sizeof t, TME_LEAVE, h, 0};
             TrackMouseEvent(&t);
             InvalidateRect(h, nullptr, TRUE);
+            RECT r;
+            GetClientRect(h, &r);
+            if (me == THEME && paused) tip::at(h, r, L"配色已停，点开再确定一次就恢复");
+            else if (!named) tip::at(h, r, buttons[me].text);
         }
         return 0;
-    case WM_MOUSELEAVE: if (hovered == h) hovered = nullptr; InvalidateRect(h, nullptr, TRUE); return 0;
+    case WM_MOUSELEAVE: tip::off(); if (hovered == h) hovered = nullptr; InvalidateRect(h, nullptr, TRUE); return 0;
     case WM_ERASEBKGND: return 1;
     case WM_ENDSESSION: if (w) { store::mark_stopped(); stats::stop(true); } return 0;
     case WM_PAINT: {
@@ -281,25 +332,20 @@ LRESULT CALLBACK button_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         HDC dc = BeginPaint(h, &ps);
         RECT r;
         GetClientRect(h, &r);
-        auto color = [&](int role) { const uint32_t c = look(role); return RGB(c >> 16 & 255, c >> 8 & 255, c & 255); };
-        HBRUSH back = CreateSolidBrush(color(pressed(me) ? theme::SELECTED : hovered == h ? theme::HOVER : theme::PANEL)), edge = CreateSolidBrush(color(theme::BORDER));
-        FillRect(dc, &r, back);
-        FrameRect(dc, &r, edge);
-        DeleteObject(back);
-        DeleteObject(edge);
-        HFONT f = CreateFontW(-(r.bottom * 12 / 19), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Microsoft YaHei UI");
-        HGDIOBJ old = SelectObject(dc, f);
-        SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, color(theme::TEXT));
-        DrawTextW(dc, me == THEME && paused ? L"配色已停" : buttons[me].text, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-        SelectObject(dc, old);
-        DeleteObject(f);
-        if (me == MORE && tool_settings.reel_on) {      // a red dot while a time-lapse is recorded
-            HGDIOBJ b0 = SelectObject(dc, CreateSolidBrush(RGB(224, 60, 60))), p0 = SelectObject(dc, GetStockObject(NULL_PEN));
-            const int d = int(r.bottom) / 3;
-            Ellipse(dc, r.right - d - 2, 2, r.right - 1, d + 3);
-            DeleteObject(SelectObject(dc, b0));
-            SelectObject(dc, p0);
+        tools::Buffer b;
+        if (b.size(r.right, r.bottom)) {
+            namespace G = Gdiplus;
+            G::Graphics g(b.dc);
+            g.SetTextRenderingHint(G::TextRenderingHintClearTypeGridFit);
+            g.Clear(tools::argb(tools::host.look(theme::PANEL)));
+            const int high = r.bottom, size = high * 14 / 19;
+            tools::rounded(g, r, high * 5 / 19, tools::host.look(pressed(me) ? theme::SELECTED : hovered == h ? theme::HOVER : theme::PANEL), tools::host.look(theme::BORDER));
+            const int left = named ? high * 5 / 19 : (r.right - size) / 2;
+            icon::draw(g, me == THEME && paused ? icon::ALERT : buttons[me].icon, {left, 0, left + size, high}, size, tools::host.look(theme::TEXT));
+            if (named) tools::text(g, buttons[me].text, {left + size, 0, r.right, high}, high * 12.0 / 19, tools::host.look(theme::TEXT));
+            if (me == OUTPUT && tool_settings.reel_on) { const int d = high / 3; G::SolidBrush red(G::Color(224, 60, 60)); g.SetSmoothingMode(G::SmoothingModeAntiAlias); g.FillEllipse(&red, int(r.right) - d - 2, 1, d, d); }
+            g.Flush(G::FlushIntentionSync);
+            BitBlt(dc, 0, 0, b.w, b.h, b.dc, 0, 0, SRCCOPY);
         }
         EndPaint(h, &ps);
         return 0;
@@ -310,7 +356,7 @@ LRESULT CALLBACK button_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
 
 #ifdef PLUGIN_DEV
 LRESULT CALLBACK dev_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
-    if (m == WM_APP + 77) { w ? more_menu(h) : filter_menu(h); return 0; }
+    if (m == WM_APP + 77) { void (*const show[])(HWND) = {filter_board, paint_board, color_board, output_board}; show[w](main_window); return 0; }
     if (m == WM_CLOSE) return 0;                  // only number 9 unloads: closing this window alone would leave the plugin running
     if (m != WM_COPYDATA) return DefWindowProcW(h, m, w, l);
     const auto* c = reinterpret_cast<const COPYDATASTRUCT*>(l);
@@ -344,7 +390,7 @@ LRESULT CALLBACK dev_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (what == 48) { brushes_ui::toggle(); return 1; }
         if (what >= 41000 && what < 41008) { win::Window* const w[] = {&extras::refs(), &extras::palette(), &extras::wall(), &extras::slice(), &extras::mock(), &extras::flipbook(), &extras::cards(), &extras::sculpt()}; w[what - 41000]->toggle(); return 1; }
         if (what >= 41020 && what < 41030) { sound::set(what > 41020, what - 41021, 25); return 1; }
-        if (what == 41030 || what == 41031) { PostMessageW(h, WM_APP + 77, WPARAM(what - 41030), 0); return 1; }
+        if (what >= 41030 && what < 41034) { PostMessageW(h, WM_APP + 77, WPARAM(what - 41030), 0); return 1; }
         if (what == 49) { timelapse_ui::toggle(); return 1; }       // windows belong to this thread
         bool ok = false;
         return bridge::run([&] { if (what == 0) ok = stamp(); if (what == 1) ok = frame::start(); if (what == 3) ok = cursor::show(POINT{700, 400}); if (what == 4) cursor::enable(false); if (what >= 20 && what < 28) { tool_settings.snap_turn = (what - 20) & 1; tool_settings.pick_unlocked = (what - 20) & 2; tool_settings.erase_locked = (what - 20) & 4; } if (what >= 1000 && what < 2000) ok = thumb::test(what - 1000); if (what == 40000) solo::test(-1); if (what > 40000 && what < 41000) ok = solo::test(what - 40000); if (what >= 41010 && what < 41012) tool_settings.snap_move = what - 41010; if (what == 51) actions::undo_last(); if (what == 52) actions::halt(); if (what >= 59 && what < 80) actions::record(what - 60); if (what >= 80 && what < 100) actions::play(what - 80); if (what == 40) ok = live::edit(); if (what == 41) recolor(); if (what >= 2000 && what < 40000) ok = add_live(what - 2000); }) && ok;
@@ -427,6 +473,8 @@ DWORD WINAPI worker(void*) {
     sound::stop();
     bridge::run(timelapse::stop);
     form::close();
+    tip::close();
+    board::close();
     bridge::run(actions::stop);
     solo::stop();
     deep::stop();

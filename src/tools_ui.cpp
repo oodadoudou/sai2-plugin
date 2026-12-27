@@ -91,11 +91,25 @@ void text(G::Graphics& g, const std::wstring& s, const RECT& r, double size, uin
     g.DrawString(s.c_str(), -1, &f, G::RectF(G::REAL(r.left), G::REAL(r.top), G::REAL(r.right - r.left), G::REAL(r.bottom - r.top)), &way, &b);
 }
 
+void rounded(G::Graphics& g, const RECT& r, int radius, uint32_t fill, uint32_t edge) {
+    const G::SmoothingMode before = g.GetSmoothingMode();
+    g.SetSmoothingMode(G::SmoothingModeAntiAlias);
+    const int d = 2 * radius, right = r.right - 1, bottom = r.bottom - 1;
+    G::GraphicsPath path;
+    path.AddArc(int(r.left), int(r.top), d, d, 180, 90);
+    path.AddArc(right - d, int(r.top), d, d, 270, 90);
+    path.AddArc(right - d, bottom - d, d, d, 0, 90);
+    path.AddArc(int(r.left), bottom - d, d, d, 90, 90);
+    path.CloseFigure();
+    G::SolidBrush inside(argb(fill));
+    G::Pen line(argb(edge));
+    g.FillPath(&inside, &path);
+    g.DrawPath(&line, &path);
+    g.SetSmoothingMode(before);
+}
+
 void tab(G::Graphics& g, const wchar_t* s, const RECT& r, double size, bool on) {
-    G::SolidBrush b(argb(host.look(on ? theme::SELECTED : theme::PANEL)));
-    G::Pen p(argb(host.look(theme::BORDER)));
-    g.FillRectangle(&b, INT(r.left), INT(r.top), INT(r.right - r.left), INT(r.bottom - r.top));
-    g.DrawRectangle(&p, INT(r.left), INT(r.top), INT(r.right - r.left - 1), INT(r.bottom - r.top - 1));
+    rounded(g, r, max(3, int(size * 6 / 13)), host.look(on ? theme::SELECTED : theme::PANEL), host.look(theme::BORDER));
     text(g, s, r, size, host.look(theme::TEXT));
 }
 

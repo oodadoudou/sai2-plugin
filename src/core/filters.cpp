@@ -200,17 +200,17 @@ void curve_table(const int* c, float* out, int n) {
 }
 
 const Filter LIST[] = {
-    {L"保明度调色 ...", L"保明度调色", "plugin.tone", 3, {{L"色相 :", -180, 0, 180}, {L"鲜艳度 :", -100, 0, 100}, {L"明度 :", -100, 0, 100}}, tone_prepare, tone},
-    {L"色阶 ...", L"色阶", "plugin.levels", 3, {{L"暗部 :", 0, 0, 254}, {L"中间调 :", -100, 0, 100}, {L"亮部 :", 1, 255, 255}}, levels_prepare, levels},
-    {L"曲线 ...", L"曲线", "plugin.curves", 0, {}, curves_prepare, curves_color, nullptr, 0, Filter::CURVE},
-    {L"色彩平衡 ...", L"色彩平衡", "plugin.balance", 3, {{L"青 - 红 :", -100, 0, 100}, {L"洋红 - 绿 :", -100, 0, 100}, {L"黄 - 蓝 :", -100, 0, 100}}, balance_prepare, balance},
-    {L"自然饱和度 ...", L"自然饱和度", "plugin.vibrance", 1, {{L"自然饱和度 :", -100, 0, 100}}, vibrance_prepare, vibrance},
-    {L"渐变映射（前景色到背景色） ...", L"渐变映射：暗处用前景色，亮处用背景色", "plugin.gradient", 2, {{L"强度 :", 0, 100, 100}, {L"偏向 :", -100, 0, 100}}, gradient_prepare, gradient},
-    {L"色调分离 ...", L"色调分离", "plugin.steps", 1, {{L"层数 :", 2, 6, 32}}, steps_prepare, steps},
-    {L"二值化 ...", L"二值化", "plugin.threshold", 1, {{L"分界 :", 0, 128, 255}}, threshold_prepare, threshold},
-    {L"反相 ...", L"反相", "plugin.invert", 1, {{L"强度 :", 0, 100, 100}}, invert_prepare, invert},
-    {L"颜色查找（.cube 文件） ...", L"颜色查找", "plugin.lut", 1, {{L"强度 :", 0, 100, 100}}, look_up_prepare, look_up, nullptr, 6},
-    {L"渐变映射预设", L"渐变映射预设", "plugin.preset", 3, {{L"强度 :", 0, 100, 100}, {L"偏向 :", -100, 0, 100}, {L"颠倒 :", 0, 0, 1}}, preset_prepare, preset, nullptr, 6},
+    {L"保明度调色", L"保明度调色", "plugin.tone", 3, {{L"色相 :", -180, 0, 180}, {L"鲜艳度 :", -100, 0, 100}, {L"明度 :", -100, 0, 100}}, tone_prepare, tone},
+    {L"色阶", L"色阶", "plugin.levels", 3, {{L"暗部 :", 0, 0, 254}, {L"中间调 :", -100, 0, 100}, {L"亮部 :", 1, 255, 255}}, levels_prepare, levels},
+    {L"曲线", L"曲线", "plugin.curves", 0, {}, curves_prepare, curves_color, nullptr, 0, Filter::CURVE},
+    {L"色彩平衡", L"色彩平衡", "plugin.balance", 3, {{L"青 - 红 :", -100, 0, 100}, {L"洋红 - 绿 :", -100, 0, 100}, {L"黄 - 蓝 :", -100, 0, 100}}, balance_prepare, balance},
+    {L"自然饱和度", L"自然饱和度", "plugin.vibrance", 1, {{L"自然饱和度 :", -100, 0, 100}}, vibrance_prepare, vibrance},
+    {L"渐变映射", L"渐变映射", "plugin.gradient", 2, {{L"强度 :", 0, 100, 100}, {L"偏向 :", -100, 0, 100}}, gradient_prepare, gradient},
+    {L"色调分离", L"色调分离", "plugin.steps", 1, {{L"层数 :", 2, 6, 32}}, steps_prepare, steps},
+    {L"二值化", L"二值化", "plugin.threshold", 1, {{L"分界 :", 0, 128, 255}}, threshold_prepare, threshold},
+    {L"反相", L"反相", "plugin.invert", 1, {{L"强度 :", 0, 100, 100}}, invert_prepare, invert},
+    {L"颜色查找", L"颜色查找", "plugin.lut", 1, {{L"强度 :", 0, 100, 100}}, look_up_prepare, look_up, nullptr, 6},
+    {L"渐变预设", L"渐变预设", "plugin.preset", 3, {{L"强度 :", 0, 100, 100}, {L"偏向 :", -100, 0, 100}, {L"颠倒 :", 0, 0, 1}}, preset_prepare, preset, nullptr, 6},
 };
 const int COUNT = sizeof LIST / sizeof *LIST;
 

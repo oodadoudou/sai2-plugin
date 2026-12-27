@@ -1,4 +1,5 @@
 #include <memory>
+#include "board.h"
 #include "extras.h"
 #include "form.h"
 #include "store.h"
@@ -136,28 +137,14 @@ private:
     void take(POINT p) { uint32_t c; if (color_at(p, &c)) { host.set_color(c); said = L"前景色换成 " + theme::to_hex(c); } }
     void menu(POINT p) {
         const int i = item_at(p);
-        HMENU m = CreatePopupMenu();
+        board::Part one{board::Part::LIST}, all{board::Part::LIST};
         if (i >= 0) {
             chosen = i;
-            AppendMenuW(m, MF_STRING, 1, L"取这里的颜色\tAlt+左键");
-            AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-            AppendMenuW(m, MF_STRING | (items[size_t(i)].flip ? MF_CHECKED : 0), 2, L"左右翻转");
-            AppendMenuW(m, MF_STRING, 3, L"转 90 度");
-            AppendMenuW(m, MF_STRING | (items[size_t(i)].gray ? MF_CHECKED : 0), 4, L"看成灰度");
-            AppendMenuW(m, MF_STRING, 5, L"放到最上面");
-            AppendMenuW(m, MF_STRING, 6, L"只看这一张");
-            AppendMenuW(m, MF_STRING, 7, L"拿走这张\tDelete");
-            AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+            const Item& t = items[size_t(i)];
+            one.items = {{1, icon::PICKER, L"取色", false, true, L"Alt+左键"}, {2, icon::FLIP, L"左右翻转", t.flip}, {3, icon::ROTATE, L"转 90°"}, {4, icon::CONTRAST, L"灰度", t.gray}, {5, icon::TOP, L"放最上面"}, {6, icon::VIEW_ONE, L"只看这张"}, {7, icon::TRASH, L"拿走", false, true, L"Delete"}};
         }
-        AppendMenuW(m, MF_STRING, 10, L"添加图片 ...");
-        AppendMenuW(m, MF_STRING, 11, L"粘贴\tCtrl+V");
-        AppendMenuW(m, MF_STRING | (items.empty() ? MF_GRAYED : 0), 12, L"看全部");
-        AppendMenuW(m, MF_STRING | (items.empty() ? MF_GRAYED : 0), 13, L"全部拿走 ...");
-        POINT s = p;
-        ClientToScreen(self, &s);
-        SetForegroundWindow(self);
-        const int c = TrackPopupMenu(m, TPM_RETURNCMD, s.x, s.y, 0, self, nullptr);
-        DestroyMenu(m);
+        all.items = {{10, icon::PLUS, L"添加图片"}, {11, icon::PASTE, L"粘贴", false, true, L"Ctrl+V"}, {12, icon::FIT, L"看全部", false, !items.empty()}, {13, icon::TRASH, L"全部拿走", false, !items.empty()}};
+        const int c = board::pick_at(self, p, {one, all});
         said.clear();
         switch (c) {
         case 1: take(p); break;
@@ -248,14 +235,14 @@ private:
         if (items.empty()) {
             const LONG mid = area.bottom / 2;
             const uint32_t on = theme::contrast(host.look(theme::CANVAS), 0x202020) > 4 ? 0x202020 : 0xf0f0f0;
-            text(g, L"把图片拖进来，或者按 Ctrl+V 粘贴。", {0, mid - px(24), b.w, mid}, px(13), on);
-            text(g, L"滚轮缩放，Ctrl+滚轮只缩放一张，Alt+左键取色。", {0, mid, b.w, mid + px(24)}, px(12), on);
+            text(g, L"把图片拖进来", {0, mid - px(12), b.w, mid + px(12)}, px(13), on);
         }
         int x = px(8);
         const int y = b.h - px(31);
-        x = row(g, x, y, L"添加", [this] { open_files(); });
-        x = row(g, x, y, L"粘贴", [this] { paste_one(); });
-        x = row(g, x, y, L"看全部", [this] { all_in(); }, false, !items.empty());
+        x = row(g, x, y, icon::PLUS, L"添加图片", [this] { open_files(); });
+        x = row(g, x, y, icon::PASTE, L"粘贴", [this] { paste_one(); });
+        x = row(g, x, y, icon::FIT, L"看全部", [this] { all_in(); }, false, !items.empty());
+        x = help(g, x, y, L"滚轮缩放，Ctrl+滚轮只缩放一张\nAlt+左键取色，空格拖动平移");
         text(g, said, {x + px(4), y, b.w - px(6), y + px(26)}, px(12), soft(), 0);
     }
 };

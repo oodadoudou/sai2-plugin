@@ -194,7 +194,7 @@ void card(int kind, G::Graphics& g, win::Picture& pic, const Words& t, double w,
 
 class Cards : public win::Window {
 public:
-    Cards() : Window(L"Sai2PluginCards", L"展示图模板", ToolSettings::CARDS, 660, 600, 520, 380) {}
+    Cards() : Window(L"Sai2PluginCards", L"展示图", ToolSettings::CARDS, 660, 600, 520, 380) {}
 private:
     win::Picture p;
     int kind = FILM;
@@ -253,11 +253,11 @@ private:
             g.FillRectangle(&holes, left, top, pw, ph);
             g.DrawImage(&to, left, top, pw, ph);
         }
-        text(g, said.empty() ? L"格子是透明的地方。画会按框的比例裁切。" : said, {m, b.h - px(66), b.w - m, b.h - px(44)}, px(12), soft(), 0);
+        text(g, said, {m, b.h - px(66), b.w - m, b.h - px(44)}, px(12), soft(), 0);
         x = m; y = b.h - px(38);
-        x = row(g, x, y, L"重新读画布", [this] { fetch(); });
-        x = row(g, x, y, L"改文字 ...", [this] { words(); });
-        x = row(g, x, y, L"保存图片 ...", [this] { save(); }, false, !p.px.empty());
+        x = row(g, x, y, icon::REFRESH, L"重新读画布", [this] { fetch(); });
+        x = row(g, x, y, icon::TEXT, L"改文字", [this] { words(); });
+        x = row(g, x, y, icon::EXPORT, L"保存图片", [this] { save(); }, false, !p.px.empty());
     }
 };
 }  // namespace

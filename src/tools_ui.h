@@ -35,6 +35,7 @@ void dress(HWND h);             // title bar in SAI2's colours
 void remember(HWND h, RECT* where);
 void back_to_sai();             // keyboard focus returns to the drawing
 void text(Gdiplus::Graphics& g, const std::wstring& s, const RECT& r, double size, uint32_t color, int align = 1);   // 0 left 1 centre 2 right
+void rounded(Gdiplus::Graphics& g, const RECT& r, int radius, uint32_t fill, uint32_t edge);
 void tab(Gdiplus::Graphics& g, const wchar_t* s, const RECT& r, double size, bool on);
 void gray_look();
 void gray_close();

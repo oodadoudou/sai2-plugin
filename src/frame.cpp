@@ -79,7 +79,7 @@ void draw() {
         const RECT top = {r.right / 2 - dpi(300), dpi(14), r.right / 2 + dpi(300), dpi(66)};
         g.FillRectangle(&plate, INT(top.left), INT(top.top), INT(top.right - top.left), INT(top.bottom - top.top));
         tools::text(g, s, {top.left, top.top + dpi(4), top.right, top.top + dpi(28)}, dpi(15), 0xffffff);
-        tools::text(g, L"拖边、角或框里面。Shift 锁比例，Alt 从中心。回车确定，Esc 取消，滚轮缩放。", {top.left, top.top + dpi(28), top.right, top.bottom - dpi(3)}, dpi(12), 0xd0d0d0);
+        tools::text(g, L"Enter 确定　Esc 取消　Shift 锁比例　Alt 从中心", {top.left, top.top + dpi(28), top.right, top.bottom - dpi(3)}, dpi(12), 0xd0d0d0);
         const wchar_t* const NAMES[] = {L"确定", L"取消", L"还原"};
         for (int i = 0; i < BUTTONS; ++i) tools::tab(g, NAMES[i], button(i), dpi(14), i == OK);
     }

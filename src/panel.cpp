@@ -1,5 +1,6 @@
 // The window where colours are chosen. It keeps fixed neutral colours of its own, so it stays
 // readable whatever the user picks for SAI2.
+#include "board.h"
 #include "panel.h"
 #include <commdlg.h>
 #include <math.h>
@@ -202,7 +203,6 @@ void paint(HDC dc) {
     g.SetSmoothingMode(G::SmoothingModeNone);
     draw_sample(g);
     g.SetSmoothingMode(G::SmoothingModeAntiAlias);
-    label(g, L"点示意图或下面的名字，选要改的地方", 16, 362, 12, SOFT);
     for (int r = 0; r < ROLE_COUNT; ++r) {
         const RECT c = role_rect(r);
         const G::Rect box(c.left, c.top, c.right - c.left, c.bottom - c.top);
@@ -214,7 +214,7 @@ void paint(HDC dc) {
         g.DrawRectangle(&p, sw);
         label(g, role(r).label, (c.left + 0.0) * 96 / dpi + 25, (c.top + 0.0) * 96 / dpi + 4, 12, INK, cur().set[r]);
     }
-    label(g, std::wstring(L"正在改：") + role(picked).label, 480, 62, 15, INK, true);
+    label(g, std::wstring() + role(picked).label, 480, 62, 15, INK, true);
     label(g, readability(), 480, 86, 12, 0xb42318);
     draw_wheel(g);
     // new over old
@@ -224,12 +224,12 @@ void paint(HDC dc) {
     g.FillRectangle(&a, px(480), px(392), px(60), px(28));
     g.FillRectangle(&b, px(480), px(420), px(60), px(28));
     g.DrawRectangle(&p, px(480), px(392), px(60), px(56));
-    label(g, L"上：新颜色", 546, 397, 12, SOFT);
-    label(g, L"下：原来的", 546, 425, 12, SOFT);
+    label(g, L"新", 546, 397, 12, SOFT);
+    label(g, L"旧", 546, 425, 12, SOFT);
     label(g, L"色值", 640, 397, 12, INK);
     G::Pen line(argb(LINE));
     g.DrawLine(&line, px(480), px(466), px(844), px(466));
-    label(g, L"界面字体", 480, 482, 12, INK);
+    label(g, L"字体", 480, 482, 12, INK);
     g.DrawLine(&line, px(16), px(600), px(844), px(600));
 }
 
@@ -256,7 +256,7 @@ void fill_choices() {
         if (choices[i] == cur()) at = int(i);
     }
     if (at < 0) {   // edited: shown as itself, not as the preset it came from
-        SendMessageW(c, CB_ADDSTRING, 0, LPARAM((cur().name + L"（已修改，未保存）").c_str()));
+        SendMessageW(c, CB_ADDSTRING, 0, LPARAM((cur().name + L" *").c_str()));
         at = int(choices.size());
     }
     SendMessageW(c, CB_SETCURSEL, at, 0);
@@ -361,7 +361,7 @@ bool ask_name(const wchar_t* title, std::wstring* name) {
     return prompt_ok;
 }
 
-int say(const std::wstring& text, UINT flags) { return MessageBoxW(self, text.c_str(), L"SAI2 主题配色", flags); }
+int say(const std::wstring& text, UINT flags) { return MessageBoxW(self, text.c_str(), L"配色", flags); }
 bool is_builtin(const std::wstring& name) {
     for (auto& t : builtin()) if (t.name == name) return true;
     return false;
@@ -481,49 +481,29 @@ void command(int id, int code) {
         }
         break;
     case ID_MORE: {
-        HMENU m = CreatePopupMenu();
-        AppendMenuW(m, MF_STRING | (draft.theme_on ? MF_CHECKED : 0), 1, L"启用主题配色");
-        AppendMenuW(m, MF_STRING | (draft.font_on ? MF_CHECKED : 0), 2, L"启用更改字体");
-        if (host.tools) {
-            AppendMenuW(m, MF_STRING | (host.tools->picker_button ? MF_CHECKED : 0), 4, L"启用取色窗口");
-            AppendMenuW(m, MF_STRING | (host.tools->gray_button ? MF_CHECKED : 0), 5, L"启用灰度预览");
-            AppendMenuW(m, MF_STRING | (host.tools->filter_button ? MF_CHECKED : 0), 6, L"启用滤镜");
-            AppendMenuW(m, MF_STRING | (host.tools->more_button ? MF_CHECKED : 0), 14, L"启用工具菜单");
-            AppendMenuW(m, MF_STRING | (host.tools->diary_strip ? MF_CHECKED : 0), 7, L"底部显示绘画记录");
-            AppendMenuW(m, MF_STRING | (host.tools->tip_cursor ? MF_CHECKED : 0), 8, L"光标处显示笔刷形状");
-            AppendMenuW(m, MF_STRING | (host.tools->big_thumb ? MF_CHECKED : 0), 9, L"停在图层上时显示大图");
-            HMENU habits = CreatePopupMenu();
-            AppendMenuW(habits, MF_STRING | (host.tools->snap_turn ? MF_CHECKED : 0), 10, L"旋转画布时按 Shift，每 22.5° 停一下");
-            AppendMenuW(habits, MF_STRING | (host.tools->pick_unlocked ? MF_CHECKED : 0), 11, L"取色时跳过锁定的图层");
-            AppendMenuW(habits, MF_STRING | (host.tools->erase_locked ? MF_CHECKED : 0), 12, L"锁定透明度时，橡皮和透明色也能擦掉");
-            AppendMenuW(habits, MF_STRING | (host.tools->turn_frame ? MF_CHECKED : 0), 13, L"自由变换时按住 ~ 拖动，只转选框");
-            AppendMenuW(habits, MF_STRING | (host.tools->snap_move ? MF_CHECKED : 0), 15, L"移动图层时，靠近画布中线和边就吸住（按住 Alt 不吸）");
-            AppendMenuW(habits, MF_STRING | (host.tools->solo ? MF_CHECKED : 0), 16, L"在图层上按住不动，只看这一层");
-            AppendMenuW(m, MF_POPUP, UINT_PTR(habits), L"画画习惯");
-        }
-        AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(m, MF_STRING, 3, L"打开配色和日志所在的文件夹");
+        enum { THEME_ON = 1, FONT_ON, FOLDER, SHOW = 10 };
+        static const struct { icon::Id icon; const wchar_t* name; bool ToolSettings::*on; } SHOWN[] = {
+            {icon::PICKER, L"取色", &ToolSettings::picker_button}, {icon::COLORS, L"颜色", &ToolSettings::gray_button}, {icon::FILTERS, L"滤镜", &ToolSettings::filter_button},
+            {icon::PAINT, L"画画", &ToolSettings::more_button}, {icon::OUTPUT, L"成品", &ToolSettings::output_button}, {icon::STATS, L"底部记录", &ToolSettings::diary_strip}};
+        const auto parts = [&] {
+            board::Part own{board::Part::TILES, L"启用"}, row{board::Part::TILES, L"显示"}, folder{board::Part::LIST};
+            own.items = {{THEME_ON, icon::THEME, L"配色", draft.theme_on}, {FONT_ON, icon::TEXT, L"字体", draft.font_on}};
+            int n = 0;
+            if (host.tools) for (const auto& s : SHOWN) row.items.push_back({SHOW + n++, s.icon, s.name, host.tools->*s.on});
+            folder.items = {{FOLDER, icon::OPEN, L"配色文件夹"}};
+            return board::Parts{own, row, folder};
+        };
         RECT r;
         GetWindowRect(item(ID_MORE), &r);
-        const int c = TrackPopupMenu(m, TPM_RETURNCMD | TPM_BOTTOMALIGN, r.left, r.top, 0, self, nullptr);
-        DestroyMenu(m);
-        if (c == 1) { draft.theme_on = !draft.theme_on; changed(); }
-        if (c == 2) { draft.font_on = !draft.font_on; changed(); }
-        if (c == 4) host.tools->picker_button = !host.tools->picker_button;
-        if (c == 5) host.tools->gray_button = !host.tools->gray_button;
-        if (c == 6) host.tools->filter_button = !host.tools->filter_button;
-        if (c == 14) host.tools->more_button = !host.tools->more_button;
-        if (c == 7) host.tools->diary_strip = !host.tools->diary_strip;
-        if (c == 8) host.tools->tip_cursor = !host.tools->tip_cursor;
-        if (c == 9) host.tools->big_thumb = !host.tools->big_thumb;
-        if (c == 10) host.tools->snap_turn = !host.tools->snap_turn;
-        if (c == 11) host.tools->pick_unlocked = !host.tools->pick_unlocked;
-        if (c == 12) host.tools->erase_locked = !host.tools->erase_locked;
-        if (c == 15) host.tools->snap_move = !host.tools->snap_move;
-        if (c == 16) host.tools->solo = !host.tools->solo;
-        if (c == 13) host.tools->turn_frame = !host.tools->turn_frame;
-        if (c >= 4) host.tools_changed();     // at once, not with 确定: no colours involved
-        if (c == 3) ShellExecuteW(self, L"open", store::folder().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        const int c = board::pick(self, r, parts(), [&](int id, board::Parts* p) {
+            if (id == FOLDER) return false;
+            if (id == THEME_ON) { draft.theme_on = !draft.theme_on; changed(); }
+            else if (id == FONT_ON) { draft.font_on = !draft.font_on; changed(); }
+            else { bool& on = host.tools->*SHOWN[id - SHOW].on; on = !on; host.tools_changed(); }
+            *p = parts();
+            return true;
+        });
+        if (c == FOLDER) ShellExecuteW(self, L"open", store::folder().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         break;
     }
     case ID_OK_ALL:
@@ -572,7 +552,16 @@ void draw_button(const DRAWITEMSTRUCT* d) {
         g.DrawRectangle(&p, r);
         center.SetAlignment(G::StringAlignmentCenter);
     }
-    G::SolidBrush ink(argb(main ? 0xffffff : off ? 0xa3a9b4 : INK));
+    const uint32_t shade = main ? 0xffffff : off ? 0xa3a9b4 : INK;
+    static const struct { int id; icon::Id icon; } ICONS[] = {{ID_SAVE, icon::SAVE}, {ID_RENAME, icon::RENAME}, {ID_DELETE, icon::TRASH}, {ID_IMPORT, icon::IMPORT}, {ID_EXPORT, icon::EXPORT}, {ID_ROLE_RESET, icon::RESET}, {ID_FONT_RESET, icon::RESET}, {ID_MORE, icon::SLIDERS}, {ID_RESET, icon::HISTORY}};
+    for (const auto& i : ICONS) if (i.id == int(d->CtlID)) {
+        const int left = px(8), size = px(14);
+        icon::draw(g, i.icon, {left, 0, left + size, d->rcItem.bottom}, size, shade);
+        where.X = G::REAL(left + size + px(5));
+        where.Width -= where.X;
+        center.SetAlignment(G::StringAlignmentNear);
+    }
+    G::SolidBrush ink(argb(shade));
     g.DrawString(text, -1, &f, where, &center, &ink);
     if ((d->itemState & ODS_FOCUS) && !(d->itemState & ODS_NOFOCUSRECT)) { RECT c = d->rcItem; InflateRect(&c, -3, -3); DrawFocusRect(d->hDC, &c); }
 }
@@ -584,9 +573,9 @@ int CALLBACK add_font(const LOGFONTW* f, const TEXTMETRICW*, DWORD, LPARAM out) 
 
 void place() {      // positions in 96-dpi units
     static const struct { int id, x, y, w, h; } P[] = {
-        {ID_THEME, 56, 13, 300, 400}, {ID_SAVE, 366, 12, 84, 28}, {ID_RENAME, 456, 12, 64, 28}, {ID_DELETE, 526, 12, 64, 28}, {ID_IMPORT, 700, 12, 68, 28}, {ID_EXPORT, 776, 12, 68, 28},
-        {ID_HEX, 676, 394, 88, 24}, {ID_ROLE_RESET, 676, 424, 168, 26}, {ID_FONT, 546, 478, 214, 400}, {ID_FONT_RESET, 768, 477, 76, 26},
-        {ID_LOCK, 480, 516, 364, 26}, {ID_MORE, 16, 612, 92, 30}, {ID_RESET, 116, 612, 130, 30}, {ID_CANCEL_ALL, 654, 612, 90, 30}, {ID_OK_ALL, 754, 612, 90, 30}};
+        {ID_THEME, 56, 13, 300, 400}, {ID_SAVE, 366, 12, 64, 28}, {ID_RENAME, 436, 12, 64, 28}, {ID_DELETE, 506, 12, 64, 28}, {ID_IMPORT, 710, 12, 64, 28}, {ID_EXPORT, 780, 12, 64, 28},
+        {ID_HEX, 676, 394, 88, 24}, {ID_ROLE_RESET, 676, 424, 110, 26}, {ID_FONT, 546, 478, 214, 400}, {ID_FONT_RESET, 768, 477, 76, 26},
+        {ID_LOCK, 480, 516, 364, 26}, {ID_MORE, 16, 612, 68, 30}, {ID_RESET, 92, 612, 92, 30}, {ID_CANCEL_ALL, 654, 612, 90, 30}, {ID_OK_ALL, 754, 612, 90, 30}};
     if (font_ui) DeleteObject(font_ui);
     font_ui = CreateFontW(-px(12), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Microsoft YaHei UI");
     for (auto& p : P) {
@@ -601,7 +590,7 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         self = h;
         auto add = [&](int id, const wchar_t* cls, const wchar_t* text, DWORD style, DWORD ex = 0) { CreateWindowExW(ex, cls, text, WS_CHILD | WS_VISIBLE | WS_TABSTOP | style, 0, 0, 10, 10, h, HMENU(INT_PTR(id)), module_, nullptr); };
         add(ID_THEME, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL);
-        const struct { int id; const wchar_t* text; } B[] = {{ID_SAVE, L"保存为…"}, {ID_RENAME, L"改名"}, {ID_DELETE, L"删除"}, {ID_IMPORT, L"导入…"}, {ID_EXPORT, L"导出…"}, {ID_ROLE_RESET, L"这一项用官方颜色"}, {ID_FONT_RESET, L"恢复默认"}, {ID_LOCK, L"白色系和暗色系都用这一套配色"}, {ID_MORE, L"功能开关"}, {ID_RESET, L"全部恢复官方"}, {ID_CANCEL_ALL, L"取消"}, {ID_OK_ALL, L"确定"}};
+        const struct { int id; const wchar_t* text; } B[] = {{ID_SAVE, L"另存"}, {ID_RENAME, L"改名"}, {ID_DELETE, L"删除"}, {ID_IMPORT, L"导入"}, {ID_EXPORT, L"导出"}, {ID_ROLE_RESET, L"还原这一项"}, {ID_FONT_RESET, L"默认"}, {ID_LOCK, L"深浅共用一套"}, {ID_MORE, L"开关"}, {ID_RESET, L"全部还原"}, {ID_CANCEL_ALL, L"取消"}, {ID_OK_ALL, L"确定"}};
         for (int i = 0; i < 5; ++i) add(B[i].id, L"BUTTON", B[i].text, BS_OWNERDRAW);
         add(ID_HEX, L"EDIT", L"", ES_AUTOHSCROLL | ES_CENTER, WS_EX_CLIENTEDGE);
         add(B[5].id, L"BUTTON", B[5].text, BS_OWNERDRAW);
@@ -615,7 +604,7 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         ReleaseDC(h, dc);
         std::sort(fonts.begin(), fonts.end(), [](auto& a, auto& b) { return CompareStringEx(LOCALE_NAME_USER_DEFAULT, 0, a.c_str(), -1, b.c_str(), -1, nullptr, nullptr, 0) == CSTR_LESS_THAN; });
         fonts.erase(std::unique(fonts.begin(), fonts.end()), fonts.end());
-        SendMessageW(item(ID_FONT), CB_ADDSTRING, 0, LPARAM(L"跟随配色（一般是默认字体）"));
+        SendMessageW(item(ID_FONT), CB_ADDSTRING, 0, LPARAM(L"跟随配色"));
         for (auto& f : fonts) SendMessageW(item(ID_FONT), CB_ADDSTRING, 0, LPARAM(f.c_str()));
         place();
         pull_color();
@@ -712,7 +701,7 @@ void open(HWND owner, HINSTANCE module, const Host& h, Settings* settings) {
     RECT r{0, 0, px(W), px(H)};
     if (adjust) adjust(&r, style, FALSE, 0, UINT(dpi)); else AdjustWindowRectEx(&r, style, FALSE, 0);
     const int cw = r.right - r.left, ch = r.bottom - r.top;
-    HWND hwnd = CreateWindowExW(0, CLASS, L"SAI2 主题配色", style, (mi.rcWork.left + mi.rcWork.right - cw) / 2, (mi.rcWork.top + mi.rcWork.bottom - ch) / 2, cw, ch, owner, nullptr, module, nullptr);
+    HWND hwnd = CreateWindowExW(0, CLASS, L"配色", style, (mi.rcWork.left + mi.rcWork.right - cw) / 2, (mi.rcWork.top + mi.rcWork.bottom - ch) / 2, cw, ch, owner, nullptr, module, nullptr);
     if (hwnd) ShowWindow(hwnd, SW_SHOW);
 }
 

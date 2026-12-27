@@ -2,6 +2,7 @@
 // What the plugin's small windows have in common: place, buttons, drawing without flicker.
 #include <functional>
 #include <vector>
+#include "icon.h"
 #include "tools_ui.h"
 
 namespace win {
@@ -28,6 +29,10 @@ protected:
     void button(G::Graphics& g, const RECT& r, const wchar_t* text, std::function<void()> go, bool on = false, bool can = true);
     // Buttons side by side; x moves on. Returns the right end.
     int row(G::Graphics& g, int x, int y, const wchar_t* text, std::function<void()> go, bool on = false, bool can = true);
+    void button(G::Graphics& g, const RECT& r, icon::Id id, const wchar_t* name, std::function<void()> go, bool on = false, bool can = true);
+    int row(G::Graphics& g, int x, int y, icon::Id id, const wchar_t* name, std::function<void()> go, bool on = false, bool can = true);
+    void labeled(G::Graphics& g, const RECT& r, icon::Id id, const wchar_t* name, std::function<void()> go, bool on = false, bool can = true);
+    int help(G::Graphics& g, int x, int y, const wchar_t* words);
     uint32_t back() const { return tools::host.look(theme::PANEL); }
     uint32_t ink() const { return tools::host.look(theme::TEXT); }
     uint32_t soft() const { return tools::mix(back(), ink(), 0.62); }
@@ -50,8 +55,12 @@ private:
     int slot_, w_, h_, lw_, lh_;
     bool held_ = false;
     int busy_ = 0;          // in a button's work, which may wait in a file dialog: do not close under it
-    struct Button { RECT r; std::function<void()> go; };
+    struct Button { RECT r; std::function<void()> go; std::wstring name; bool can; };
     std::vector<Button> buttons_;
+    POINT mouse_{-1, -1};
+    int hot_ = -1;
+    int button_at(POINT p) const;
+    void point(POINT p);
     static LRESULT CALLBACK proc(HWND, UINT, WPARAM, LPARAM);
     LRESULT handle(HWND, UINT, WPARAM, LPARAM);
 };
