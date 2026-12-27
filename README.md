@@ -35,6 +35,7 @@ Shape a rough model, turn it to the angle you need and put it on the canvas as a
 - **Four looks** — grey clay for light and shade, clean lines for tracing, full colour, or cel shading with a hard shadow. Shadow size, softness, colour and line weight are adjustable.
 - **Onto the canvas** — as one layer, or as flat colour, shadow and lines on three separate layers. Either way it is one undo step. To change the angle later, turn the model and click 「更新图层」 (update layer): the same layer is redrawn in place. Or turn the model right on the canvas with 「画布上转」. Your canvas can also show behind the model while you work.
 - **Keep it** — save the project, or export OBJ or STL for other 3D programs. The last model is there again next time. Pick a 3D layer you placed earlier and 「取回模型」 brings its model back.
+- **Poses** — with 「动作」 on, shape the model, add another pose, and the frames in between are worked out for you. Play it, reorder the poses, choose the pace, let the camera move along, then send it to the timeline as an animation.
 - **Turntable** — one full turn of the model becomes an animation.
 
 <img src="assets/readme/screenshots/3d-looks.webp" width="100%" alt="The same head as grey clay, as lines and in cel shading">
@@ -116,7 +117,9 @@ A folder with 「动画」 (animation) in its name is an animation, and each lay
 - **The next drawing** — only the frame you are on shows, with the ones before and after it as red and blue onion skin.
 - **Playback** — 1 to 30 frames a second, looping, back and forth, or once.
 - **Motion** — turns one layer into flowing, swinging, breathing, floating, shaking, bouncing, spinning or fading frames. Choose how strong and how many; one undo takes it all back.
-- **Export** — GIF, APNG, MP4 or separate PNGs, with a clear background if you want one, in the size and number of loops you choose, sticker size included.
+- **Blink and move** — turn an eye layer into a blink, or drag, resize and turn a layer in the preview and it travels there, easing, steady or springy, with a fade if you like.
+- **The whole row** — hold every frame longer or shorter at once, or play the animation backwards.
+- **Export** — GIF, APNG, MP4, separate PNGs or all frames on one sprite sheet, with a clear background if you want one, in the size and number of loops you choose, sticker size included.
 
 ### Interface colours
 

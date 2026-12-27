@@ -36,6 +36,7 @@ int main() {
 
     const Box b{20, 30, 120, 190};
     for (int way = 0; way < WAYS; ++way) for (int side = 0; side < SIDES; ++side) {
+        if (way == SLIDE || way == BLINK) continue;
         Move m; m.way = way; m.side = side; m.much = 1;
         float most = 0, jump = 0;
         for (float t : {0.0f, 1.0f}) for (float y = 30; y <= 190; y += 20) for (float x = 20; x <= 120; x += 20) { const Spot q = source(m, b, t, {x, y}); CHECK(fabsf(q.x - x) < 0.02f && fabsf(q.y - y) < 0.02f); }
@@ -54,6 +55,26 @@ int main() {
             const Spot root{up ? 70.0f : side == LEFT ? 20.0f : 120.0f, up ? (side == BELOW ? 190.0f : 30.0f) : 110.0f};
             for (int i = 0; i < 12; ++i) { if (way == BOUNCE && i > 2 && i < 10) continue; const Spot r = source(m, b, float(i) / 12, root); CHECK(fabsf(r.x - root.x) < 0.01f && fabsf(r.y - root.y) < 0.01f); }
         }
+    }
+
+    for (int how = 0; how < EASES; ++how) { CHECK(ease(how, 0) == 0 && fabsf(ease(how, 1) - 1) < 1e-6f); for (float t = 0; t <= 1; t += 0.05f) CHECK(ease(how, t) > -0.01f && ease(how, t) < 1.12f); }
+    {
+        Move m; m.way = BLINK; m.much = 1; m.pace = 2;
+        const std::vector<Still> s = stills(m, 10);
+        CHECK(s.size() == 4 && s[0].t == 0 && s[0].hold == 60 && s[2].t == 1 && s[2].hold == 2 && stills(m, 40)[0].hold == MOST_HOLD);
+        const Spot low = source(m, b, 1, {70, 190}), up = source(m, b, 1, {70, 182}), out_ = source(m, b, 1, {70, 175});
+        CHECK(low.y == 190 && up.y > 29 && up.y < 40 && out_.y < 0);
+        m.way = SLIDE; m.dx = 1.5f; m.dy = -0.5f; m.grow = 0.4f; m.angle = 1; 
+        for (bool enter : {false, true}) for (int how = 0; how < EASES; ++how) {
+            m.enter = enter; m.ease = how;
+            const std::vector<Still> v = stills(m, 9);
+            CHECK(v.size() == 9 && (enter ? v.back() : v.front()).t == 0 && fabsf((enter ? v.front() : v.back()).t - 1) < 1e-5f);
+        }
+        for (float t : {0.0f, 0.3f, 1.0f}) { const Spot f = target(m, b, t, {33, 77}), r = source(m, b, t, f); CHECK(hypotf(r.x - 33, r.y - 77) < 1e-3f); }
+        const Spot c = target(m, b, 1, {70, 110});
+        CHECK(fabsf(c.x - 220) < 1e-3f && fabsf(c.y - 30) < 1e-3f);
+        m.fade = true;
+        CHECK(strength(m, 0) == 1 && strength(m, 1) == 0 && strength(m, 1.1f) == 0 && strength(m, -0.1f) == 1);
     }
 
     const int W = 97, H = 131;
@@ -76,8 +97,20 @@ int main() {
             double before = 0, after = 0;
             for (size_t i = 0; i < px.size(); i += 4) { good &= out[i + 3] <= 16384; for (int k = 0; k < 3; ++k) good &= out[i + size_t(k)] <= out[i + 3]; before += px[i + 3]; after += out[i + 3]; }
             CHECK(good);
-            CHECK(way == FADE ? fabs(after / before - double(strength(m, t))) < 0.01 : after > before * 0.8 && after < before * 1.3);
+            CHECK(way == SLIDE || way == BLINK || (way == FADE ? fabs(after / before - double(strength(m, t))) < 0.01 : after > before * 0.8 && after < before * 1.3));
         }
+    }
+
+    {
+        Move m; m.way = SLIDE; m.dx = m.dy = 0; m.grow = 0.25f;
+        double before = 0, after = 0;
+        warp(px.data(), W, H, c, m, 1, out.data());
+        for (size_t i = 3; i < px.size(); i += 4) { before += px[i]; after += out[i]; }
+        CHECK(fabs(after / before * 16 - 1) < 0.05);
+        m.way = BLINK; m.much = 1;
+        warp(px.data(), W, H, c, m, 1, out.data());
+        const Box shut = bounds(out.data(), W, H);
+        CHECK(shut.y1 >= 109 && shut.y1 <= 111 && shut.y0 > 103 && shut.x0 == 25 && shut.x1 == 70);
     }
 
     const auto png = [](char w, const char* data) { std::string s("\x89PNG\r\n\x1a\n", 8); s += std::string("\0\0\0\x0dIHDR\0\0\0", 11) + w + std::string("\0\0\0\x02\x08\x06\0\0\0crc!", 13); s += std::string("\0\0\0\x03IDAT", 8) + data + "crc!" + std::string("\0\0\0\0IENDcrc!", 12); return s; };

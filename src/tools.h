@@ -13,6 +13,8 @@ struct ToolSettings {
     int mix_way = 0;            // pigment::Way
     int clay_style = 0, clay_edge = 50, clay_soft = 0, clay_dark = 45, clay_weight = 50, clay_inner = 30, clay_mild = 0, clay_shade = 0x3a3264;
     bool clay_ink = false, clay_cast = true;
+    int clay_between = 5;
+    bool clay_ease = true, clay_loop = true, clay_camera = false;
     int film_fps = 12, film_mode = 0, film_before = 1, film_after = 1;
     bool film_onion = true, film_alone = true;
     int gray_how = 0;           // color::Gray

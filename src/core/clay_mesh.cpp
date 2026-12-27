@@ -411,11 +411,17 @@ void fuse(Mesh* m, const Mesh& from, float reach) {
     m->settle();
 }
 
+V shares(V p, V a, V b, V c) { return nearest(p, a, b, c); }
 Piece moved(const Piece& piece, const Matrix& x) {
     Piece o = piece;
     for (V& v : o.p) v = x(v);
     for (Node& n : o.part.nodes) { if (length(n.up) > 0.5f) n.up = unit(x(n.up) - x.by); n.at = x(n.at); }
     for (Print& p : o.part.prints) p = p.through(x);
+    for (Pose& q : o.poses) {
+        for (V& v : q.p) v = x(v);
+        for (Node& n : q.nodes) { if (length(n.up) > 0.5f) n.up = unit(x(n.up) - x.by); n.at = x(n.at); }
+        for (Print& p : q.prints) p = p.through(x);
+    }
     const float* q = x.r;
     if (q[0] * (q[4] * q[8] - q[5] * q[7]) - q[1] * (q[3] * q[8] - q[5] * q[6]) + q[2] * (q[3] * q[7] - q[4] * q[6]) < 0) for (size_t t = 0; t < o.tri.size(); t += 3) std::swap(o.tri[t + 1], o.tri[t + 2]);
     return o;
@@ -468,6 +474,7 @@ bool refine(Piece* o, float longest, const std::vector<uint8_t>* where) {
             e.second = uint32_t(o->p.size());
             o->p.push_back((o->p[a] + o->p[b]) * 0.5f);
             o->color.push_back(blend(c, half, 2));
+            for (Pose& q : o->poses) q.p.push_back((q.p[a] + q.p[b]) * 0.5f);
             on.push_back(1);
         }
         std::vector<uint32_t> tri;
@@ -493,15 +500,18 @@ bool refine(Piece* o, float longest, const std::vector<uint8_t>* where) {
     if (!any) return false;
     std::vector<V> sum(o->p.size()), normal(o->p.size());
     std::vector<float> n(o->p.size());
-    for (int turn = 0; turn < 3; ++turn) {
+    std::vector<std::vector<V>*> shapes{&o->p};
+    for (Pose& q : o->poses) shapes.push_back(&q.p);
+    for (std::vector<V>* shape : shapes) for (int turn = 0; turn < 3; ++turn) {
+        std::vector<V>& p = *shape;
         std::fill(sum.begin(), sum.end(), V{}); std::fill(normal.begin(), normal.end(), V{}); std::fill(n.begin(), n.end(), 0.0f);
         for (size_t t = 0; t < o->tri.size(); t += 3) {
             const uint32_t* q = &o->tri[t];
             if (!on[q[0]] && !on[q[1]] && !on[q[2]]) continue;
-            const V f = cross(o->p[q[1]] - o->p[q[0]], o->p[q[2]] - o->p[q[0]]);
-            for (int i = 0; i < 3; ++i) { normal[q[i]] = normal[q[i]] + f; sum[q[i]] = sum[q[i]] + o->p[q[(i + 1) % 3]] + o->p[q[(i + 2) % 3]]; n[q[i]] += 2; }
+            const V f = cross(p[q[1]] - p[q[0]], p[q[2]] - p[q[0]]);
+            for (int i = 0; i < 3; ++i) { normal[q[i]] = normal[q[i]] + f; sum[q[i]] = sum[q[i]] + p[q[(i + 1) % 3]] + p[q[(i + 2) % 3]]; n[q[i]] += 2; }
         }
-        for (size_t i = 0; i < o->p.size(); ++i) if (on[i] && n[i] > 0) { const V d = sum[i] * (1 / n[i]) - o->p[i], w = unit(normal[i]); o->p[i] = o->p[i] + (d - w * dot(d, w)) * (0.4f * free_of(o->color[i])); }
+        for (size_t i = 0; i < o->p.size(); ++i) if (on[i] && n[i] > 0) { const V d = sum[i] * (1 / n[i]) - p[i], w = unit(normal[i]); p[i] = p[i] + (d - w * dot(d, w)) * (0.4f * free_of(o->color[i])); }
     }
     o->settle();
     return true;
@@ -895,13 +905,19 @@ std::string write_stl(const Mesh& m) {
     return s;
 }
 
-static const char MARK[8] = {'S', '2', 'C', 'L', 'A', 'Y', '1', '\n'}, MARK2[8] = {'S', '2', 'C', 'L', 'A', 'Y', '2', '\n'}, MARK3[8] = {'S', '2', 'C', 'L', 'A', 'Y', '3', '\n'}, MARK4[8] = {'S', '2', 'C', 'L', 'A', 'Y', '4', '\n'};
+static const char MARK5[8] = {'S', '2', 'C', 'L', 'A', 'Y', '5', '\n'}, MARK[8] = {'S', '2', 'C', 'L', 'A', 'Y', '1', '\n'}, MARK2[8] = {'S', '2', 'C', 'L', 'A', 'Y', '2', '\n'}, MARK3[8] = {'S', '2', 'C', 'L', 'A', 'Y', '3', '\n'}, MARK4[8] = {'S', '2', 'C', 'L', 'A', 'Y', '4', '\n'};
 std::string save(const Mesh& m, const Look& l) {
-    bool more = false;
+    bool more = !m.keys.empty();
     std::vector<const Picture*> pictures;
-    for (const Part& p : m.parts) { more |= !p.name.empty() || !p.prints.empty(); for (const Print& q : p.prints) if (std::find(pictures.begin(), pictures.end(), q.of.get()) == pictures.end()) pictures.push_back(q.of.get()); }
-    std::string s(more ? MARK4 : MARK3, 8);
-    s.reserve(64 + sizeof l + m.p.size() * 16 + m.tri.size() * 4);
+    const auto note = [&](const std::vector<Print>& v) { for (const Print& q : v) if (std::find(pictures.begin(), pictures.end(), q.of.get()) == pictures.end()) pictures.push_back(q.of.get()); };
+    for (const Part& p : m.parts) { more |= !p.name.empty() || !p.prints.empty(); note(p.prints); }
+    for (const Key& k : m.keys) for (const auto& v : k.shape->prints) note(v);
+    std::string s(!m.keys.empty() ? MARK5 : more ? MARK4 : MARK3, 8);
+    s.reserve(64 + sizeof l + m.p.size() * (16 + 12 * m.keys.size()) + m.tri.size() * 4);
+    const auto put_print = [&](const Print& q) {
+        const uint32_t v2[2] = {uint32_t(q.pair), uint32_t(std::find(pictures.begin(), pictures.end(), q.of.get()) - pictures.begin())};
+        put(&s, q.m, 12); put(&s, &q.eye, 1); put(&s, &q.near_, 1); put(&s, &q.far_, 1); put(&s, q.crop, 4); put(&s, v2, 2);
+    };
     put(&s, &l, 1);
     const uint32_t n[3] = {uint32_t(m.parts.size()), uint32_t(m.p.size()), uint32_t(m.tri.size())};
     put(&s, n, 3);
@@ -913,10 +929,7 @@ std::string save(const Mesh& m, const Look& l) {
         const uint32_t w[2] = {uint32_t(p.name.size()), uint32_t(p.prints.size())};
         put(&s, w, 2);
         s += p.name;
-        for (const Print& q : p.prints) {
-            const uint32_t v2[2] = {uint32_t(q.pair), uint32_t(std::find(pictures.begin(), pictures.end(), q.of.get()) - pictures.begin())};
-            put(&s, q.m, 12); put(&s, &q.eye, 1); put(&s, &q.near_, 1); put(&s, &q.far_, 1); put(&s, q.crop, 4); put(&s, v2, 2);
-        }
+        for (const Print& q : p.prints) put_print(q);
     }
     if (more) {
         const uint32_t c = uint32_t(pictures.size());
@@ -926,12 +939,25 @@ std::string save(const Mesh& m, const Look& l) {
     put(&s, m.p.data(), m.p.size());
     put(&s, m.color.data(), m.color.size());
     put(&s, m.tri.data(), m.tri.size());
+    if (m.keys.empty()) return s;
+    const uint32_t k[2] = {uint32_t(m.keys.size()), uint32_t(m.key + 1)};
+    put(&s, k, 2);
+    for (const Key& o : m.keys) {
+        put(&s, &o.look, 1);
+        for (size_t i = 0; i < m.parts.size(); ++i) {
+            const uint32_t v[2] = {uint32_t(o.shape->nodes[i].size()), uint32_t(o.shape->prints[i].size())};
+            put(&s, v, 2);
+            put(&s, o.shape->nodes[i].data(), v[0]);
+            for (const Print& q : o.shape->prints[i]) put_print(q);
+        }
+        put(&s, o.shape->p.data(), o.shape->p.size());
+    }
     return s;
 }
 static bool unpack(const std::string& d, Mesh* out, Look* l) {
     if (d.size() < 8) return false;
     const bool old = !memcmp(d.data(), MARK, 8), second = !memcmp(d.data(), MARK2, 8);
-    const bool more = !memcmp(d.data(), MARK4, 8);
+    const bool keyed = !memcmp(d.data(), MARK5, 8), more = keyed || !memcmp(d.data(), MARK4, 8);
     if (!old && !second && !more && memcmp(d.data(), MARK3, 8)) return false;
     size_t at = 8;
     Look look;
@@ -942,6 +968,15 @@ static bool unpack(const std::string& d, Mesh* out, Look* l) {
     if (!n[0] || n[0] > PARTS || !n[1] || !n[2] || n[2] % 3 || n[1] > n[2]) return false;
     m.parts.resize(n[0]);
     std::vector<std::vector<uint32_t>> which(n[0]);
+    std::vector<std::shared_ptr<const Picture>> all;
+    const auto get_print = [&](Print* q, uint32_t* of) {
+        uint32_t v2[2];
+        if (!get(d, &at, q->m, 12) || !get(d, &at, &q->eye, 1) || !get(d, &at, &q->near_, 1) || !get(d, &at, &q->far_, 1) || !get(d, &at, q->crop, 4) || !get(d, &at, v2, 2)) return false;
+        if (!sane(q->m, 12) || !sane(&q->eye.x, 3) || !sane(&q->near_, 1) || !(q->far_ > q->near_) || !sane(q->crop, 4)) return false;
+        q->pair = int(v2[0] & 0x7fffffff);
+        *of = v2[1];
+        return true;
+    };
     if (old) { m.parts[0].points = n[1]; m.parts[0].corners = n[2]; m.parts[0].kind = MODEL; }
     else {
         uint64_t points = 0, corners = 0;
@@ -960,20 +995,13 @@ static bool unpack(const std::string& d, Mesh* out, Look* l) {
             p.name = d.substr(at, w[0]);
             at += w[0];
             p.prints.resize(w[1]);
-            for (Print& q : p.prints) {
-                uint32_t v2[2];
-                if (!get(d, &at, q.m, 12) || !get(d, &at, &q.eye, 1) || !get(d, &at, &q.near_, 1) || !get(d, &at, &q.far_, 1) || !get(d, &at, q.crop, 4) || !get(d, &at, v2, 2)) return false;
-                if (!sane(q.m, 12) || !sane(&q.eye.x, 3) || !sane(&q.near_, 1) || !(q.far_ > q.near_) || !sane(q.crop, 4)) return false;
-                q.pair = int(v2[0] & 0x7fffffff);
-                which[size_t(&p - m.parts.data())].push_back(v2[1]);
-            }
+            for (Print& q : p.prints) { uint32_t i; if (!get_print(&q, &i)) return false; which[size_t(&p - m.parts.data())].push_back(i); }
         }
         if (points != n[1] || corners != n[2]) return false;
     }
     if (more) {
         uint32_t c;
         if (!get(d, &at, &c, 1) || c > 65536) return false;
-        std::vector<std::shared_ptr<const Picture>> all;
         for (uint32_t i = 0; i < c; ++i) {
             uint32_t v[2];
             if (!get(d, &at, v, 2) || !v[0] || !v[1] || v[0] > 4096 || v[1] > 4096 || (d.size() - at) / 4 < size_t(v[0]) * v[1]) return false;
@@ -985,7 +1013,7 @@ static bool unpack(const std::string& d, Mesh* out, Look* l) {
         }
         for (size_t k = 0; k < which.size(); ++k) for (size_t i = 0; i < which[k].size(); ++i) { if (which[k][i] >= all.size()) return false; m.parts[k].prints[i].of = all[which[k][i]]; }
     }
-    if (d.size() - at != size_t(n[1]) * 16 + size_t(n[2]) * 4) return false;
+    if (keyed ? d.size() - at < size_t(n[1]) * 16 + size_t(n[2]) * 4 : d.size() - at != size_t(n[1]) * 16 + size_t(n[2]) * 4) return false;
     m.p.resize(n[1]); m.color.resize(n[1]); m.tri.resize(n[2]);
     get(d, &at, m.p.data(), m.p.size());
     get(d, &at, m.color.data(), m.color.size());
@@ -995,6 +1023,31 @@ static bool unpack(const std::string& d, Mesh* out, Look* l) {
     for (const Part& p : m.parts) {
         for (uint32_t i = c0; i < c0 + p.corners; ++i) if (m.tri[i] < p0 || m.tri[i] >= p0 + p.points) return false;
         p0 += p.points; c0 += p.corners;
+    }
+    if (keyed) {
+        uint32_t k[2];
+        if (!get(d, &at, k, 2) || k[0] > 1000 || k[1] > k[0]) return false;
+        m.key = int(k[1]) - 1;
+        for (uint32_t i = 0; i < k[0]; ++i) {
+            Key o;
+            auto s = std::make_shared<Shape_>();
+            if (!get(d, &at, &o.look, 1) || !sane(reinterpret_cast<const float*>(&o.look), sizeof o.look / 4)) return false;
+            for (size_t p = 0; p < m.parts.size(); ++p) {
+                uint32_t v[2];
+                if (!get(d, &at, v, 2) || v[0] > 4096 || v[1] > PRINTS) return false;
+                s->nodes.emplace_back(v[0]);
+                if (!get(d, &at, s->nodes.back().data(), v[0]) || !sane(reinterpret_cast<const float*>(s->nodes.back().data()), size_t(v[0]) * 8)) return false;
+                s->prints.emplace_back(v[1]);
+                for (Print& q : s->prints.back()) { uint32_t of; if (!get_print(&q, &of) || of >= all.size()) return false; q.of = all[of]; }
+            }
+            if ((d.size() - at) / sizeof(V) < n[1]) return false;
+            s->p.resize(n[1]);
+            get(d, &at, s->p.data(), s->p.size());
+            if (!sane(&s->p[0].x, s->p.size() * 3)) return false;
+            o.shape = s;
+            m.keys.push_back(o);
+        }
+        if (at != d.size()) return false;
     }
     if (l) *l = look;
     if (!out) return true;

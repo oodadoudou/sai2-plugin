@@ -28,9 +28,12 @@ bool canvas(int longest, Picture* out, std::wstring* name, int* full_w, int* ful
     });
     if (!begun || !j->doc) return false;
     const int cols = (j->s.w + 31) / 32, n = cols * ((j->s.h + 31) / 32);
+    ULONGLONG moved = GetTickCount64();
     while (j->at < n && !j->bad) {
+        const int was = j->at;
         const bool ok = bridge::run([j, cols, n] {
             if (!edits::ready() || sai::at<void*>(sai::host->filters.doc) != j->doc) { j->bad = true; return; }
+            if (!merged::calm()) return;
             const ULONGLONG t0 = GetTickCount64();
             alignas(16) uint16_t t[4096];
             for (; j->at < n && GetTickCount64() - t0 < 25; ++j->at) {
@@ -46,6 +49,7 @@ bool canvas(int longest, Picture* out, std::wstring* name, int* full_w, int* ful
             }
         });
         if (!ok) return false;
+        if (j->at != was) moved = GetTickCount64(); else if (GetTickCount64() - moved > 10000) return false; else Sleep(4);
     }
     if (j->bad) return false;
     if (name) *name = j->name;

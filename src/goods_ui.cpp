@@ -117,8 +117,7 @@ private:
     void take(const std::vector<uint32_t>& ids) {
         for (uint32_t id : ids) {
             auto p = std::make_shared<win::Picture>();
-            auto ok = std::make_shared<bool>(false);
-            if (!bridge::run([=] { *ok = cels::alone(id, LONGEST, p.get()); }, 20000) || !*ok || p->w < 1 || p->h < 1) continue;
+            if (!cels::read([=] { return cels::alone(id, LONGEST, p.get()); }) || p->w < 1 || p->h < 1) continue;
             mask.resize(art.px.size());
             for (int y = 0; y < art.h; ++y) for (int x = 0; x < art.w; ++x) { uint8_t& m = mask[size_t(y) * size_t(art.w) + size_t(x)]; m = max(m, uint8_t(p->px[size_t(y * p->h / art.h) * size_t(p->w) + size_t(x * p->w / art.w)] >> 24)); }
         }

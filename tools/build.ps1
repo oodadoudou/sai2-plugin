@@ -28,7 +28,7 @@ switch ($What) {
         & $zig c++ @common -o "$root\build\brush_test.exe" "$root\tests\brush_test.cpp" "$root\src\core\brushes.cpp" "$root\src\core\pack.cpp" "$root\src\core\toolbox.cpp"; if ($LASTEXITCODE) { exit 1 }
         & $zig c++ @common -o "$root\build\goods_test.exe" "$root\tests\goods_test.cpp" "$root\src\core\goods.cpp"; if ($LASTEXITCODE) { exit 1 }
         & $zig c++ @common -o "$root\build\extras_test.exe" "$root\tests\extras_test.cpp" "$root\src\core\gif.cpp" "$root\src\core\palette.cpp"; if ($LASTEXITCODE) { exit 1 }
-        & $zig c++ @common -o "$root\build\clay_test.exe" "$root\tests\clay_test.cpp" "$root\src\core\clay.cpp" "$root\src\core\clay_mesh.cpp" "$root\src\core\model_in.cpp"; if ($LASTEXITCODE) { exit 1 }
+        & $zig c++ @common -o "$root\build\clay_test.exe" "$root\tests\clay_test.cpp" "$root\src\core\clay.cpp" "$root\src\core\clay_mesh.cpp" "$root\src\core\clay_move.cpp" "$root\src\core\model_in.cpp"; if ($LASTEXITCODE) { exit 1 }
         & $zig c++ @common -o "$root\build\film_test.exe" "$root\tests\film_test.cpp" "$root\src\core\film.cpp"; if ($LASTEXITCODE) { exit 1 }
         $bad = 0; foreach ($t in 'core_test', 'color_test', 'filter_test', 'area_test', 'liquify_test', 'frame_test', 'diary_test', 'box_test', 'lut_test', 'tag_test', 'patch_test', 'action_test', 'reel_test', 'movie_test', 'brush_test', 'goods_test', 'extras_test', 'clay_test', 'film_test') { & "$root\build\$t.exe"; $bad += $LASTEXITCODE }; exit $bad
     }

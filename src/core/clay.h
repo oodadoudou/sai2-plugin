@@ -24,6 +24,7 @@ constexpr uint32_t BARE = 0xd6d0c8;             // clay nobody has painted
 constexpr size_t MOST = 4000000;                // triangles
 constexpr size_t TOTAL = 8000000, PARTS = 4096;
 
+struct Look { float turn[4] = {0, 0, 0, 1}; float zoom = 1, x = 0, y = 0, lens = 35; float light[3] = {-0.45f, 0.6f, 0.66f}; };    // how it was looked at
 struct Hit { float t = 0; V at, normal; uint32_t color = 0; int part = 0; };
 
 struct Node { V at; float r = 0.05f; V up; float flat = 1; };
@@ -57,12 +58,16 @@ struct Part {
     std::vector<Print> prints;
     void like(const Part& o) { shown = o.shown; kind = o.kind; name = o.name; prints = o.prints; }
 };
+struct Pose { std::vector<V> p; std::vector<Node> nodes; std::vector<Print> prints; };
+struct Shape_ { std::vector<V> p; std::vector<std::vector<Node>> nodes; std::vector<std::vector<Print>> prints; size_t bytes() const { return p.size() * sizeof(V); } };
+struct Key { std::shared_ptr<const Shape_> shape; Look look; };
 struct Piece {
     Part part;
+    std::vector<Pose> poses;
     std::vector<V> p;
     std::vector<uint32_t> color, tri;
     void settle();
-    size_t bytes() const { return p.size() * 16 + tri.size() * 4 + 64; }
+    size_t bytes() const { return p.size() * (16 + 12 * poses.size()) + tri.size() * 4 + 64; }
 };
 struct Matrix {
     float r[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
@@ -85,6 +90,11 @@ struct Mesh {
     std::vector<uint32_t> tri;                  // three corners each, counter-clockwise from outside
     std::vector<uint32_t> first, ring;          // triangles around point i: ring[first[i]] up to first[i + 1]
     std::vector<Part> parts;
+    std::vector<Key> keys;
+    int key = -1;
+    void normals();
+    std::shared_ptr<Shape_> shape() const;
+    bool same(const Shape_& s) const;
     enum { GROUP = 256 };
     std::vector<Box> near_, face;               // around each GROUP points, and each GROUP triangles
     void settle();                              // after p, color, tri were filled: neighbours lie side by side, the rest is worked out
@@ -103,6 +113,35 @@ struct Mesh {
     void fit(int part, Print* p, int n = 24) const;
     size_t bytes() const { return p.size() * 32 + tri.size() * 8; }
 };
+
+struct Swing {
+    V axis{0, 1, 0};
+    float angle = 0, grow = 1;
+    V by;
+    Matrix at(float t) const;
+};
+Swing swing(const V* a, const V* b, const std::vector<uint32_t>& of, const std::vector<float>* weight = nullptr);
+class Between {
+public:
+    Between(const Mesh& m, const Key& a, const Key& b);
+    void at(float t, Mesh* out) const;
+    size_t bytes() const { return of.size() * 20; }
+private:
+    std::shared_ptr<const Shape_> from, to;
+    std::vector<int> of;
+    std::vector<float> share;
+    std::vector<V> back;
+    std::vector<Swing> move;
+    std::vector<std::pair<int, int>> groups;
+};
+struct Follow {
+    std::vector<uint32_t> corner;
+    std::vector<V> weight;
+    Follow(const Mesh& m, uint32_t p0, uint32_t p1, const std::vector<V>& at);
+    V by(size_t i, const std::vector<V>& was, const std::vector<V>& now) const;
+};
+V shares(V p, V a, V b, V c);
+void even(std::vector<V>* v, const std::vector<uint32_t>& tri);
 
 enum Tool { HEAP, SWELL, PINCH, GRAB, SMOOTH, FLAT, CREASE, PAINT, PULL, MASK, TOOLS };
 constexpr float GAP = 0.08f;                    // drops of a stroke lie so many radii apart
@@ -146,6 +185,12 @@ public:
     void name(int part, const std::string& name);
     void replace(Mesh&& other);                 // one step too
     void start(Mesh&& other);                   // nothing to take back
+    void write_key(const Look& look, bool camera);
+    void add_key(const Look& look, bool camera);
+    void to_key(int k, bool with = false);
+    void drop_key(int k);
+    void shift_key(int from, int to);
+    unsigned laid = 0;
     bool undo();
     bool redo();
     bool can_undo() const { return !done.empty(); }
@@ -157,7 +202,9 @@ public:
 
 private:
     struct Step {
-        bool whole = false, with = false;
+        bool whole = false, with = false, keyed = false;
+        std::vector<Key> keys;
+        int key = -1;
         int at = 0, put = 0, active = 0;
         std::vector<Piece> old;
         std::vector<uint32_t> id;
@@ -166,7 +213,7 @@ private:
         std::vector<std::pair<int, std::vector<Node>>> nodes;
         std::vector<std::pair<int, std::vector<Print>>> prints;
         std::vector<std::pair<int, std::string>> names;
-        size_t bytes() const { size_t n = id.size() * 20; for (const Piece& o : old) n += o.bytes(); return n; }
+        size_t bytes() const { size_t n = id.size() * 20; for (const Piece& o : old) n += o.bytes(); if (whole || (keyed && id.empty())) for (const Key& k : keys) n += k.shape->bytes() / (whole ? 1 : keys.size()); return n; }
     };
     std::deque<Step> done, undone;
     Step now;
@@ -187,6 +234,7 @@ private:
     void save(uint32_t i);
     void moved();                               // touched: normals and boxes again
     void swap(Step& s);
+    void rekey(std::vector<Key> keys, int key, bool with = false);
     void side(const Brush& b, V at, int part);
     template <class F> void around(V at, float r, int part, F f) const;
     void trim();
@@ -215,7 +263,6 @@ void make(int shape, int detail, Mesh* out);
 bool read_obj(const std::string& text, Mesh* out, int* holes);          // moved to the middle, 2 units large
 std::string write_obj(const Mesh& m);
 std::string write_stl(const Mesh& m);
-struct Look { float turn[4] = {0, 0, 0, 1}; float zoom = 1, x = 0, y = 0, lens = 35; float light[3] = {-0.45f, 0.6f, 0.66f}; };    // how it was looked at
 std::string save(const Mesh& m, const Look& l);
 bool load(const std::string& data, Mesh* out, Look* l);
 

@@ -26,6 +26,7 @@ std::vector<uint32_t> named(const std::wstring&) { return {7}; }
 void look(uint64_t, Sheet* o) { o->open = true; o->chosen = 7; }
 bool alone(uint32_t, int, win::Picture* o) { *o = gold; return true; }
 bool picture(const std::vector<uint32_t>&, int, win::Picture*) { return false; }
+bool read(std::function<bool()> f, DWORD) { return f(); }
 bool drawn(win::Picture*) { return false; }
 bool show(const std::vector<uint32_t>&, bool) { return true; }
 bool go(uint32_t, const std::wstring&) { return true; }
@@ -36,6 +37,8 @@ bool copy(uint32_t) { return false; }
 bool remove(uint32_t) { return false; }
 bool move(uint32_t, uint32_t, bool) { return false; }
 bool rename(uint32_t, const std::wstring&) { return false; }
+bool holds(const std::vector<uint32_t>&, int) { return false; }
+bool reverse(const std::vector<uint32_t>&) { return false; }
 bool animate(uint32_t, const film::Move&, int) { return false; }
 bool spread(const wchar_t*, const std::wstring&, int, const std::function<bool(int, std::vector<uint16_t>*)>&) { return false; }
 std::vector<uint32_t> hide(const std::vector<uint32_t>&) { return {}; }

@@ -42,6 +42,7 @@ struct Camera {                                 // from the clay to the eye and 
     bool where(clay::V p, int w, int h, float* px, float* py) const;
 };
 void turn(clay::Look* l, float dx, float dy);           // like rolling a ball under the hand; radians
+clay::Look between(const clay::Look& a, const clay::Look& b, float t);
 void side(clay::Look* l, float yaw, float pitch);       // looked at from there
 
 class Stage {

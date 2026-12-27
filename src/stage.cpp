@@ -43,6 +43,21 @@ void turn(clay::Look* l, float dx, float dy) {          // dx turns it about its
     times(l->turn, a, q);
     times(b, q, l->turn);
 }
+clay::Look between(const clay::Look& a, const clay::Look& b, float t) {
+    clay::Look o;
+    float d = 0;
+    for (int i = 0; i < 4; ++i) d += a.turn[i] * b.turn[i];
+    const float way = d < 0 ? -1.0f : 1.0f, c = std::min(1.0f, fabsf(d)), w = acosf(c), s = sinf(w);
+    const float p = s < 1e-4f ? 1 - t : sinf((1 - t) * w) / s, q = (s < 1e-4f ? t : sinf(t * w) / s) * way;
+    float l = 0;
+    for (int i = 0; i < 4; ++i) { o.turn[i] = a.turn[i] * p + b.turn[i] * q; l += o.turn[i] * o.turn[i]; }
+    for (float& v : o.turn) v /= sqrtf(l);
+    const auto mix = [&](float x, float y) { return x + (y - x) * t; };
+    o.zoom = expf(mix(logf(std::max(0.01f, a.zoom)), logf(std::max(0.01f, b.zoom))));
+    o.lens = mix(a.lens, b.lens); o.x = mix(a.x, b.x); o.y = mix(a.y, b.y);
+    for (int i = 0; i < 3; ++i) o.light[i] = mix(a.light[i], b.light[i]);
+    return o;
+}
 void side(clay::Look* l, float yaw, float pitch) { l->turn[0] = l->turn[1] = l->turn[2] = 0; l->turn[3] = 1; turn(l, yaw, pitch); }
 
 // ---- the card

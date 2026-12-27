@@ -414,6 +414,7 @@ LRESULT CALLBACK dev_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         win::Picture p;
         cels::Parts parts;
         LARGE_INTEGER t0, t1, f;
+        if (v[0] == 10 || v[0] == 11 || v[0] == 12 || v[0] == 15) cels::read([] { return true; });
         const bool ran = bridge::run([&] {
             QueryPerformanceCounter(&t0);
             switch (v[0]) {
@@ -443,6 +444,14 @@ LRESULT CALLBACK dev_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 break;
             }
             case 15: ok = cels::drawn(&p); break;
+            case 16: case 17: {
+                cels::look(0, &s);
+                if (s.track < 0) break;
+                std::vector<uint32_t> ids;
+                for (const auto& i : s.tracks[size_t(s.track)].cels) ids.push_back(i.id);
+                ok = v[0] == 16 ? cels::holds(ids, v[1]) : cels::reverse(ids);
+                break;
+            }
             case 10: ok = cels::picture(one, v[2], &p); break;
             case 11: ok = cels::alone(uint32_t(v[1]), v[2], &p); break;
             case 12: ok = cels::parts(uint32_t(v[1]), one, v[2], &parts); if (ok) { p.w = parts.w; p.h = parts.h; p.px = v[3] ? parts.above : parts.below; } break;

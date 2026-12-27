@@ -72,6 +72,7 @@ void Piece::settle() {
     std::vector<V> np(order.size());
     std::vector<uint32_t> nc(order.size());
     for (size_t i = 0; i < order.size(); ++i) { const uint32_t o = uint32_t(order[i]); to[o] = uint32_t(i); np[i] = p[o]; nc[i] = o < color.size() ? color[o] : BARE; }
+    for (Pose& o : poses) if (o.p.size() == N) { std::vector<V> q(order.size()); for (size_t i = 0; i < order.size(); ++i) q[i] = o.p[uint32_t(order[i])]; o.p.swap(q); }
     p.swap(np); color.swap(nc);
     const size_t T = tri.size() / 3;
     std::vector<uint64_t> faces(T);
@@ -108,6 +109,7 @@ Piece Mesh::piece(int k) const {
     o.color.assign(color.begin() + p0, color.begin() + p1);
     o.tri.assign(tri.begin() + size_t(t0) * 3, tri.begin() + size_t(t1) * 3);
     for (uint32_t& i : o.tri) i -= p0;
+    for (const Key& q : keys) o.poses.push_back({{q.shape->p.begin() + p0, q.shape->p.begin() + p1}, q.shape->nodes[size_t(k)], q.shape->prints[size_t(k)]});
     return o;
 }
 void Mesh::splice(int at, int count, const std::vector<Piece>& in) {
@@ -125,6 +127,47 @@ void Mesh::splice(int at, int count, const std::vector<Piece>& in) {
         h.push_back(o.part);
         h.back().points = uint32_t(o.p.size());
         h.back().corners = uint32_t(o.tri.size());
+    }
+    if (!keys.empty()) {
+        const auto fits = [&](const Piece& o) { if (o.poses.size() != keys.size()) return false; for (const Pose& q : o.poses) if (q.p.size() != o.p.size()) return false; return true; };
+        std::vector<std::shared_ptr<Shape_>> next;
+        for (const Key& k : keys) {
+            auto s = std::make_shared<Shape_>();
+            s->p.reserve(p.size() - pn + np);
+            s->p.assign(k.shape->p.begin(), k.shape->p.begin() + p0);
+            s->nodes.assign(k.shape->nodes.begin(), k.shape->nodes.begin() + at);
+            s->prints.assign(k.shape->prints.begin(), k.shape->prints.begin() + at);
+            next.push_back(s);
+        }
+        for (const Piece& o : in) {
+            const bool own = fits(o);
+            const Follow f(*this, p0, own ? p0 : p0 + pn, own ? std::vector<V>() : o.p);
+            std::vector<uint32_t> ids(o.p.size());
+            for (size_t i = 0; i < ids.size(); ++i) ids[i] = uint32_t(i);
+            for (size_t k = 0; k < keys.size(); ++k) {
+                Shape_& s = *next[k];
+                if (int(k) == key || (!own && !pn)) { s.p.insert(s.p.end(), o.p.begin(), o.p.end()); s.nodes.push_back(o.part.nodes); s.prints.push_back(o.part.prints); continue; }
+                if (own) { s.p.insert(s.p.end(), o.poses[k].p.begin(), o.poses[k].p.end()); s.nodes.push_back(o.poses[k].nodes); s.prints.push_back(o.poses[k].prints); continue; }
+                std::vector<V> q(o.p.size());
+                for (size_t i = 0; i < q.size(); ++i) q[i] = f.by(i, p, keys[k].shape->p);
+                even(&q, o.tri);
+                for (size_t i = 0; i < q.size(); ++i) q[i] = o.p[i] + q[i];
+                s.p.insert(s.p.end(), q.begin(), q.end());
+                s.nodes.push_back(o.part.nodes); s.prints.push_back(o.part.prints);
+                if (s.nodes.back().empty() && s.prints.back().empty()) continue;
+                Piece bare;
+                bare.part.nodes.swap(s.nodes.back()); bare.part.prints.swap(s.prints.back());
+                bare = moved(bare, swing(o.p.data(), q.data(), ids).at(1));
+                s.nodes.back().swap(bare.part.nodes); s.prints.back().swap(bare.part.prints);
+            }
+        }
+        for (size_t k = 0; k < keys.size(); ++k) {
+            const Shape_& old = *keys[k].shape;
+            next[k]->p.insert(next[k]->p.end(), old.p.begin() + p0 + pn, old.p.end());
+            next[k]->nodes.insert(next[k]->nodes.end(), old.nodes.begin() + at + count, old.nodes.end());
+            next[k]->prints.insert(next[k]->prints.end(), old.prints.begin() + at + count, old.prints.end());
+            keys[k].shape = next[k];
+        }
     }
     for (size_t i = c0 + cn; i < tri.size(); ++i) tri[i] = tri[i] - pn + np;
     p.erase(p.begin() + p0, p.begin() + p0 + pn); p.insert(p.begin() + p0, v.begin(), v.end());
@@ -732,8 +775,10 @@ void Work::splice(int at, int put, std::vector<Piece>&& in, int then, bool with)
     s.at = at;
     s.put = int(in.size());
     s.active = active;
-    for (int k = at; k < at + put; ++k) s.old.push_back(m.piece(k));
+    s.keys = m.keys; s.key = m.key;
+    for (int k = at; k < at + put; ++k) { s.old.push_back(m.piece(k)); s.old.back().poses.clear(); }
     m.splice(at, put, in);
+    ++laid;
     active = std::max(0, std::min(then, int(m.parts.size()) - 1));
     done.push_back(std::move(s));
     undone.clear();
@@ -754,7 +799,7 @@ void Work::end() {
         return true;
     };
     now.prints.erase(std::remove_if(now.prints.begin(), now.prints.end(), same), now.prints.end());
-    if (now.id.empty() && now.prints.empty() && now.names.empty()) return;
+    if (now.id.empty() && now.prints.empty() && now.names.empty() && !now.keyed) return;
     if (bent) for (int side = 0; side < 2; ++side) {
         const int k = side ? other_ : active;
         if ((side && other_ == active) || k >= int(m.parts.size()) || m.parts[size_t(k)].nodes.empty()) continue;
@@ -778,7 +823,16 @@ void Work::trim() {
 void Work::replace(Mesh&& other) {
     std::vector<Piece> in;
     for (int k = 0; k < int(other.parts.size()); ++k) in.push_back(other.piece(k));
+    end();
+    std::vector<Key> was;
+    was.swap(m.keys);
+    const int old = m.key;
+    m.key = -1;
     splice(0, int(m.parts.size()), std::move(in), 0);
+    done.back().keys.swap(was);
+    done.back().key = old;
+    m.keys = std::move(other.keys);
+    m.key = other.key;
 }
 void Work::start(Mesh&& other) {
     open = false;
@@ -787,19 +841,27 @@ void Work::start(Mesh&& other) {
     active = 0;
     all_stale = true;
     ++count;
+    ++laid;
 }
 void Work::swap(Step& s) {
     if (s.whole) {
         std::vector<Piece> was;
+        std::vector<Key> keys;
+        keys.swap(m.keys);
+        std::swap(s.key, m.key);
         for (int k = s.at; k < s.at + s.put; ++k) was.push_back(m.piece(k));
         m.splice(s.at, s.put, s.old);
         s.put = int(s.old.size());
         s.old.swap(was);
+        m.keys.swap(s.keys);
+        s.keys.swap(keys);
+        ++laid;
         std::swap(s.active, active);
         saved.clear();
         all_stale = true;
         return;
     }
+    if (s.keyed) { m.keys.swap(s.keys); std::swap(m.key, s.key); }
     if (seen.size() != m.p.size()) { seen.assign(m.p.size(), 0); saved.assign(m.p.size(), 0); stroke = round = 0; }
     for (size_t k = 0; k < s.id.size(); ++k) { std::swap(m.p[s.id[k]], s.p[k]); std::swap(m.color[s.id[k]], s.color[k]); touched.push_back(s.id[k]); }
     for (auto& n : s.nodes) if (n.first < int(m.parts.size())) m.parts[size_t(n.first)].nodes.swap(n.second);

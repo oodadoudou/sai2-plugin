@@ -24,8 +24,9 @@ constexpr UINT_PTR WATCH = 1, PLAY = 2;
 constexpr int LOOK_EVERY = 5, SKIN = 1300, THUMB = 150, AT_ONCE = 6, FASTEST = 30, TOP_PX = 18, ROW_PX = 58, SIDE_PX = 86, EDGE_PX = 6;
 constexpr size_t ROOM = size_t(200) << 20;
 const wchar_t SHEET[] = L"Sai2PluginOnion";
-const wchar_t* const WAY_NAMES[] = {L"飘动", L"摆动", L"呼吸", L"浮动", L"抖动", L"弹跳", L"转圈", L"淡入淡出"};
-const icon::Id WAY_ICONS[] = {icon::LEAF, icon::BELL, icon::PULSE, icon::BALLOON, icon::VIBRATE, icon::HOP, icon::ROTATE, icon::SUN_DIM};
+const wchar_t* const WAY_NAMES[] = {L"飘动", L"摆动", L"呼吸", L"浮动", L"抖动", L"弹跳", L"转圈", L"淡入淡出", L"眨眼", L"移动"};
+const wchar_t* const EASE_NAMES[] = {L"缓动", L"匀速", L"回弹"};
+const icon::Id WAY_ICONS[] = {icon::LEAF, icon::BELL, icon::PULSE, icon::BALLOON, icon::VIBRATE, icon::HOP, icon::ROTATE, icon::SUN_DIM, icon::EYE, icon::MOVE};
 const wchar_t* const SIDE_NAMES[] = {L"下", L"上", L"左", L"右"};
 
 struct Want { uint64_t key; std::vector<uint32_t> ids; int longest; bool alone; film::Box part{0, 0, 1, 1}; };
@@ -80,7 +81,7 @@ Picture scaled(const Picture& p, int longest) {
 
 class Flip : public win::Window {
 public:
-    Flip() : Window(L"Sai2PluginFlip", L"动画", ToolSettings::FRAMES_, 820, 660, 700, 500) {}
+    Flip() : Window(L"Sai2PluginFlip", L"动画", ToolSettings::FRAMES_, 860, 680, 800, 500) {}
     void drop_sheet() { if (sheet_) DestroyWindow(sheet_); sheet_ = nullptr; UnregisterClassW(SHEET, module_); }
 private:
     cels::Sheet now;
@@ -100,7 +101,7 @@ private:
     int from_ = 0;
     std::wstring said;
 
-    enum Grab { NOTHING, RULER, CEL, HOLD, SPEED, MUCH, COUNT };
+    enum Grab { NOTHING, RULER, CEL, HOLD, SPEED, MUCH, COUNT, SHIFT_, GROW, ROLL };
     Grab grab = NOTHING;
     int grab_track = 0, grab_cel = 0, grab_hold = 1, drop_at = -1;
     POINT grab_from{};
@@ -115,6 +116,38 @@ private:
     cels::Parts base;
     film::Box box;
     std::vector<Shown> frames;
+    std::vector<film::Still> cut_;
+    film::Move grab_move{};
+    G::RectF shown{};
+    bool all_ = false;
+
+    int ticks() const { int n = 0; for (const film::Still& s : cut_) n += s.hold; return max(1, n); }
+    size_t still_at(int t) const { for (size_t i = 0; i < cut_.size(); ++i) { if (t < cut_[i].hold) return i; t -= cut_[i].hold; } return cut_.empty() ? 0 : cut_.size() - 1; }
+    int far_tick() const { return move_.enter ? 0 : ticks() - 1; }
+    G::PointF spot(film::Spot p) const {
+        const film::Spot q = film::target(move_, box, 1, p);
+        return {shown.X + q.x * shown.Width / float(max(1, base.w)), shown.Y + q.y * shown.Height / float(max(1, base.h))};
+    }
+    void outline(G::PointF* o) const {
+        const film::Spot c[4] = {{float(box.x0), float(box.y0)}, {float(box.x1), float(box.y0)}, {float(box.x1), float(box.y1)}, {float(box.x0), float(box.y1)}};
+        for (int i = 0; i < 4; ++i) o[i] = spot(c[i]);
+        const G::PointF top{(o[0].X + o[1].X) / 2, (o[0].Y + o[1].Y) / 2}, low{(o[2].X + o[3].X) / 2, (o[2].Y + o[3].Y) / 2};
+        const float l = max(1.0f, hypotf(top.X - low.X, top.Y - low.Y)), k = float(px(24)) / l;
+        o[4] = {top.X + (top.X - low.X) * k, top.Y + (top.Y - low.Y) * k};
+        o[5] = {(top.X + low.X) / 2, (top.Y + low.Y) / 2};
+    }
+    Grab handle(POINT p) const {
+        if (!moving || move_.way != film::SLIDE) return NOTHING;
+        G::PointF o[6];
+        outline(o);
+        const auto near_ = [&](G::PointF q) { return hypotf(q.X - float(p.x), q.Y - float(p.y)) < float(px(10)); };
+        if (near_(o[4])) return ROLL;
+        for (int i = 0; i < 4; ++i) if (near_(o[i])) return GROW;
+        if (near_(o[5])) return SHIFT_;
+        int side = 0;
+        for (int i = 0; i < 4; ++i) side += (o[(i + 1) % 4].X - o[i].X) * (float(p.y) - o[i].Y) - (o[(i + 1) % 4].Y - o[i].Y) * (float(p.x) - o[i].X) > 0 ? 1 : -1;
+        return abs(side) == 4 ? SHIFT_ : NOTHING;
+    }
 
     HWND sheet_ = nullptr;
     struct { POINT a, b; RECT r; uint64_t mark; } seen{};
@@ -184,7 +217,7 @@ private:
     }
 
     void take(const cels::Sheet& s) {
-        const bool first = !now.open;
+        const bool first = !now.open, with = now.track >= 0 && now.cel >= 0 && now.tracks[size_t(now.track)].at(tick_) == now.cel;
         now = s;
         plan = film::shots(now.tracks);
         run = film::order(int(plan.size()), settings->film_mode);
@@ -192,7 +225,7 @@ private:
         active = max(0, min(active, int(now.tracks.size()) - 1));
         tick_ = max(0, min(tick_, length - 1));
         if (now.track >= 0) active = now.track;
-        if ((now.chosen != last_chosen || first) && now.track >= 0 && now.cel >= 0 && !playing) {
+        if ((now.chosen != last_chosen || first || with) && now.track >= 0 && now.cel >= 0 && !playing) {
             const film::Track& t = now.tracks[size_t(now.track)];
             if (t.at(tick_) != now.cel) tick_ = t.start(now.cel);
             chase = true;
@@ -346,7 +379,7 @@ private:
     void advance() {
         const int passed = from_ + int(seconds(since) * fps());
         int t = 0;
-        if (moving) t = passed % count;
+        if (moving) t = passed % ticks();
         else {
             const int n = round();
             if (!n) { play(false); return; }
@@ -396,12 +429,21 @@ private:
     void hold(int track, int cel, int ticks) {
         const film::Cel c = now.tracks[size_t(track)].cels[size_t(cel)];
         ticks = max(1, min(film::MOST_HOLD, ticks));
+        if (all_) { std::vector<uint32_t> v; for (const film::Cel& o : now.tracks[size_t(track)].cels) v.push_back(o.id); change([v, ticks] { return cels::holds(v, ticks); }); return; }
         if (ticks == c.hold) return;
         change([c, ticks] { return cels::rename(c.id, film::with_hold(c.name, ticks)); });
     }
     void add() { if (const film::Cel* c = current()) { const uint32_t id = c->id; play(false); change([id] { return cels::add(id); }); } }
     void copy() { if (const film::Cel* c = current()) { const uint32_t id = c->id; play(false); change([id] { return cels::copy(id); }); } }
     void remove() { if (const film::Cel* c = current()) { const uint32_t id = c->id; play(false); change([id] { return cels::remove(id); }); } }
+    void turn_round() {
+        if (!any() || active >= int(now.tracks.size())) return;
+        std::vector<uint32_t> v;
+        for (const film::Cel& o : now.tracks[size_t(active)].cels) v.push_back(o.id);
+        play(false);
+        last_chosen = 0;
+        if (v.size() > 1) change([v] { return cels::reverse(v); });
+    }
     void start() { play(false); change([] { return cels::start(); }); }
 
     void enter() {
@@ -411,25 +453,33 @@ private:
         const uint32_t id = now.chosen;
         const auto v = any() ? ids(plan[size_t(shot_at(tick_))]) : std::vector<uint32_t>();
         auto p = std::make_shared<cels::Parts>();
-        auto ok = std::make_shared<bool>(false);
-        if (!bridge::run([=] { *ok = cels::parts(id, v, 720, p.get()); }, 20000) || !*ok) { said = L"没有读到画布，再试一次。"; return; }
+        if (!cels::read([=] { return cels::parts(id, v, 720, p.get()); })) { said = L"没有读到画布，再试一次。"; return; }
         const film::Box b = film::bounds(p->own.data(), p->w, p->h);
         if (b.empty()) { said = L"这个图层是空的，先画点东西。"; return; }
+        const float w = float(b.x1 - b.x0), left = (float(b.x0) + w / 2) / w, right = (float(p->w) - float(b.x0)) / w - 0.5f;
+        move_.dx = left >= right ? -min(1.2f, left) : min(1.2f, right); move_.dy = 0; move_.grow = 1; move_.angle = 0;
         base = std::move(*p); box = b; moved = id; moving = true; said.clear(); tick_ = 0;
         fresh_frames();
         play(true);
     }
     void leave() { play(false); moving = false; frames.clear(); base = cels::Parts(); tick_ = 0; }
-    void fresh_frames() { frames.assign(size_t(count), nullptr); make_frames(1); }
+    void fresh_frames() {
+        move_.pace = max(1, (fps() + 6) / 12);
+        cut_ = film::stills(move_, count);
+        tick_ %= ticks();
+        frames.assign(cut_.size(), nullptr);
+        make_frames(1);
+    }
     void make_frames(int most) {
-        for (int k = 0; k < count && most > 0; ++k) {
-            const int i = (tick_ + k) % count;
+        const int n_ = int(cut_.size()), at_ = int(still_at(tick_));
+        for (int k = 0; k < n_ && most > 0; ++k) {
+            const int i = (at_ + k) % n_;
             if (frames[size_t(i)]) continue;
             --most;
             auto p = std::make_shared<Picture>();
             p->w = base.w; p->h = base.h; p->px = base.below;
             std::vector<uint16_t> own(base.own.size());
-            film::warp(base.own.data(), base.w, base.h, box, move_, float(i) / float(count), own.data());
+            film::warp(base.own.data(), base.w, base.h, box, move_, cut_[size_t(i)].t, own.data());
             std::vector<uint32_t> flat(p->px.size());
             for (size_t n = 0; n < flat.size(); ++n) { const uint16_t* q = &own[n * 4]; if (const int a = q[3]) { uint32_t c = uint32_t((a * 255 + 8192) >> 14) << 24; for (int s = 0; s < 3; ++s) c |= uint32_t(min(255, (int(q[s]) * 255 + a / 2) / a)) << (8 * s); flat[n] = c; } }
             over(p->px.data(), flat.data(), flat.size());
@@ -452,7 +502,7 @@ private:
         play(false);
         if (!any()) return;
         std::vector<form::Field> f{{L"格式", L"GIF"}, {L"大小", L"画布大小"}, {L"范围", L"整张画布"}, {L"背景", L"透明"}, {L"播放", L"一直循环"}};
-        f[0].choice = {L"GIF", L"APNG", L"MP4", L"一张张 PNG"};
+        f[0].choice = {L"GIF", L"APNG", L"MP4", L"一张张 PNG", L"拼成一张图"};
         f[1].choice = {L"画布大小", L"表情 240 × 240", L"长边 1080", L"长边 800", L"长边 500", L"长边 320", L"长边 128"};
         for (int k : {8, 4, 2}) if (max(now.w, now.h) * k <= 2048) f[1].choice.insert(f[1].choice.begin() + 1, L"放大 " + std::to_wstring(k) + L" 倍");
         f[2].choice = {L"整张画布", L"只留画的部分"};
@@ -465,9 +515,10 @@ private:
         const int number = digit == std::wstring::npos ? 0 : _wtoi(size.c_str() + digit), longest = size[0] == L'放' ? -number : number, rounds = _wtoi(f[4].value.c_str());
         const int how = (f[2].value == L"只留画的部分" ? CUT_OFF : 0) | (size[0] == L'表' ? SQUARE : 0);
         const bool film_ = kind == L"MP4", many = kind == L"一张张 PNG", white = film_ || f[3].value == L"白色";
+        const bool sheet = kind == L"拼成一张图";
         std::wstring path = kind == L"GIF" ? L"动画.gif" : film_ ? L"动画.mp4" : L"动画.png";
         if (many ? !form::folder(self, L"每一帧存成一张 PNG，放在哪个文件夹", &path)
-                 : !form::file(self, true, L"导出动画", kind == L"GIF" ? L"GIF 动画 (*.gif)\0*.gif\0\0" : film_ ? L"MP4 视频 (*.mp4)\0*.mp4\0\0" : L"APNG 动画 (*.png)\0*.png\0\0", kind == L"GIF" ? L"gif" : film_ ? L"mp4" : L"png", &path)) return;
+                 : !form::file(self, true, L"导出动画", kind == L"GIF" ? L"GIF 动画 (*.gif)\0*.gif\0\0" : film_ ? L"MP4 视频 (*.mp4)\0*.mp4\0\0" : sheet ? L"PNG 图片 (*.png)\0*.png\0\0" : L"APNG 动画 (*.png)\0*.png\0\0", kind == L"GIF" ? L"gif" : film_ ? L"mp4" : L"png", &path)) return;
         write(kind, path, longest, white, rounds, how);
     }
     void write(const std::wstring& kind, const std::wstring& path, int longest, bool white, int rounds, int how) {
@@ -493,8 +544,7 @@ private:
             for (const film::Shot& s : plan) {
                 const auto v = ids(s);
                 auto p = std::make_shared<Picture>();
-                auto ok = std::make_shared<bool>(false);
-                if (!bridge::run([=] { *ok = cels::picture(v, 1 << 30, p.get()); }, 60000) || !*ok) { said = L"没有读到画布，再试一次。"; return; }
+                if (!cels::read([=] { return cels::picture(v, 1 << 30, p.get()); }, 60000)) { said = L"没有读到画布，再试一次。"; return; }
                 const RECT d = drawn(*p);
                 if (d.right) part = {min(part.left, d.left), min(part.top, d.top), max(part.right, d.right), max(part.bottom, d.bottom)};
             }
@@ -503,9 +553,8 @@ private:
         for (const film::Shot& s : plan) {
             const auto v = ids(s);
             auto p = std::make_shared<Picture>();
-            auto ok = std::make_shared<bool>(false);
             const int most = longest > 0 && !(how & CUT_OFF) ? longest : 1 << 30;
-            if (!bridge::run([=] { *ok = cels::picture(v, most, p.get()); }, 60000) || !*ok) { said = L"没有读到画布，再试一次。"; return; }
+            if (!cels::read([=] { return cels::picture(v, most, p.get()); }, 60000)) { said = L"没有读到画布，再试一次。"; return; }
             if (how & CUT_OFF) *p = cut(*p, part.left, part.top, part.right - part.left, part.bottom - part.top);
             const int up = how & SQUARE && longest > 0 ? longest / max(1, max(p->w, p->h)) : -longest;
             Picture q = up > 1 ? larger(*p, up) : scaled(*p, longest);
@@ -521,6 +570,19 @@ private:
             int n = 0;
             for (size_t i = 0; i < pics.size(); ++i) for (int k = 0; k < plan[i].ticks; ++k) { wchar_t t[16]; swprintf(t, 16, L"_%03d.png", ++n); good &= win::save_png(stem + t, pics[i].px.data(), w, h, !white); }
             said = good ? L"存好了，" + std::to_wstring(n) + L" 张。" : L"有几张没有保存成功，可能磁盘满了。";
+            return;
+        }
+        if (kind == L"拼成一张图") {
+            int least = 0;
+            for (const film::Shot& s : plan) { int a = s.ticks, b = least; while (b) { const int c = a % b; a = b; b = c; } least = a; }
+            std::vector<int> each;
+            for (size_t i = 0; i < plan.size(); ++i) for (int k = 0; k < plan[i].ticks / max(1, least); ++k) each.push_back(int(i));
+            const int n = int(each.size()), across = max(1, min(n, int(ceil(sqrt(double(n) * h / w))))), down_ = (n + across - 1) / across;
+            if (w * across > 16384 || h * down_ > 16384 || double(w) * across * h * down_ > 1.2e8) { said = L"拼起来太大，换小一点的尺寸再导出。"; return; }
+            Picture all;
+            all.w = w * across; all.h = h * down_; all.px.assign(size_t(all.w) * size_t(all.h), white ? 0xffffffff : 0);
+            for (int i = 0; i < n; ++i) for (int y = 0; y < h; ++y) memcpy(&all.px[size_t(i / across * h + y) * size_t(all.w) + size_t(i % across * w)], &pics[size_t(each[size_t(i)])].px[size_t(y) * size_t(w)], size_t(w) * 4);
+            said = win::save_png(path, all.px.data(), all.w, all.h, !white) ? L"存好了，一行 " + std::to_wstring(across) + L" 张，共 " + std::to_wstring(n) + L" 张，每张 " + std::to_wstring(w) + L" × " + std::to_wstring(h) + L"。" : L"没有保存成功，可能磁盘满了。";
             return;
         }
         if (film_) {
@@ -575,6 +637,7 @@ private:
         if (PtInRect(&speed, p)) grab = SPEED;
         else if (moving && PtInRect(&much_, p)) grab = MUCH;
         else if (moving && PtInRect(&count_, p)) grab = COUNT;
+        else if (const Grab h = handle(p)) { grab = h; grab_from = p; grab_move = move_; play(false); tick_ = far_tick(); again(); return; }
         else if (!moving && any() && PtInRect(&strip, p)) {
             for (const Block& b : blocks) if (PtInRect(&b.r, p)) {
                 grab_track = b.track; grab_cel = b.cel; grab_from = p; drop_at = -1;
@@ -591,9 +654,27 @@ private:
     }
     void drag(POINT p) override {
         switch (grab) {
-        case SPEED: { const int was = fps(), f = 1 + int(part(speed, p.x) * (FASTEST - 1) + 0.5f); if (f != was) { if (playing) { from_ = moving ? tick_ : played(); since = clock(); } settings->film_fps = f; again(); } break; }
+        case SPEED: { const int was = fps(), f = 1 + int(part(speed, p.x) * (FASTEST - 1) + 0.5f); if (f != was) { if (playing) { from_ = moving ? tick_ : played(); since = clock(); } settings->film_fps = f; if (moving && move_.way == film::BLINK) fresh_frames(); again(); } break; }
         case MUCH: { const float m = part(much_, p.x); if (fabsf(m - move_.much) > 0.004f) { move_.much = m; fresh_frames(); again(); } break; }
-        case COUNT: { const int n = 4 + int(part(count_, p.x) * 20 + 0.5f); if (n != count) { count = n; tick_ %= n; fresh_frames(); again(); } break; }
+        case COUNT: { const int n = 4 + int(part(count_, p.x) * 20 + 0.5f); if (n != count) { count = n; fresh_frames(); again(); } break; }
+        case SHIFT_: case GROW: case ROLL: {
+            if (shown.Width < 1) break;
+            const float k = float(base.w) / shown.Width;
+            move_ = grab_move;
+            if (grab == SHIFT_) { move_.dx += float(p.x - grab_from.x) * k / float(box.x1 - box.x0); move_.dy += float(p.y - grab_from.y) * k / float(box.y1 - box.y0); }
+            else {
+                G::PointF o[6];
+                outline(o);
+                const float ax = float(grab_from.x) - o[5].X, ay = float(grab_from.y) - o[5].Y, bx = float(p.x) - o[5].X, by = float(p.y) - o[5].Y;
+                if (grab == GROW) move_.grow = max(0.05f, min(8.0f, move_.grow * hypotf(bx, by) / max(1.0f, hypotf(ax, ay))));
+                else {
+                    move_.angle += atan2f(ax * by - ay * bx, ax * bx + ay * by);
+                    if (GetKeyState(VK_SHIFT) < 0) move_.angle = floorf(move_.angle / 0.2617994f + 0.5f) * 0.2617994f;
+                }
+            }
+            tick_ = far_tick(); fresh_frames(); again();
+            break;
+        }
         case RULER: { const int t = tick_of(p.x); if (t != tick_) { tick_ = t; again(); } break; }
         case HOLD: {
             const int start = strip.left + px(SIDE_PX) - scroll + now.tracks[size_t(grab_track)].start(grab_cel) * px(unit);
@@ -615,16 +696,17 @@ private:
         const Grab was = grab;
         grab = NOTHING;
         if (was == HOLD) hold(grab_track, grab_cel, grab_hold);
+        if (was == SHIFT_ || was == GROW || was == ROLL) play(true);
         if (was == RULER) see();
         if (was == CEL && drop_at >= 0) {
             const int to = drop_at > grab_cel ? drop_at - 1 : drop_at, from = grab_cel;
             drop_at = -1;
-            if (to != from && grab_track < int(now.tracks.size())) { const auto& c = now.tracks[size_t(grab_track)].cels; const uint32_t a = c[size_t(from)].id, b = c[size_t(to)].id; const bool above = to > from; change([=] { return cels::move(a, b, above); }); }
+            if (to != from && grab_track < int(now.tracks.size())) { const auto& c = now.tracks[size_t(grab_track)].cels; const uint32_t a = c[size_t(from)].id, b = c[size_t(to)].id; const bool above = to > from; last_chosen = 0; change([=] { return cels::move(a, b, above); }); }
         }
         again();
     }
     void hover(POINT p) override {
-        if (moving) return;
+        if (moving) { if (const Grab h = handle(p)) SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(h == SHIFT_ ? IDC_SIZEALL : h == ROLL ? IDC_HAND : IDC_CROSS))); return; }
         for (const Block& b : blocks) if (PtInRect(&b.r, p) && p.x >= b.r.right - px(EDGE_PX)) SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_SIZEWE)));
     }
     void wheel(POINT p, int by) override {
@@ -664,6 +746,7 @@ private:
         const int w = max(1, int(p.w * k)), h = max(1, int(p.h * k)), x = (screen.left + screen.right - w) / 2, y = (screen.top + screen.bottom - h) / 2;
         G::SolidBrush paper(G::Color(255, 255, 255));
         g.FillRectangle(&paper, x, y, w, h);
+        shown = {float(x), float(y), float(w), float(h)};
         G::Bitmap pic(p.w, p.h, p.w * 4, PixelFormat32bppARGB, reinterpret_cast<BYTE*>(p.px.data()));
         g.SetInterpolationMode(k >= 2 && p.w == now.w ? G::InterpolationModeNearestNeighbor : playing ? G::InterpolationModeBilinear : G::InterpolationModeHighQualityBilinear);
         g.SetPixelOffsetMode(G::PixelOffsetModeHalf);
@@ -747,6 +830,18 @@ private:
         int x = m;
         for (int i = 0; i < film::WAYS; ++i) x = tag(g, x, y, WAY_ICONS[i], WAY_NAMES[i], [this, i] { move_.way = i; fresh_frames(); }, move_.way == i);
         y += px(36); x = m;
+        const int w = px(76);
+        labeled(g, {right - w, y, right, y + px(26)}, icon::CHECK, L"生成", [this] { build(); }, true);
+        labeled(g, {right - w * 2 - px(6), y, right - w - px(6), y + px(26)}, icon::CLOSE, L"取消", [this] { leave(); });
+        if (move_.way == film::SLIDE) {
+            x = tag(g, x, y, icon::IMPORT, L"进场", [this] { move_.enter = true; fresh_frames(); }, move_.enter);
+            x = tag(g, x, y, icon::EXPORT, L"离场", [this] { move_.enter = false; fresh_frames(); }, !move_.enter) + px(8);
+            for (int i = 0; i < film::EASES; ++i) x = row(g, x, y, EASE_NAMES[i], [this, i] { move_.ease = i; fresh_frames(); }, move_.ease == i);
+            x = tag(g, x + px(8), y, icon::SUN_DIM, L"渐隐", [this] { move_.fade = !move_.fade; fresh_frames(); }, move_.fade) + px(8);
+            count_ = {x, y - px(5), x + px(130), y + px(27)};
+            slider(g, count_, L"张数", std::to_wstring(count), float(count - 4) / 20);
+            return;
+        }
         const bool rooted = film::rooted(move_.way), much = move_.way != film::TURNING;
         text(g, move_.way == film::FLOAT || move_.way == film::BOUNCE ? L"从" : L"固定", {x, y, x + px(34), y + px(26)}, px(12), rooted ? soft() : mix(back(), ink(), 0.35), 0); x += px(34);
         for (int i = 0; i < film::SIDES; ++i) x = row(g, x, y, SIDE_NAMES[i], [this, i] { move_.side = i; fresh_frames(); }, rooted && move_.side == i, rooted);
@@ -755,10 +850,10 @@ private:
         slider(g, much_, L"幅度", much ? std::to_wstring(int(move_.much * 100 + 0.5f)) : L"一整圈", much ? move_.much : 1.0f);
         if (!much) much_ = {};
         count_ = {x, y - px(5), x + px(130), y + px(27)}; x += px(146);
-        slider(g, count_, L"张数", std::to_wstring(count), float(count - 4) / 20);
-        const int w = px(76);
-        labeled(g, {right - w, y, right, y + px(26)}, icon::CHECK, L"生成", [this] { build(); }, true);
-        labeled(g, {right - w * 2 - px(6), y, right - w - px(6), y + px(26)}, icon::CLOSE, L"取消", [this] { leave(); });
+        wchar_t gap[32];
+        swprintf(gap, 32, L"%.1f 秒", cut_.empty() ? 0.0 : double(cut_[0].hold) / fps());
+        const bool wink = move_.way == film::BLINK;
+        slider(g, count_, wink ? L"间隔" : L"张数", wink ? gap : std::to_wstring(count), float(count - 4) / 20);
     }
     void paint(G::Graphics& g, Buffer& b) override {
         const int m = px(10), rows = moving || !any() ? 0 : max(1, min(3, int(now.tracks.size()))), low = moving ? px(76) : px(40), band = rows ? px(TOP_PX) + rows * px(ROW_PX) + px(4) : 0;
@@ -768,12 +863,33 @@ private:
         G::SolidBrush floor(argb(host.look(theme::CANVAS)));
         g.FillRectangle(&floor, INT(screen.left), INT(screen.top), INT(screen.right - screen.left), INT(screen.bottom - screen.top));
         Shown p;
-        if (moving) p = frames[size_t(tick_ % count)];
+        if (moving) p = frames[still_at(tick_ % ticks())];
         else if (any()) p = kept_picture(key(plan[size_t(shot_at(tick_))]));
         else p = kept_picture(key_of({now.rest, 5}));
         if (p) last_picture = p;
         if (last_picture && now.open) picture(g, *last_picture);
         else text(g, now.open ? L"正在读画布 ..." : L"先在 SAI2 里新建或打开一张画布", screen, px(13), soft());
+
+        if (moving && move_.way == film::SLIDE && shown.Width > 1) {
+            G::PointF o[6];
+            outline(o);
+            const uint32_t blue = 0x2f7fe0;
+            g.SetClip(G::Rect(screen.left, screen.top, screen.right - screen.left, screen.bottom - screen.top));
+            g.SetSmoothingMode(G::SmoothingModeAntiAlias);
+            G::Pen line(argb(blue), float(px(2)) * 0.75f), path(argb(blue, 150), float(px(2)) * 0.75f);
+            path.SetDashStyle(G::DashStyleDash);
+            G::SolidBrush white(argb(0xffffff)), full(argb(blue));
+            const G::PointF home{shown.X + float(box.x0 + box.x1) / 2 * shown.Width / float(base.w), shown.Y + float(box.y0 + box.y1) / 2 * shown.Height / float(base.h)};
+            g.DrawLine(&path, home, o[5]);
+            g.DrawPolygon(&line, o, 4);
+            g.DrawLine(&line, G::PointF((o[0].X + o[1].X) / 2, (o[0].Y + o[1].Y) / 2), o[4]);
+            const float r = float(px(5));
+            for (int i = 0; i < 4; ++i) { g.FillRectangle(&white, o[i].X - r, o[i].Y - r, r * 2, r * 2); g.DrawRectangle(&line, o[i].X - r, o[i].Y - r, r * 2, r * 2); }
+            g.FillEllipse(&full, o[4].X - r, o[4].Y - r, r * 2, r * 2);
+            g.FillEllipse(&full, home.X - r * 0.7f, home.Y - r * 0.7f, r * 1.4f, r * 1.4f);
+            g.SetSmoothingMode(G::SmoothingModeDefault);
+            g.ResetClip();
+        }
 
         const bool ready = moving || any();
         int x = m;
@@ -787,7 +903,7 @@ private:
         speed = {x + px(4), bar - px(4), x + px(134), bar + px(27)};
         slider(g, speed, L"速度", std::to_wstring(fps()) + L" fps", float(fps() - 1) / (FASTEST - 1));
         x = speed.right + px(12);
-        const int n = moving ? count : length;
+        const int n = moving ? ticks() : length;
         int right = b.w - m;
         if (!moving) {
             const int after = right - px(40), before = after - px(46);
@@ -820,6 +936,8 @@ private:
             x = row(g, x, y, icon::MINUS, L"少停一格", [by] { by(-1); }, false, c && c->hold > 1);
             text(g, std::to_wstring(c ? c->hold : 1), {x - px(4), y, x + px(20), y + px(26)}, px(13), ink()); x += px(22);
             x = row(g, x, y, icon::PLUS, L"多停一格", [by] { by(1); }, false, c != nullptr);
+            x = tag(g, x, y, icon::COLUMNS, L"整段", [this] { all_ = !all_; }, all_);
+            x = tag(g, x, y, icon::REFRESH, L"倒放", [this] { turn_round(); });
             x += px(8);
         }
         x = tag(g, x, y, icon::FOLDER_PLUS, L"新建动画", [this] { start(); }, !any() && now.open, now.open && now.track < 0);
@@ -831,6 +949,7 @@ private:
 #ifdef PLUGIN_DEV
 public:
     std::wstring test_write(const std::wstring& kind, const std::wstring& path, int longest, bool white, int rounds, int how) { write(kind, path, longest, white, rounds, how); return said; }
+    POINT test_spot(int i) { G::PointF o[6]; outline(o); return {LONG(o[i].X + 0.5f), LONG(o[i].Y + 0.5f)}; }
 #endif
 };
 Flip& flip() { static Flip w; return w; }
@@ -839,4 +958,5 @@ win::Window& extras::flipbook() { return flip(); }
 void extras::before_unload() { flip().drop_sheet(); }
 #ifdef PLUGIN_DEV
 std::wstring extras::flip_write(const std::wstring& kind, const std::wstring& path, int longest, bool white, int rounds, int how) { return flip().test_write(kind, path, longest, white, rounds, how); }
+POINT extras::flip_spot(int i) { return flip().test_spot(i); }
 #endif

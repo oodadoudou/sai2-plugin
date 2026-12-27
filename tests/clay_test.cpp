@@ -63,6 +63,7 @@ struct Fbx {
 static Fbx prop(const char* n, std::vector<double> v) { Fbx p("P"); p.text(n).text("").text("").text(""); for (double x : v) p.number(x); return p; }
 static bool near_v(V a, V b) { return length(a - b) < 2e-3f; }
 
+static size_t p_last(const Mesh& m) { return m.p.size() - 3; }
 int main() {
     Work w;
     const double t0 = now();
@@ -596,6 +597,157 @@ int main() {
             Mesh back;
             CHECK(load(file, &back, nullptr) && back.parts.size() == big.parts.size() && back.parts[1].name == big.parts[1].name && back.p.size() == big.p.size() && !memcmp(back.p.data(), big.p.data(), big.p.size() * sizeof(V)) && back.color == big.color && back.tri == big.tri && back.parts.back().kind == COMIC);
         }
+    }
+    {
+        const auto gap = [](V a, V b) { return length(a - b); };
+        Swing s;
+        s.axis = unit({1, 2, -0.5f}); s.angle = 2.2f; s.grow = 1.4f; s.by = {0.3f, -0.8f, 0.5f};
+        Mesh ball;
+        make(BALL, 40, &ball);
+        std::vector<V> to;
+        std::vector<uint32_t> ids;
+        for (V v : ball.p) { ids.push_back(uint32_t(ids.size())); to.push_back(s.at(1)(v)); }
+        const Swing f = swing(ball.p.data(), to.data(), ids);
+        CHECK(fabsf(f.angle - 2.2f) < 1e-3f && gap(f.axis, s.axis) < 1e-3f && fabsf(f.grow - 1.4f) < 1e-3f && gap(f.by, s.by) < 2e-3f);
+        for (float grow : {1.0f, 0.6f}) for (float angle : {0.0f, 0.4f, 3.0f}) {
+            Swing q = s; q.grow = grow; q.angle = angle;
+            const V p{0.2f, 0.5f, -0.7f};
+            V twice = q.at(0.5f)(q.at(0.5f)(p)), once = q.at(1)(p);
+            CHECK(gap(twice, once) < 1e-5f && gap(q.at(0)(p), p) < 1e-6f && gap(q.at(0.3f)(q.at(0.7f)(p)), once) < 1e-5f);
+        }
+
+        Work w;
+        Mesh m;
+        make(BALL, 60, &m);
+        w.start(std::move(m));
+        Mesh arm;
+        make(PILL, 40, &arm);
+        Matrix x; for (float& r : x.r) r *= 0.3f; x.by = {1.2f, 0, 0};
+        w.splice(1, 0, {moved(arm.piece(0), x)}, 1);
+        const std::vector<V> rest = w.m.p;
+        w.add_key(Look(), false);
+        CHECK(w.m.keys.size() == 2 && w.m.key == 1 && w.m.keys[0].shape->p.size() == w.m.p.size());
+        const V joint{0.9f, 0, 0};
+        V middle;
+        w.pose(&middle);
+        Motion turn_; turn_.middle = joint; turn_.axis = {0, 0, 1}; turn_.angle = 1.5f;
+        w.pose(turn_);
+        w.end();
+        const std::vector<V> up = w.m.p;
+        w.write_key(Look(), false);
+        CHECK(w.m.same(*w.m.keys[1].shape) && w.m.keys[0].shape->p[5].x == rest[5].x);
+        {
+            const Between b(w.m, w.m.keys[0], w.m.keys[1]);
+            Mesh o = w.m;
+            float worst = 0, still = 0;
+            b.at(0.5f, &o);
+            uint32_t p0, p1;
+            w.m.range(1, &p0, &p1);
+            Motion half = turn_; half.angle = 0.75f;
+            for (uint32_t i = 0; i < p1; ++i) if (i < p0) still = std::max(still, gap(o.p[i], rest[i])); else worst = std::max(worst, gap(o.p[i], half(rest[i], 1)));
+            CHECK(worst < 1e-3f && still == 0);
+            b.at(0, &o); CHECK(!memcmp(o.p.data(), rest.data(), rest.size() * sizeof(V)));
+            b.at(1, &o); CHECK(!memcmp(o.p.data(), up.data(), up.size() * sizeof(V)));
+        }
+        CHECK(w.undo() && w.m.key == 1 && !memcmp(w.m.p.data(), rest.data(), rest.size() * sizeof(V)) && w.m.same(*w.m.keys[1].shape));
+        CHECK(w.redo() && !memcmp(w.m.p.data(), up.data(), up.size() * sizeof(V)) && w.m.same(*w.m.keys[1].shape));
+        w.to_key(0);
+        CHECK(w.m.key == 0 && !memcmp(w.m.p.data(), rest.data(), rest.size() * sizeof(V)));
+        CHECK(w.undo() && w.m.key == 1 && w.m.same(*w.m.keys[1].shape) && w.redo() && w.m.key == 0);
+        w.add_key(Look(), false);
+        CHECK(w.m.keys.size() == 3 && w.m.key == 1 && w.m.keys[2].shape->p[p_last(w.m)].x == up[p_last(w.m)].x);
+        w.shift_key(2, 0);
+        CHECK(w.m.key == 2 && w.m.keys[0].shape->p[p_last(w.m)].x == up[p_last(w.m)].x);
+        w.drop_key(2);
+        CHECK(w.m.keys.size() == 2 && w.m.key == 1);
+        CHECK(w.undo() && w.m.keys.size() == 3 && w.redo() && w.m.keys.size() == 2);
+
+        const auto near_to = [&](const Work& k, int key, int part, float most) {
+            uint32_t p0, p1;
+            k.m.range(part, &p0, &p1);
+            float far_ = 0;
+            const std::vector<V>&a = k.m.keys[size_t(key)].shape->p, &b = k.m.p;
+            for (uint32_t i = p0; i < p1; ++i) far_ = std::max(far_, gap(a[i], turn_(b[i], 1)));
+            if (far_ >= most) printf("off by %g\n", double(far_));
+            return far_ < most;
+        };
+        CHECK(near_to(w, 0, 1, 1e-4f));
+        Mesh fine;
+        CHECK(remesh(w.m.only({1}), 90, &fine) == FINE);
+        w.splice(1, 1, {fine.piece(0)}, 1);
+        CHECK(w.m.keys[0].shape->p.size() == w.m.p.size() && near_to(w, 0, 1, 0.012f));
+        CHECK(w.undo() && near_to(w, 0, 1, 1e-4f) && w.redo());
+        Piece thin = w.m.piece(1);
+        CHECK(thin.poses.size() == 2 && refine(&thin, 0.004f) && thin.poses[0].p.size() == thin.p.size());
+        w.splice(1, 1, {thin}, 1);
+        CHECK(near_to(w, 0, 1, 0.012f));
+        w.splice(2, 0, {moved(w.m.piece(1), {{-1, 0, 0, 0, 1, 0, 0, 0, 1}, {}})}, 1);
+        CHECK(w.m.keys[0].shape->nodes.size() == 3 && w.m.keys[0].shape->p.size() == w.m.p.size());
+        { uint32_t a, b, c, d; w.m.range(1, &a, &b); w.m.range(2, &c, &d); const auto& p = w.m.keys[0].shape->p; CHECK(d - c == b - a && gap(p[c + 9], {-p[a + 9].x, p[a + 9].y, p[a + 9].z}) < 1e-6f); }
+        w.splice(0, 1, {}, 0);
+        CHECK(w.m.keys[0].shape->p.size() == w.m.p.size() && w.m.keys[1].shape->prints.size() == 2);
+
+        w.m.keys[0].look.zoom = 2.5f;
+        auto pic = std::make_shared<Picture>(); pic->w = 2; pic->h = 1; pic->px = {0xff112233, 0x80445566};
+        Print stamp = Print::project({0, 0, 5}, {1, 0, 0}, {0, 1, 0}, {0, 0, -1}, 0, 0, 0.1f, 0.1f, 0); stamp.of = pic; stamp.far_ = 9;
+        w.begin_prints(); w.m.parts[0].prints.push_back(stamp); w.end();
+        w.write_key(Look(), false);
+        const std::string file = save(w.m, Look());
+        Mesh back;
+        CHECK(file[6] == '5' && load(file, nullptr, nullptr) && load(file, &back, nullptr) && back.keys.size() == 2 && back.key == w.m.key && back.keys[0].look.zoom == 2.5f);
+        for (size_t k = 0; k < 2; ++k) CHECK(back.keys[k].shape->p.size() == w.m.p.size() && !memcmp(back.keys[k].shape->p.data(), w.m.keys[k].shape->p.data(), w.m.p.size() * sizeof(V)) && back.keys[k].shape->prints[0].size() == w.m.keys[k].shape->prints[0].size());
+        CHECK(back.keys[size_t(back.key)].shape->prints[0][0].of->px == pic->px);
+        for (size_t cut : {size_t(1), size_t(12), file.size() / 3, file.size() / 2}) CHECK(!load(file.substr(0, file.size() - cut), nullptr, nullptr));
+        Mesh plain;
+        make(CUBE, 30, &plain);
+        w.replace(std::move(plain));
+        CHECK(w.m.keys.empty() && w.m.key == -1 && w.undo() && w.m.keys.size() == 2 && w.m.keys[0].shape->p.size() == w.m.p.size());
+        w.replace(std::move(back));
+        CHECK(w.m.keys.size() == 2 && w.m.same(*w.m.keys[size_t(w.m.key)].shape));
+
+        {
+            Work u;
+            make(BALL, 60, &m);
+            u.start(std::move(m));
+            make(PILL, 40, &arm);
+            u.splice(1, 0, {moved(arm.piece(0), x)}, 1);
+            u.add_key(Look(), false);
+            u.pose(&middle);
+            u.pose(turn_);
+            u.end();
+            Mesh all;
+            CHECK(combine(u.m.only({0, 1}), Mesh(), TOGETHER, cell_of(u.m), &all) == FINE);
+            u.splice(0, 2, {all.piece(0)}, 0);
+            Motion home = turn_; home.angle = -1.5f;
+            float body = 0, hand = 0;
+            for (size_t i = 0; i < u.m.p.size(); ++i) {
+                const V v = u.m.p[i], k = u.m.keys[0].shape->p[i], h = home(v, 1);
+                if (length(v) > 1.05f && h.x > 1.1f) hand = std::max(hand, gap(k, h)); else if (length(v) < 1.001f && v.y < 0) body = std::max(body, gap(k, v));
+            }
+            CHECK(body < 0.01f && hand > 0 && hand < 0.03f);
+            if (!(body < 0.01f && hand < 0.03f)) printf("joined: body %g, hand %g\n", double(body), double(hand));
+        }
+
+        Work one;
+        make(PILL, 70, &m);
+        one.start(std::move(m));
+        for (uint32_t& c : one.m.color) c &= 0xffffff;
+        for (size_t i = 0; i < one.m.p.size(); ++i) { const float k = std::min(1.0f, std::max(0.0f, (0.25f - one.m.p[i].y) / 0.2f)); one.m.color[i] |= uint32_t(k * 255) << 24; }
+        const std::vector<V> was = one.m.p;
+        one.add_key(Look(), false);
+        one.pose(&middle);
+        Motion bow; bow.middle = middle; bow.axis = {0, 0, 1}; bow.angle = 1.4f;
+        one.pose(bow);
+        one.end();
+        one.write_key(Look(), false);
+        const Between b(one.m, one.m.keys[0], one.m.keys[1]);
+        Mesh o = one.m;
+        b.at(0.5f, &o);
+        Motion half = bow; half.angle = 0.7f;
+        float tip = 0, foot = 0;
+        for (size_t i = 0; i < was.size(); ++i) { const float k = free_of(one.m.color[i]); if (k >= 1) tip = std::max(tip, gap(o.p[i], half(was[i], 1))); if (k <= 0) foot = std::max(foot, gap(o.p[i], was[i])); }
+        printf("bent part way: tip off by %g, foot by %g\n", double(tip), double(foot));
+        CHECK(tip < 0.03f && foot == 0);
     }
     printf("%d checks, %d failed\n", checks, failed);
     return failed != 0;

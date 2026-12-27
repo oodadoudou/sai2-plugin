@@ -106,6 +106,7 @@ void look(uint64_t known, Sheet* o) {
 bool show(const std::vector<uint32_t>& ids, bool all) { for (Page& p : pages) p.on = all || std::count(ids.begin(), ids.end(), p.cel.id); return true; }
 bool go(uint32_t id, const std::wstring&) { chosen = id; return true; }
 bool picture(const std::vector<uint32_t>& ids, int longest, win::Picture* o) { *o = draw(ids, !bare); shrink(o, longest); return true; }
+bool read(std::function<bool()> f, DWORD) { return f(); }
 bool drawn(win::Picture*) { return false; }
 bool alone(uint32_t id, int longest, win::Picture* o) { *o = draw({id}, false); shrink(o, longest); return true; }
 bool parts(uint32_t id, const std::vector<uint32_t>&, int longest, Parts* o) {
@@ -137,7 +138,10 @@ std::vector<uint32_t> hide(const std::vector<uint32_t>&) { return {}; }
 void unhide(const std::vector<uint32_t>&) {}
 void veil(const std::vector<uint32_t>&) {}
 void lift() {}
-bool animate(uint32_t id, const film::Move&, int count) { int t, c; if (!place(id, &t, &c)) return false; for (int i = 1; i < count; ++i) fresh(t, size_t(c + i), sinf(float(i) / float(count) * 3.14f), 0, std::to_wstring(i + 1), 1); return true; }
+film::Move last;
+bool holds(const std::vector<uint32_t>& ids, int hold) { for (uint32_t id : ids) { int t, c; if (!place(id, &t, &c)) return false; tracks[size_t(t)].cels[size_t(c)].hold = hold; } ++version; return true; }
+bool reverse(const std::vector<uint32_t>& ids) { int t, c; if (!place(ids[0], &t, &c)) return false; std::reverse(tracks[size_t(t)].cels.begin(), tracks[size_t(t)].cels.end()); ++version; return true; }
+bool animate(uint32_t id, const film::Move& m, int count) { last = m; count = int(film::stills(m, count).size()); int t, c; if (!place(id, &t, &c)) return false; for (int i = 1; i < count; ++i) fresh(t, size_t(c + i), sinf(float(i) / float(count) * 3.14f), 0, std::to_wstring(i + 1), 1); return true; }
 }  // namespace cels
 
 namespace {
@@ -207,7 +211,7 @@ int WINAPI wWinMain(HINSTANCE i, HINSTANCE, LPWSTR line, int) {
     tools::init(i, t, &tool_settings);
     win::Window& w = extras::flipbook();
     w.show();
-    pump(400);
+    pump(1500);
     if (!art.empty()) {
         tracks = {{next_id++, L"池塘 动画", {}}, {next_id++, L"小猫 动画", {}}, {next_id++, L"蝴蝶 动画", {}}};
         for (int k = 0; k < 48; ++k) for (int n = 0; n < 3; ++n) fresh(n, size_t(k), 0, 0, std::to_wstring(k + 1), 1);
@@ -248,6 +252,16 @@ int WINAPI wWinMain(HINSTANCE i, HINSTANCE, LPWSTR line, int) {
     check(holds() == std::vector<int>({1, 2, 1, 2, 1, 1}), "holds longer");
     hit(L"少停一格");
     check(holds() == std::vector<int>({1, 1, 1, 2, 1, 1}), "holds shorter");
+    hit(L"整段"); hit(L"多停一格");
+    check(holds() == std::vector<int>({3, 3, 3, 3, 3, 3}) || holds() == std::vector<int>({2, 2, 2, 2, 2, 2}), "all hold the same");
+    hit(L"整段");
+    {
+        const uint32_t a = tracks[0].cels[0].id, z = tracks[0].cels[5].id;
+        hit(L"倒放"); shot(L"倒放"); check(tracks[0].cels[0].id == z && tracks[0].cels[5].id == a, "the other way round");
+        hit(L"倒放"); check(tracks[0].cels[0].id == a, "and back");
+        for (int k = 0; k < 6; ++k) tracks[0].cels[size_t(k)].hold = k == 3 ? 2 : 1;
+        ++version; pump(300);
+    }
     hit(L"新帧");
     check(tracks[0].cels.size() == 7 && chosen == tracks[0].cels[2].id && tracks[0].cels[2].name == L"7", "a new one after it");
     hit(L"删除");
@@ -275,8 +289,8 @@ int WINAPI wWinMain(HINSTANCE i, HINSTANCE, LPWSTR line, int) {
     shot(L"播放");
     key(VK_SPACE);
     hit(L"循环"); hit(L"来回"); hit(L"一次");
-    for (const wchar_t* kind : {L"GIF", L"APNG", L"MP4", L"一张张 PNG"}) {
-        const std::wstring end = kind == std::wstring(L"GIF") ? L"x.gif" : kind == std::wstring(L"MP4") ? L"x.mp4" : kind == std::wstring(L"APNG") ? L"x.png" : L"";
+    for (const wchar_t* kind : {L"GIF", L"APNG", L"MP4", L"一张张 PNG", L"拼成一张图"}) {
+        const std::wstring end = kind == std::wstring(L"GIF") ? L"x.gif" : kind == std::wstring(L"MP4") ? L"x.mp4" : kind == std::wstring(L"APNG") ? L"x.png" : kind == std::wstring(L"拼成一张图") ? L"sheet.png" : L"";
         const std::wstring said = extras::flip_write(kind, end.empty() ? folder : folder + L"\\" + end, 480, kind == std::wstring(L"MP4"), 0);
         check(said.rfind(L"存好了", 0) == 0, "written");
         pump(60);
@@ -290,7 +304,29 @@ int WINAPI wWinMain(HINSTANCE i, HINSTANCE, LPWSTR line, int) {
     chosen = tracks[0].cels[0].id; ++version;
     pump(300);
     hit(L"动一动");
-    for (const wchar_t* n : {L"飘动", L"摆动", L"呼吸", L"浮动", L"抖动", L"弹跳", L"转圈", L"淡入淡出"}) { hit(n); pump(350); shot(n); }
+    for (const wchar_t* n : {L"飘动", L"摆动", L"呼吸", L"浮动", L"抖动", L"弹跳", L"转圈", L"淡入淡出", L"眨眼", L"移动"}) { hit(n); pump(350); shot(n); }
+    {
+        const auto grab_ = [&](int x, int y, int a, int b_) { drag(x, y, x + a, y + b_); };
+        const POINT mid = extras::flip_spot(5), corner = extras::flip_spot(2);
+        grab_(MulDiv(mid.x, 96, d), MulDiv(mid.y, 96, d), 60, -30);
+        const POINT mid2 = extras::flip_spot(5), corner2 = extras::flip_spot(2), knob = extras::flip_spot(4);
+        check(abs(mid2.x - mid.x - MulDiv(60, d, 96)) < 3 && abs(mid2.y - mid.y + MulDiv(30, d, 96)) < 3 && abs(corner2.x - corner.x - MulDiv(60, d, 96)) < 3, "follows the hand");
+        grab_(MulDiv(knob.x, 96, d), MulDiv(knob.y, 96, d), 40, 30);
+        const POINT turned = extras::flip_spot(4), end = extras::flip_spot(2);
+        check(turned.x > knob.x + 10, "turned");
+        grab_(MulDiv(end.x, 96, d), MulDiv(end.y, 96, d), MulDiv(extras::flip_spot(5).x - end.x, 48, d), MulDiv(extras::flip_spot(5).y - end.y, 48, d));
+        hit(L"渐隐"); hit(L"回弹"); hit(L"离场"); pump(200); shot(L"移动后");
+        hit(L"缓动");
+    }
+    const size_t before_ = tracks[0].cels.size();
+    hit(L"生成");
+    check(tracks[0].cels.size() == before_ + 11 && cels::last.way == film::SLIDE && !cels::last.enter && cels::last.fade && fabsf(cels::last.grow - 0.5f) < 0.06f && cels::last.angle > 0.1f, "what was set is made");
+    tracks[0].cels.erase(tracks[0].cels.begin() + 1, tracks[0].cels.begin() + 12); ++version; pump(300);
+    chosen = tracks[0].cels[0].id; ++version; pump(300);
+    hit(L"动一动"); hit(L"眨眼"); hit(L"生成");
+    check(tracks[0].cels.size() == before_ + 3, "three more for a blink");
+    tracks[0].cels.erase(tracks[0].cels.begin() + 1, tracks[0].cels.begin() + 4); chosen = tracks[0].cels[0].id; ++version; pump(300);
+    hit(L"动一动");
     hit(L"呼吸");
     hit(L"生成");
     check(tracks[0].cels.size() == 6 + 11, "eleven more");

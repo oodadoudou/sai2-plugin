@@ -74,6 +74,24 @@ std::vector<int> order(int n, int mode) {
 }
 int delay(int from, int to, int fps) { return int((int64_t(to) * 200 + fps) / (2 * fps) - (int64_t(from) * 200 + fps) / (2 * fps)); }
 
+float ease(int how, float t) {
+    if (how == STEADY) return t;
+    if (how == SPRINGY) { const float u = t - 1; return t <= 0 ? 0 : 1 + 2.70158f * u * u * u + 1.70158f * u * u; }
+    return t * t * (3 - 2 * t);
+}
+std::vector<Still> stills(const Move& m, int count) {
+    std::vector<Still> o;
+    if (m.way == BLINK) return {{0, std::min(MOST_HOLD, count * 3 * m.pace)}, {0.55f, m.pace}, {1, m.pace}, {0.55f, m.pace}};
+    if (m.way == SLIDE) for (int i = 0; i < count; ++i) { const int k = m.enter ? i : count - 1 - i; o.push_back({1 - ease(m.ease, float(k) / float(std::max(1, count - 1))), 1}); }
+    else for (int i = 0; i < count; ++i) o.push_back({float(i) / float(count), 1});
+    if (m.way == SLIDE && !o.empty()) (m.enter ? o.back() : o.front()).t = 0;
+    return o;
+}
+namespace { float grown(const Move& m, float t) { return std::max(0.02f, 1 + (m.grow - 1) * t); } }
+Spot target(const Move& m, const Box& b, float t, Spot p) {
+    const float w = b.x1 - b.x0, h = b.y1 - b.y0, cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2, g = grown(m, t), c = cosf(m.angle * t), k = sinf(m.angle * t), x = p.x - cx, y = p.y - cy;
+    return {cx + m.dx * w * t + (x * c - y * k) * g, cy + m.dy * h * t + (x * k + y * c) * g};
+}
 Spot source(const Move& m, const Box& b, float t, Spot p) {
     const float w = b.x1 - b.x0, h = b.y1 - b.y0, s = sinf(TURN * t), rise = (1 - cosf(TURN * t)) / 2, side = std::min(w, h);
     const bool upright = m.side == BELOW || m.side == ABOVE;
@@ -107,6 +125,14 @@ Spot source(const Move& m, const Box& b, float t, Spot p) {
         return {cx + x * c + y * k, cy - x * k + y * c};
     }
     case FADE: return p;
+    case BLINK: {
+        const float open = std::max(0.03f, 1 - m.much * 0.95f * t);
+        return upright ? Spot{p.x, root + (p.y - root) / open} : Spot{root + (p.x - root) / open, p.y};
+    }
+    case SLIDE: {
+        const float g = grown(m, t), c = cosf(m.angle * t), k = sinf(m.angle * t), x = (p.x - cx - m.dx * w * t) / g, y = (p.y - cy - m.dy * h * t) / g;
+        return {cx + x * c + y * k, cy - x * k + y * c};
+    }
     default: {
         const float a = m.much * 0.05f * sinf(TURN * 4 * t), far_ = m.much * 0.06f * side, x = p.x - cx - far_ * (0.7f * sinf(TURN * 3 * t) + 0.3f * sinf(TURN * 7 * t)), y = p.y - cy - far_ * (0.7f * sinf(TURN * 5 * t) + 0.3f * sinf(TURN * 2 * t)), c = cosf(a), k = sinf(a);
         return {cx + x * c + y * k, cy - x * k + y * c};
@@ -114,7 +140,7 @@ Spot source(const Move& m, const Box& b, float t, Spot p) {
     }
 }
 
-float strength(const Move& m, float t) { return m.way == FADE ? 1 - m.much * (1 - cosf(TURN * t)) / 2 : 1; }
+float strength(const Move& m, float t) { return m.way == FADE ? 1 - m.much * (1 - cosf(TURN * t)) / 2 : m.way == SLIDE && m.fade ? 1 - std::min(1.0f, std::max(0.0f, t)) : 1; }
 
 Box bounds(const uint16_t* px, int w, int h) {
     int x0 = w, y0 = h, x1 = 0, y1 = 0;
@@ -129,19 +155,22 @@ Box bounds(const uint16_t* px, int w, int h) {
     return {float(x0), float(y0), float(x1), float(y1)};
 }
 void warp_rows(const uint16_t* px, int w, int h, const Box& b, const Move& m, float t, uint16_t* out, int from, int to) {
-    const float slack = 3, force = strength(m, t);
+    const float slack = 3, force = strength(m, t), g = m.way == SLIDE ? grown(m, t) : m.way == BLINK ? std::max(0.03f, 1 - m.much * 0.95f * t) : 1;
+    const int fine = std::max(1, std::min(8, int(ceilf(1 / g - 0.35f)))), across = m.way == SLIDE || (m.way == BLINK && m.side > ABOVE) ? fine : 1, down = m.way == SLIDE || (m.way == BLINK && m.side < LEFT) ? fine : 1;
     for (int y = from; y < to; ++y) {
         uint16_t* o = out + size_t(y) * size_t(w) * 4;
         memset(o, 0, size_t(w) * 8);
         for (int x = 0; x < w; ++x, o += 4) {
-            const Spot s = source(m, b, t, {float(x) + 0.5f, float(y) + 0.5f});
+            float sum[4] = {};
+            for (int part = 0; part < across * down; ++part) {
+            const Spot s = source(m, b, t, {float(x) + (float(part % across) + 0.5f) / float(across), float(y) + (float(part / across) + 0.5f) / float(down)});
             if (s.x < b.x0 - slack || s.y < b.y0 - slack || s.x > b.x1 + slack || s.y > b.y1 + slack) continue;
             const float fx = s.x - 0.5f, fy = s.y - 0.5f;
             const int ix = int(floorf(fx)), iy = int(floorf(fy));
             const auto weights = [](float f, float* k) {
                 k[0] = ((-0.5f * f + 1) * f - 0.5f) * f; k[1] = (1.5f * f - 2.5f) * f * f + 1; k[2] = ((-1.5f * f + 2) * f + 0.5f) * f; k[3] = (0.5f * f - 0.5f) * f * f;
             };
-            float kx[4], ky[4], sum[4] = {};
+            float kx[4], ky[4];
             weights(fx - float(ix), kx); weights(fy - float(iy), ky);
             for (int j = 0; j < 4; ++j) {
                 const int v = iy + j - 1;
@@ -154,6 +183,8 @@ void warp_rows(const uint16_t* px, int w, int h, const Box& b, const Move& m, fl
                     for (int n = 0; n < 4; ++n) sum[n] += k * float(q[n]);
                 }
             }
+            }
+            if (across * down > 1) for (float& v : sum) v /= float(across * down);
             const float a = std::min(16384.0f, std::max(0.0f, sum[3]));
             o[3] = uint16_t(a + 0.5f);
             if (o[3]) for (int n = 0; n < 3; ++n) o[n] = uint16_t(std::min(a, std::max(0.0f, sum[n])) + 0.5f);

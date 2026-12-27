@@ -94,7 +94,7 @@ void begin_file(Reel* r) {          // on the worker
 struct Job { Canvas* c = nullptr; merged::Size size; RECT tiles; int at = 0; std::vector<reel::Tile> got; uint32_t last, place; int64_t ms; } job;
 ULONGLONG taken;
 
-bool idle(void* doc) { void* list = doc ? in<void*>(doc, 0x2c0) : nullptr; return list && edits::ready() && !in<void*>(list, 0xa0) && GetAsyncKeyState(VK_LBUTTON) >= 0; }
+bool idle(void* doc) { void* list = doc ? in<void*>(doc, 0x2c0) : nullptr; return list && edits::ready() && merged::calm() && !in<void*>(list, 0xa0) && GetAsyncKeyState(VK_LBUTTON) >= 0; }
 
 void send() {
     std::shared_ptr<Reel> r = job.c->reel;

@@ -21,6 +21,7 @@ void look(uint64_t known, Sheet* out);
 bool show(const std::vector<uint32_t>& ids, bool all);
 bool go(uint32_t id, const std::wstring& hint);
 
+bool read(std::function<bool()> f, DWORD limit = 20000);
 bool picture(const std::vector<uint32_t>& ids, int longest, win::Picture* out);
 bool alone(uint32_t id, int longest, win::Picture* out);
 bool drawn(win::Picture* out);
@@ -33,6 +34,8 @@ bool copy(uint32_t id);
 bool remove(uint32_t id);
 bool move(uint32_t id, uint32_t beside, bool above);
 bool rename(uint32_t id, const std::wstring& name);
+bool holds(const std::vector<uint32_t>& ids, int hold);
+bool reverse(const std::vector<uint32_t>& ids);
 bool animate(uint32_t id, const film::Move& move, int count);
 bool spread(const wchar_t* step, const std::wstring& name, int count, const std::function<bool(int, std::vector<uint16_t>*)>& make);
 std::vector<uint32_t> named(const std::wstring& part);

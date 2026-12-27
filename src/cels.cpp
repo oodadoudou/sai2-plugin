@@ -2,6 +2,7 @@
 #include <string.h>
 #include <algorithm>
 #include <functional>
+#include <memory>
 #include "bridge.h"
 #include "edits.h"
 #include "merged.h"
@@ -230,8 +231,18 @@ std::vector<uint32_t> named(const std::wstring& part) {
     for (int i = 0; i < int(t.n.size()); ++i) if (name_of(t.n[size_t(i)].layer).find(part) != std::wstring::npos) { o.push_back(id_of(t.n[size_t(i)].layer)); i = t.n[size_t(i)].end - 1; }
     return o;
 }
+bool read(std::function<bool()> f, DWORD limit) {
+    const ULONGLONG begun = GetTickCount64();
+    for (;;) {
+        auto done = std::make_shared<int>(0);
+        const ULONGLONG gone = GetTickCount64() - begun;
+        if (gone >= limit || !bridge::run([=] { if (merged::calm()) *done = f() ? 1 : 2; }, DWORD(limit - gone))) return false;
+        if (*done) return *done == 1;
+        Sleep(4);
+    }
+}
 bool picture(const std::vector<uint32_t>& ids, int longest, win::Picture* out) {
-    if (!can()) return false;
+    if (!can() || !merged::calm()) return false;
     void* doc = doc_now();
     const Tree t = tree(doc);
     const merged::Size s = size_for(doc, longest);
@@ -243,7 +254,7 @@ bool picture(const std::vector<uint32_t>& ids, int longest, win::Picture* out) {
     return true;
 }
 bool alone(uint32_t id, int longest, win::Picture* out) {
-    if (!can()) return false;
+    if (!can() || !merged::calm()) return false;
     void* doc = doc_now();
     const Tree t = tree(doc);
     const int me = find(t, id);
@@ -282,7 +293,7 @@ bool drawn(win::Picture* out) {
     return true;
 }
 bool parts(uint32_t id, const std::vector<uint32_t>& ids, int longest, Parts* out) {
-    if (!can()) return false;
+    if (!can() || !merged::calm()) return false;
     void* doc = doc_now();
     const Tree t = tree(doc);
     const int me = find(t, id);
@@ -405,8 +416,36 @@ bool rename(uint32_t id, const std::wstring& name) {
     call<int(void (*)(void*), void*, void*)>(sai::host->edits.run)(call<void(void*)>(sai::host->live.rename), doc_now(), &r);
     return true;
 }
+bool holds(const std::vector<uint32_t>& ids, int hold) {
+    if (!can()) return false;
+    const Tree t = tree(doc_now());
+    std::vector<std::pair<void*, std::wstring>> all;
+    for (uint32_t id : ids) {
+        const int i = find(t, id);
+        if (i < 0) return false;
+        std::wstring plain;
+        const std::wstring was = name_of(t.n[size_t(i)].layer);
+        film::hold_of(was, &plain);
+        const std::wstring to = film::with_hold(plain, hold);
+        if (to != was) all.push_back({t.n[size_t(i)].layer, to});
+    }
+    return all.empty() || edits::work(L"每张停几格", [&](void* d) { for (const auto& o : all) edits::name_layer(d, o.first, o.second.c_str()); });
+}
+bool reverse(const std::vector<uint32_t>& ids) {
+    if (!can() || ids.size() < 2) return false;
+    const Tree t = tree(doc_now());
+    std::vector<void*> all;
+    for (uint32_t id : ids) { const int i = find(t, id); if (i < 0) return false; all.push_back(t.n[size_t(i)].layer); }
+    return edits::work(L"整段倒过来", [&](void* d) {
+        for (size_t i = 1; i < all.size(); ++i) {
+            call<int(void*, void*, int)>(at().gather)(list_of(d), all[i], 0);
+            call<void(void*, void*, int)>(at().move)(d, all[i - 1], 1);
+        }
+    });
+}
 bool animate(uint32_t id, const film::Move& m, int count) {
-    if (count < 2 || count > 60) return false;
+    const std::vector<film::Still> cut = film::stills(m, count);
+    if (cut.size() < 2 || cut.size() > 60) return false;
     Parts p;
     {
         void* doc = doc_now();
@@ -444,14 +483,20 @@ bool animate(uint32_t id, const film::Move& m, int count) {
     return edits::work(L"动一动", [&](void* d) {
         if (k < 0 && !wrap(d, old, false)) return;
         void* last = old;
-        for (int i = 1; i < count; ++i) {
-            film::warp(p.own.data(), p.w, p.h, box, m, float(i) / float(count), px.data());
-            void* l = add_beside(d, last, PIXELS, false, film::with_hold(std::to_wstring(i + 1), hold));
+        const bool before = m.way == film::SLIDE && m.enter;
+        const size_t home = before ? cut.size() - 1 : 0;
+        if (cut[home].hold > 1) edits::name_layer(d, old, film::with_hold(plain, hold * cut[home].hold).c_str());
+        for (size_t i = 0; i < cut.size(); ++i) {
+            if (i == home) continue;
+            film::warp(p.own.data(), p.w, p.h, box, m, cut[i].t, px.data());
+            void* l = add_beside(d, last, PIXELS, false, film::with_hold(std::to_wstring(i + 1), hold * cut[i].hold));
             if (!l) return;
             in<uint16_t>(l, 0x40) = in<uint16_t>(old, 0x40);
             in<uint32_t>(l, 0x218) = in<uint32_t>(old, 0x218);
             edits::write_pixels(d, l, px.data(), p.w, p.h);
-            last = l;
+            if (!before) { last = l; continue; }
+            call<int(void*, void*, int)>(at().gather)(list_of(d), old, 0);
+            call<void(void*, void*, int)>(at().move)(d, l, 0);
         }
         make_current(d, old);
     });
@@ -476,6 +521,10 @@ bool spread(const wchar_t* step, const std::wstring& name, int count, const std:
             if (!make(i, &px) || px.size() != size_t(w) * size_t(h) * 4) return;
             void* l = add_beside(d, last, PIXELS, false, std::to_wstring(i + 1));
             if (!l) return;
+            if (!first && kind(beside) == FOLDER) {
+                call<int(void*, void*, int)>(at().gather)(list_of(d), l, 0);
+                call<void(void*, void*, int)>(at().move)(d, beside, 0);
+            }
             edits::write_pixels(d, l, px.data(), w, h);
             if (!first) { first = l; if (!wrap(d, l, false, name)) return; }
             last = l;

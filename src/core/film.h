@@ -29,13 +29,18 @@ enum Mode { LOOP, BACK_AND_FORTH, ONCE, MODES };
 std::vector<int> order(int shots, int mode);
 int delay(int from, int to, int fps);
 
-enum Way { FLOW, SWING, BREATHE, FLOAT, SHAKE, BOUNCE, TURNING, FADE, WAYS };
-inline bool rooted(int way) { return way != SHAKE && way != TURNING && way != FADE; }
+enum Way { FLOW, SWING, BREATHE, FLOAT, SHAKE, BOUNCE, TURNING, FADE, BLINK, SLIDE, WAYS };
+inline bool rooted(int way) { return way != SHAKE && way != TURNING && way != FADE && way != SLIDE; }
+enum Ease { GENTLE, STEADY, SPRINGY, EASES };
+float ease(int how, float t);
 enum Side { BELOW, ABOVE, LEFT, RIGHT, SIDES };
-struct Move { int way = FLOW; float much = 0.5f; int side = BELOW; };
+struct Move { int way = FLOW; float much = 0.5f; int side = BELOW; float dx = -1.2f, dy = 0, grow = 1, angle = 0; bool fade = false, enter = true; int ease = GENTLE, pace = 1; };
+struct Still { float t = 0; int hold = 1; };
+std::vector<Still> stills(const Move& m, int count);
 struct Box { float x0 = 0, y0 = 0, x1 = 0, y1 = 0; bool empty() const { return x1 <= x0 || y1 <= y0; } };
 struct Spot { float x, y; };
 Spot source(const Move& m, const Box& b, float t, Spot to);
+Spot target(const Move& m, const Box& b, float t, Spot from);
 float strength(const Move& m, float t);
 Box bounds(const uint16_t* px, int w, int h);
 void warp(const uint16_t* px, int w, int h, const Box& b, const Move& m, float t, uint16_t* out);

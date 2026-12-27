@@ -36,6 +36,7 @@ std::vector<uint32_t> hide(const std::vector<uint32_t>& i) { return i; }
 void unhide(const std::vector<uint32_t>&) {}
 void veil(const std::vector<uint32_t>&) {}
 void lift() {}
+bool read(std::function<bool()> f, DWORD) { return f(); }
 bool drawn(win::Picture* o) { return win::load(store::folder() + L"\\layer.png", 1 << 14, o); }
 bool spread(const wchar_t*, const std::wstring&, int n, const std::function<bool(int, std::vector<uint16_t>*)>& make) {
     std::vector<uint16_t> px;

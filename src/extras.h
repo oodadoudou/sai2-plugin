@@ -14,6 +14,7 @@ win::Window& sculpt();          // clay in three dimensions
 void sculpt_unload();
 #ifdef PLUGIN_DEV
 std::wstring flip_write(const std::wstring& kind, const std::wstring& path, int longest, bool white, int rounds, int how = 0);
+POINT flip_spot(int i);
 std::wstring goods_write(const std::wstring& path, int w, int h, bool clear, bool round);
 #endif
 void before_unload();           // development builds: threads and helpers end

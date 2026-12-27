@@ -4,6 +4,7 @@
 #include "bridge.h"
 #include "cels.h"
 #include "core/clay.h"
+#include "core/film.h"
 #include "core/model_in.h"
 #include "edits.h"
 #include "extras.h"
@@ -20,7 +21,7 @@ namespace G = Gdiplus;
 using clay::V;
 const wchar_t VIEW[] = L"Sai2PluginClayView";
 constexpr long long LARGEST = 800ll << 20;     // bytes of a file that is opened
-constexpr UINT_PTR BEGIN = 1, KEEP = 2;
+constexpr UINT_PTR BEGIN = 1, KEEP = 2, ROLL = 3, THUMB = 4;
 constexpr UINT CANVAS = WM_APP + 1, NUMBER = WM_APP + 2;             // to the picture: how large SAI2's canvas is
 enum Own { MOVE = clay::TOOLS, TUBES, SPIN, CUTS, LOCKS, RIM, STAMP, GRADE, DENSE, HANDS };
 struct Name { icon::Id icon; const wchar_t* name; };
@@ -96,6 +97,252 @@ private:
     float pixels() const { return float(px(6)) * powf(45.0f, size); }           // the brush's radius
     int detail() const { return int(60 * powf(7.0f, dense) + 0.5f); }
 
+    // ---- poses
+    bool acting = false, rolling = false;
+    float between_ = 5.0f / 12, rate_ = 11.0f / 29;
+    clay::Work reel;
+    std::vector<std::unique_ptr<clay::Between>> gaps;
+    unsigned roll_count = 0;
+    int64_t roll_from = 0;
+    int roll_at = -1;
+    clay::Look roll_look;
+    std::vector<std::pair<const clay::Shape_*, std::vector<uint32_t>>> thumbs;
+    std::vector<uint32_t> thumb_now;
+    unsigned thumb_count = ~0u;
+    std::vector<RECT> chips;
+    int chip = -1, chip_to = -1;
+    POINT chip_from{};
+    static constexpr int TW = 84, TH = 60;
+
+    int middles() const { return int(between_ * 12 + 0.5f); }
+    int rate() const { return 1 + int(rate_ * 29 + 0.5f); }
+    int legs() const { const int n = int(w.m.keys.size()); return n < 2 ? 0 : settings->clay_loop ? n : n - 1; }
+    int stills() const { return legs() ? legs() * (middles() + 1) + (settings->clay_loop ? 0 : 1) : 0; }
+    static int64_t now_() { LARGE_INTEGER t; QueryPerformanceCounter(&t); return t.QuadPart; }
+    static double since_(int64_t from) { LARGE_INTEGER f; QueryPerformanceFrequency(&f); return double(now_() - from) / double(f.QuadPart); }
+    void write_pose() { w.write_key(view.look, settings->clay_camera); }
+    void see_pose() {
+        if (!settings->clay_camera || w.m.key < 0) return;
+        view.look = w.m.keys[size_t(w.m.key)].look;
+        lens = min(1.0f, max(0.0f, log2f(view.look.lens / 24) / 3));
+    }
+    void load_reel() {
+        reel = clay::Work();
+        std::vector<clay::Key> keys;
+        keys.swap(w.m.keys);
+        try { reel.m = w.m; } catch (...) { w.m.keys.swap(keys); throw; }
+        w.m.keys.swap(keys);
+        reel.stale.assign(reel.m.p.size() / clay::Mesh::GROUP + 1, 0);
+        reel.all_stale = true;
+        gaps.clear();
+        gaps.resize(size_t(legs()));
+    }
+    void still(int i, clay::Look* look) {
+        const int each_ = middles() + 1, n = int(w.m.keys.size());
+        int leg = i / each_;
+        float t = float(i % each_) / float(each_);
+        if (leg >= int(gaps.size())) { leg = int(gaps.size()) - 1; t = 1; }
+        const clay::Key &a = w.m.keys[size_t(leg)], &b = w.m.keys[size_t((leg + 1) % n)];
+        std::unique_ptr<clay::Between>& g = gaps[size_t(leg)];
+        if (!g) {
+            size_t held_ = 0;
+            for (const auto& o : gaps) if (o) held_ += o->bytes();
+            if (held_ > size_t(400) << 20) for (auto& o : gaps) o.reset();
+            g = std::make_unique<clay::Between>(w.m, a, b);
+        }
+        if (settings->clay_ease) t = film::ease(film::GENTLE, t);
+        g->at(t, &reel.m);
+        reel.m.normals();
+        std::fill(reel.stale.begin(), reel.stale.end(), uint8_t(1));
+        if (settings->clay_camera) { const clay::Look l = stage::between(a.look, b.look, t); *look = l; }
+    }
+    void roll(bool on) {
+        if (on == rolling) return;
+        if (on) {
+            if (doing != NOTHING || !legs()) return;
+            write_pose();
+            SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_WAIT)));
+            try { load_reel(); } catch (const std::bad_alloc&) { reel = clay::Work(); said = L"内存不够，播放不了这么大的模型。"; return; }
+            roll_count = w.count; roll_from = now_(); roll_at = -1; roll_look = view.look; said.clear();
+            rolling = true;
+            SetTimer(self, ROLL, 10, nullptr);
+            turn_over();
+        } else {
+            rolling = false;
+            KillTimer(self, ROLL);
+            if (settings->clay_camera) view.look = roll_look;
+            const bool same = reel.m.p.size() == w.m.p.size() && reel.m.tri.size() == w.m.tri.size() && w.stale.size() * clay::Mesh::GROUP >= w.m.p.size() && !reel.all_stale;
+            if (same && roll_count == w.count) std::fill(w.stale.begin(), w.stale.end(), uint8_t(1)); else w.all_stale = true;
+            reel = clay::Work();
+            gaps.clear();
+            redraw();
+        }
+        again();
+    }
+    void turn_over() {
+        if (!rolling) return;
+        if (roll_count != w.count) { roll(false); return; }
+        const int n = stills(), i = n ? int(since_(roll_from) * rate()) % n : 0;
+        if (i == roll_at) return;
+        roll_at = i;
+        still(i, &view.look);
+        redraw();
+        RECT r = strip_;
+        InvalidateRect(self, &r, FALSE);
+    }
+    void add_pose() {
+        roll(false);
+        const bool first = w.m.keys.empty();
+        if (w.m.keys.size() >= 60) { said = L"动作太多了。"; return; }
+        w.add_key(view.look, settings->clay_camera);
+        said = first ? L"第 1 个记住了，现在摆第 2 个。" : L"现在摆第 " + std::to_wstring(w.m.key + 1) + L" 个。";
+        redraw();
+    }
+    void to_pose(int k) {
+        roll(false);
+        if (k == w.m.key || k < 0 || k >= int(w.m.keys.size())) return;
+        write_pose();
+        w.to_key(k);
+        see_pose();
+        said.clear();
+        redraw(); again();
+    }
+    void drop_pose() {
+        roll(false);
+        if (w.m.key < 0) return;
+        w.drop_key(w.m.key);
+        see_pose();
+        said.clear();
+        redraw();
+    }
+    static std::vector<stage::Range> ranges_of(const clay::Mesh& m) {
+        std::vector<stage::Range> o;
+        uint32_t c0 = 0;
+        for (size_t k = 0; k < m.parts.size(); ++k) { const clay::Part& q = m.parts[k]; if (q.shown && q.corners) o.push_back({c0, q.corners, int(k), q.prints}); c0 += q.corners; }
+        o.push_back({0, 0, 0, {}});
+        return o;
+    }
+    void put_poses() {
+        if (cw < 1 || ch < 1) { said = L"SAI2 里还没有打开画布。"; ask_canvas(); return; }
+        if (!IsWindowEnabled(host.owner)) { said = L"SAI2 正开着一个对话框，先把它关掉。"; return; }
+        roll(false);
+        write_pose();
+        const int n = stills();
+        if (n < 2) { said = L"至少要有两个动作。"; return; }
+        if (n > 120) { said = L"一共 " + std::to_wstring(n) + L" 张，太多了，把中间张数调少一点。"; return; }
+        MEMORYSTATUSEX mem{};
+        mem.dwLength = sizeof mem;
+        GlobalMemoryStatusEx(&mem);
+        if (double(cw) * ch * 8 * (n * 0.4 + 2) + double(w.m.p.size()) * 260 > double(mem.ullAvailPageFile) * 0.7) { said = L"电脑剩下的内存放不下这么多张，把画布或者张数弄小一点。"; return; }
+        SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_WAIT)));
+        redraw();
+        try { load_reel(); } catch (const std::bad_alloc&) { reel = clay::Work(); said = L"内存不够。"; return; }
+        auto ok = std::make_shared<bool>(false);
+        const int a = cw, b = ch;
+        const bool ran = bridge::run([=] {
+            int x = 0, y = 0;
+            if (!edits::canvas_size(&x, &y) || x != a || y != b) return;
+            const auto was = edits::model_layers();
+            *ok = cels::spread(L"3D 动作", L"动作", n, [=](int i, std::vector<uint16_t>* px) {
+                stage::View v = view;
+                v.pass = stage::WHOLE;
+                still(i, &v.look);
+                v.ranges = ranges_of(reel.m);
+                stage.update(reel);
+                return stage.picture(v, vw, vh, view.frame, a, b, px, true);
+            });
+            if (*ok) cels::veil(was);
+        }, 300000);
+        reel = clay::Work();
+        gaps.clear();
+        w.all_stale = true;
+        redraw();
+        said = ran && *ok ? L"放好了，" + std::to_wstring(n) + L" 张，在动画窗口里播放。" : L"现在放不进去：SAI2 正忙，或者画布换了。";
+        if (ran && *ok) extras::flipbook().show();
+    }
+    bool snap(std::vector<uint32_t>* out) {
+        stage::View v = view;
+        v.pass = stage::WHOLE;
+        v.strokes.clear();
+        v.ranges = ranges_of(reel.m.parts.empty() ? w.m : reel.m);
+        const int wide = vh * TW / TH, pw = px(TW), ph = px(TH);
+        std::vector<uint16_t> deep;
+        if (!stage.picture(v, vw, vh, {(vw - wide) / 2, 0, (vw - wide) / 2 + wide, vh}, pw, ph, &deep, false, true)) return false;
+        out->resize(size_t(pw) * size_t(ph));
+        for (size_t i = 0; i < out->size(); ++i) { const uint16_t* q = &deep[i * 4]; const auto c = [](int n) { return uint32_t(min(255, (n * 255 + 8192) >> 14)); }; (*out)[i] = c(q[3]) << 24 | c(q[2]) << 16 | c(q[1]) << 8 | c(q[0]); }
+        return true;
+    }
+    const std::vector<uint32_t>* thumb_of(int k) const {
+        if (k == w.m.key) return thumb_now.empty() ? nullptr : &thumb_now;
+        for (const auto& t : thumbs) if (t.first == w.m.keys[size_t(k)].shape.get()) return &t.second;
+        return nullptr;
+    }
+    void look_thumbs() {
+        if (!acting || rolling || doing != NOTHING || broken || w.m.keys.empty() || vw < 8) return;
+        if (thumb_count != w.count) { if (snap(&thumb_now)) again(); thumb_count = w.count; return; }
+        for (size_t i = 0; i < thumbs.size();) { bool used = false; for (const clay::Key& k : w.m.keys) used |= k.shape.get() == thumbs[i].first; if (used) ++i; else thumbs.erase(thumbs.begin() + long(i)); }
+        for (int k = 0; k < int(w.m.keys.size()); ++k) {
+            if (thumb_of(k)) continue;
+            const std::shared_ptr<const clay::Shape_> s = w.m.keys[size_t(k)].shape;
+            std::vector<uint32_t> p;
+            try {
+                load_reel();
+                const clay::Between b(w.m, w.m.keys[size_t(k)], w.m.keys[size_t(k)]);
+                b.at(0, &reel.m);
+                reel.m.normals();
+                stage.update(reel);
+                if (snap(&p)) thumbs.push_back({s.get(), p}); else thumbs.push_back({s.get(), std::vector<uint32_t>(size_t(px(TW)) * size_t(px(TH)), 0)});
+            } catch (const std::bad_alloc&) { thumbs.push_back({s.get(), std::vector<uint32_t>(size_t(px(TW)) * size_t(px(TH)), 0)}); }
+            reel = clay::Work();
+            gaps.clear();
+            w.all_stale = true;
+            redraw();
+            again();
+            return;
+        }
+    }
+    RECT strip_{};
+    void act(G::Graphics& g, const RECT& r) {
+        strip_ = r;
+        chips.clear();
+        const int n = int(w.m.keys.size()), tw = px(TW), th = px(TH), gap = px(6), y = r.top + px(8), add = px(62), room_ = int(r.right - r.left) - 2 * (add + gap);
+        const int fits = max(1, room_ / (tw + gap)), first = n > fits ? max(0, min(n - fits, w.m.key - fits / 2)) : 0;
+        int x = r.left;
+        const int each_ = middles() + 1, leg = rolling && roll_at >= 0 ? roll_at / each_ : -1;
+        G::SolidBrush floor(argb(host.look(theme::CANVAS))), lit(argb(ink())), under(argb(back(), 210));
+        for (int k = 0; k < n; ++k) {
+            if (k < first || k >= first + fits) { chips.push_back({}); continue; }
+            const RECT c{x, y, x + tw, y + th};
+            chips.push_back(c);
+            g.FillRectangle(&floor, INT(c.left), INT(c.top), tw, th);
+            if (const auto* t = thumb_of(k)) {
+                if (t->size() == size_t(tw) * size_t(th)) { G::Bitmap b(tw, th, tw * 4, PixelFormat32bppPARGB, reinterpret_cast<BYTE*>(const_cast<uint32_t*>(t->data()))); g.DrawImage(&b, INT(c.left), INT(c.top), tw, th); }
+            }
+            const bool on = rolling ? k == leg % n : k == w.m.key;
+            G::Pen edge(argb(on ? ink() : host.look(theme::BORDER)), float(px(on ? 2 : 1)));
+            g.DrawRectangle(&edge, INT(c.left), INT(c.top), tw - 1, th - 1);
+            g.FillRectangle(&under, INT(c.left + px(2)), INT(c.top + px(2)), px(k > 8 ? 20 : 14), px(15));
+            text(g, std::to_wstring(k + 1), {c.left + px(2), c.top + px(2), c.left + px(k > 8 ? 22 : 16), c.top + px(17)}, px(11), ink());
+            if (chip >= 0 && chip_to >= 0 && chip_to != chip && k == chip_to) g.FillRectangle(&lit, chip_to > chip ? INT(c.right) : INT(c.left) - px(3), INT(c.top), px(3), th);
+            x += tw + gap;
+        }
+        tile(g, {x, y, x + add, y + th}, icon::PLUS, L"新动作", [this] { add_pose(); }, n == 0);
+        const bool can = n > 1;
+        tile(g, {r.right - add, y, r.right, y + th}, icon::FILM, can ? (L"放进 " + std::to_wstring(stills()) + L" 张").c_str() : L"放进动画", [this] { put_poses(); }, can, can && !broken);
+        known_as(L"放进动画");
+        const int by = y + th + px(8);
+        x = r.left;
+        labeled(g, {x, by, x + px(66), by + px(26)}, rolling ? icon::PAUSE : icon::PLAY, rolling ? L"停" : L"播放", [this] { roll(!rolling); }, rolling, can); x += px(72);
+        labeled(g, {x, by, x + px(66), by + px(26)}, icon::TRASH, L"删除", [this] { drop_pose(); }, false, n > 0); known_as(L"删动作"); x += px(78);
+        slider(g, {x, by - px(5), x + px(100), by + px(31)}, L"中间", std::to_wstring(middles()) + L" 张", &between_); x += px(112);
+        slider(g, {x, by - px(5), x + px(100), by + px(31)}, L"速度", std::to_wstring(rate()) + L" fps", &rate_); x += px(112);
+        const auto tag = [&](icon::Id id, const wchar_t* name, std::function<void()> go, bool on) { labeled(g, {x, by, x + px(66), by + px(26)}, id, name, std::move(go), on); x += px(72); };
+        tag(icon::CURVE, L"缓动", [this] { settings->clay_ease = !settings->clay_ease; roll_at = -1; }, settings->clay_ease);
+        tag(icon::REPEAT, L"循环", [this] { roll(false); settings->clay_loop = !settings->clay_loop; }, settings->clay_loop);
+        tag(icon::VIDEO, L"镜头", [this] { roll(false); settings->clay_camera = !settings->clay_camera; }, settings->clay_camera);
+    }
+    int chip_at(POINT p) const { for (size_t i = 0; i < chips.size(); ++i) if (PtInRect(&chips[i], p)) return int(i); return -1; }
+
     // ---- opening and keeping
     static LRESULT CALLBACK view_proc(HWND h, UINT m, WPARAM a, LPARAM b);
     void opened() override {
@@ -113,8 +360,12 @@ private:
         edge_ = float(t.clay_edge) / 100; soft_ = float(t.clay_soft) / 100; dark_ = float(t.clay_dark) / 100; mild_ = float(t.clay_mild) / 100; weight_ = float(t.clay_weight) / 100; inner_ = float(t.clay_inner) / 100;
         SetTimer(self, BEGIN, 10, nullptr);
         SetTimer(self, KEEP, 20000, nullptr);
+        SetTimer(self, THUMB, 300, nullptr);
+        between_ = float(t.clay_between) / 12; rate_ = float(t.film_fps - 1) / 29;
+        rolling = false; chip = -1; thumbs.clear(); thumb_now.clear(); thumb_count = ~0u;
     }
     void closed() override {
+        roll(false);
         if (doing != NOTHING) w.end();
         doing = NOTHING;
         pen = false;
@@ -172,6 +423,7 @@ private:
     void keep_look() {
         ToolSettings& t = *settings;
         t.clay_style = view.style; t.clay_ink = view.inked; t.clay_cast = view.cast; t.clay_shade = int(view.shade);
+        t.clay_between = middles(); t.film_fps = rate();
         t.clay_edge = int(edge_ * 100 + 0.5f); t.clay_soft = int(soft_ * 100 + 0.5f); t.clay_dark = int(dark_ * 100 + 0.5f); t.clay_mild = int(mild_ * 100 + 0.5f); t.clay_weight = int(weight_ * 100 + 0.5f); t.clay_inner = int(inner_ * 100 + 0.5f);
         store::save_tools(t);
     }
@@ -206,6 +458,8 @@ private:
     void tick(UINT_PTR id) override {
         if (id == BEGIN) { KillTimer(self, BEGIN); begin(); }
         if (id == KEEP) keep();
+        if (id == ROLL) turn_over();
+        if (id == THUMB) look_thumbs();
     }
     void ask_canvas() {
         HWND to = pic;
@@ -226,18 +480,16 @@ private:
         view.look.lens = 24 * powf(8.0f, lens);
         view.edge = (edge_ - 0.5f) * 1.7f; view.soft = soft_; view.dark = dark_; view.mild = mild_; view.weight = 0.4f * powf(6.25f, weight_); view.inner = inner_;
         view.behind = onto;
-        view.ranges.clear();
-        uint32_t c0 = 0;
-        for (size_t k = 0; k < w.m.parts.size(); ++k) { const clay::Part& q = w.m.parts[k]; if (q.shown && q.corners) view.ranges.push_back({c0, q.corners, int(k), q.prints}); c0 += q.corners; }
-        view.ranges.push_back({0, 0, 0, {}});
-        overlay();
+        if (rolling && roll_count != w.count) roll(false);
+        view.ranges = ranges_of(rolling ? reel.m : w.m);
+        if (rolling) { view.strokes.clear(); view.ring = false; } else overlay();
         view.frame = {};
         if (cw > 0 && ch > 0) {
             const double k = min((vw - 2 * px(14)) / double(cw), (vh - 2 * px(14)) / double(ch));
             const int fw = max(1, int(cw * k)), fh = max(1, int(ch * k));
             view.frame = {(vw - fw) / 2, (vh - fh) / 2, (vw - fw) / 2 + fw, (vh - fh) / 2 + fh};
         }
-        stage.update(w);
+        stage.update(rolling ? reel : w);
         stage.show(view, vw, vh);
     }
 
@@ -504,7 +756,7 @@ private:
         SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_WAIT)));
         struct Got { win::Picture p; bool ok = false, model = false; int w = 0, h = 0; };
         auto g = std::make_shared<Got>();
-        if (!bridge::run([g] { g->model = edits::on_model(); if (!g->model) g->ok = cels::drawn(&g->p); edits::canvas_size(&g->w, &g->h); }, 20000)) { said = L"SAI2 正忙，等一下再点。"; return false; }
+        if (!cels::read([g] { g->model = edits::on_model(); if (!g->model) g->ok = cels::drawn(&g->p); edits::canvas_size(&g->w, &g->h); return true; })) { said = L"SAI2 正忙，等一下再点。"; return false; }
         if (g->model) { said = L"现在选中的是 3D 图层，先选你画的那一层。"; return false; }
         if (!g->ok) { said = L"先在 SAI2 里选中要印的图层。"; return false; }
         if (g->w > 0 && g->h > 0) { cw = g->w; ch = g->h; redraw(); }
@@ -1059,6 +1311,7 @@ private:
     void begin_hand(POINT p, int button, bool shift, bool ctrl, float hard) {   // button 0 left, 1 right, 2 middle
         SetFocus(self);
         if (doing != NOTHING) end_hand(p);
+        if (button == 0 && GetKeyState(VK_SPACE) >= 0) roll(false);
         last = down = p;
         moved = false;
         right = button == 1;
@@ -1642,7 +1895,7 @@ private:
         }
         redraw();
     }
-    void step(bool back_) { if (back_ ? w.undo() : w.redo()) { said.clear(); redraw(); } again(); }
+    void step(bool back_) { roll(false); if (back_ ? w.undo() : w.redo()) { said.clear(); redraw(); } again(); }
     void from_side(float yaw, float pitch) { stage::side(&view.look, yaw, pitch); view.look.x = view.look.y = 0; redraw(); }
     void files(const std::vector<std::wstring>& f) override {
         if (f.empty()) return;
@@ -1675,13 +1928,22 @@ private:
     void press(POINT p, Press how) override {
         if (how == RIGHT || how == MIDDLE) return;
         for (const Slide& s : slides) if (PtInRect(&s.r, p)) { sliding = s.v; slide_at = s.r; drag(p); return; }
+        if (acting && (chip = chip_at(p)) >= 0) { chip_from = p; chip_to = -1; }
     }
     void drag(POINT p) override {
+        if (chip >= 0) { const int to = chip_at(p); if (to >= 0 && (chip_to >= 0 || abs(p.x - chip_from.x) > px(8)) && to != chip_to) { chip_to = to; again(); } return; }
         if (!sliding) return;
         *sliding = min(1.0f, max(0.0f, float(p.x - slide_at.left - px(7)) / float(max(1L, slide_at.right - slide_at.left - px(14)))));
         again();
     }
-    void lift(POINT) override { sliding = nullptr; }
+    void lift(POINT) override {
+        sliding = nullptr;
+        const int k = chip, to = chip_to;
+        chip = chip_to = -1;
+        if (k < 0) return;
+        if (to < 0 || to == k) to_pose(k); else { roll(false); write_pose(); w.shift_key(k, to); redraw(); }
+        again();
+    }
     void wheel(POINT p, int by) override { if (PtInRect(&list, p)) { scroll = max(0, scroll - by * 2); again(); } }
     void tile(G::Graphics& g, const RECT& r, icon::Id id, const wchar_t* name, std::function<void()> go, bool on, bool can = true) {
         button(g, r, L"", std::move(go), on, can);
@@ -1842,7 +2104,9 @@ private:
         }
 
         // the picture
-        const RECT at_{m + rail, top, b.w - m - side, b.h - low};
+        const int act_ = acting && pic && !broken ? px(114) : 0;
+        const RECT at_{m + rail, top, b.w - m - side, b.h - low - act_};
+        if (act_) act(g, {at_.left, at_.bottom, at_.right, at_.bottom + act_}); else chips.clear();
         const int nw = int(at_.right - at_.left), nh = int(at_.bottom - at_.top);
         if (pic && !broken) {
             if (nw != vw || nh != vh) { vw = nw; vh = nh; SetWindowPos(pic, nullptr, at_.left, at_.top, vw, vh, SWP_NOZORDER | SWP_NOACTIVATE); }
@@ -1861,8 +2125,8 @@ private:
         static const struct { const wchar_t* n; float a, b; } SIDES[] = {{L"正", 0, 0}, {L"侧", -1.5708f, 0}, {L"背", 3.14159f, 0}, {L"上", 0, 1.5708f}, {L"3/4", -0.7f, 0.12f}};
         for (const auto& s : SIDES) x = row(g, x, by, s.n, [this, s] { from_side(s.a, s.b); }) - px(2);
         x += px(8);
-        slider(g, {x, b.h - px(43), x + px(120), b.h - px(7)}, L"镜头", std::to_wstring(int(24 * powf(8.0f, lens) + 0.5f)) + L" mm", &lens);
-        x += px(132);
+        slider(g, {x, b.h - px(43), x + px(100), b.h - px(7)}, L"镜头", std::to_wstring(int(24 * powf(8.0f, lens) + 0.5f)) + L" mm", &lens);
+        x += px(110);
         labeled(g, {x, by, x + px(86), by + px(26)}, icon::BACKDROP, L"垫画布", [this] { behind_(); }, onto, !broken);
         const int right = b.w - m, top_ = by - px(31);
         labeled(g, {right - px(216), top_, right - px(118), top_ + px(26)}, icon::IMPORT, L"取回模型", [this] { recall_(); }, false, !broken && number_ > 0);
@@ -1870,6 +2134,8 @@ private:
         x += px(92);
         const RECT film_{x, by, x + px(74), by + px(26)};
         labeled(g, film_, icon::FILM, L"转一圈", [this, film_] { spin_(film_); }, false, !broken);
+        x += px(80);
+        labeled(g, {x, by, x + px(66), by + px(26)}, icon::ACTIVITY, L"动作", [this] { acting = !acting; if (!acting) roll(false); said = acting && w.m.keys.empty() ? L"先摆好第一个姿势，点「新动作」，再摆下一个。" : L""; }, acting, !broken);
         labeled(g, {right - px(322), by, right - px(222), by + px(26)}, icon::REFRESH, L"更新图层", [this] { renew_(); }, false, !broken);
         labeled(g, {b.w - m - px(216), by, b.w - m - px(118), by + px(26)}, icon::LAYERS, L"分层放进", [this] { place_it(true); }, false, !broken);
         labeled(g, {b.w - m - px(112), by, b.w - m, by + px(26)}, icon::PLACE, L"放进画布", [this] { place_it(false); }, true, !broken);
@@ -1883,12 +2149,15 @@ private:
         case WM_SETCURSOR: SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(doing == TURN || doing == SHIFT_ ? IDC_SIZEALL : tool == MOVE ? IDC_ARROW : IDC_CROSS))); return TRUE;
 #ifdef PLUGIN_DEV
         case WM_APP + 9: dev_hard = float(a) / 1000; return 0;
+        case WM_APP + 11: return a == 0 ? LRESULT(w.m.keys.size()) : a == 1 ? w.m.key : a == 2 ? LRESULT(rolling) : a == 3 ? roll_at : a == 4 ? stills() : LRESULT(w.count);
         case WM_APP + 10: { if (a == 9) return LRESULT(w.m.parts.size()); if (a == 10) return w.active; if (w.active >= int(w.m.parts.size())) return 0; const clay::Box o = w.m.box(w.active); V q; const V in_[3] = {w.middle(&q) ? q : V{}, o.lo, o.hi}; const V& v = in_[min<size_t>(a / 3, 2)]; return LRESULT((a % 3 == 0 ? v.x : a % 3 == 1 ? v.y : v.z) * 1e6f); }
         case WM_COPYDATA: {
             const auto* d = reinterpret_cast<const COPYDATASTRUCT*>(b);
             const std::wstring s(static_cast<const wchar_t*>(d->lpData), d->cbData / 2);
             const size_t e = s.find(L'=');
             if (s.substr(0, e) == L"印图片") { print_file(s.substr(e + 1)); again(); return 1; }
+            if (s.substr(0, e) == L"动作") { to_pose(_wtoi(s.c_str() + e + 1) - 1); return 1; }
+            if (s.substr(0, e) == L"换位") { const int v = _wtoi(s.c_str() + e + 1); write_pose(); w.shift_key(v / 10 - 1, v % 10 - 1); redraw(); again(); return 1; }
             if (s.substr(0, e) == L"名字") { call_it(s.substr(e + 1)); return 1; }
             for (const Slide& o : slides) if (o.name == s.substr(0, e)) { *o.v = float(_wtof(s.c_str() + e + 1)); again(); redraw(); UpdateWindow(self); return 1; }
             return 0;

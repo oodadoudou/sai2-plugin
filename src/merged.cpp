@@ -15,6 +15,12 @@ Size fit(void* doc, int longest) {
     return s;
 }
 
+bool calm() {
+    const sai::Live& l = sai::host->live;
+    if (sai::at<void*>(l.to_draw[0]) || sai::at<uint32_t>(l.to_draw[1])) return false;
+    return !sai::at<uint64_t>(l.sessions) && reinterpret_cast<bool (*)()>(sai::base + l.no_tasks)();
+}
+
 // The same steps as SAI2's own eyedropper for the merged colour, which works out a whole tile too.
 void tile(void* doc, int level, int tx, int ty, uint16_t* out, bool bare) {
     void* desk = sai::at<void*>(sai::host->live.desk);

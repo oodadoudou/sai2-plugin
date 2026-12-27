@@ -68,6 +68,7 @@ struct Live {                           // how the picture is put together from 
     uintptr_t set_name, note_name, rename;  // int(layer, const wchar_t*, int number); void(doc, layer, 1, 0x18 before or 0x19 after); work for edits.run: with an undo step
     uintptr_t desk;                         // where the UI thread puts a picture together: a pointer to its work space
     uintptr_t canvases;                     // the first open canvas; +0 of one leads to the next
+    uintptr_t to_draw[2], sessions, no_tasks;
 };
 
 struct Film {                           // showing, moving and wrapping whole layers
