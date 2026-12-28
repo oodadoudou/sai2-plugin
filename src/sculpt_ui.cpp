@@ -4,6 +4,7 @@
 #include "bridge.h"
 #include "cels.h"
 #include "core/clay.h"
+#include "core/face.h"
 #include "core/film.h"
 #include "core/model_in.h"
 #include "edits.h"
@@ -23,9 +24,9 @@ const wchar_t VIEW[] = L"Sai2PluginClayView";
 constexpr long long LARGEST = 800ll << 20;     // bytes of a file that is opened
 constexpr UINT_PTR BEGIN = 1, KEEP = 2, ROLL = 3, THUMB = 4;
 constexpr UINT CANVAS = WM_APP + 1, NUMBER = WM_APP + 2;             // to the picture: how large SAI2's canvas is
-enum Own { MOVE = clay::TOOLS, TUBES, SPIN, CUTS, LOCKS, RIM, STAMP, GRADE, DENSE, HANDS };
+enum Own { MOVE = clay::TOOLS, TUBES, SPIN, CUTS, LOCKS, RIM, STAMP, GRADE, DENSE, FACES, HANDS };
 struct Name { icon::Id icon; const wchar_t* name; };
-const Name TILES[] = {{icon::HEAP, L"堆"}, {icon::SWELL, L"膨胀"}, {icon::PINCH, L"捏"}, {icon::GRAB, L"抓"}, {icon::SMOOTH, L"抹平"}, {icon::FLATTEN, L"压平"}, {icon::CREASE, L"刻线"}, {icon::OIL, L"上色"}, {icon::PULL, L"拉长"}, {icon::MASK, L"遮罩"}, {icon::MOVE, L"移动"}, {icon::TUBE, L"管子"}, {icon::LATHE, L"陶轮"}, {icon::CUT, L"剪切"}, {icon::FEATHER, L"发片"}, {icon::CURVE, L"轮廓"}, {icon::STAMP, L"印花"}, {icon::BLEND, L"渐变"}, {icon::MESH, L"加密"}};
+const Name TILES[] = {{icon::HEAP, L"堆"}, {icon::SWELL, L"膨胀"}, {icon::PINCH, L"捏"}, {icon::GRAB, L"抓"}, {icon::SMOOTH, L"抹平"}, {icon::FLATTEN, L"压平"}, {icon::CREASE, L"刻线"}, {icon::OIL, L"上色"}, {icon::PULL, L"拉长"}, {icon::MASK, L"遮罩"}, {icon::MOVE, L"移动"}, {icon::TUBE, L"管子"}, {icon::LATHE, L"陶轮"}, {icon::CUT, L"剪切"}, {icon::FEATHER, L"发片"}, {icon::CURVE, L"轮廓"}, {icon::STAMP, L"印花"}, {icon::BLEND, L"渐变"}, {icon::MESH, L"加密"}, {icon::FACE, L"五官"}};
 const Name SHAPES_[] = {{icon::SPHERE, L"球"}, {icon::CUBE, L"方块"}, {icon::CYLINDER, L"圆柱"}, {icon::HEAD, L"人头"}, {icon::FACE, L"漫画头"}, {icon::CONE, L"圆锥"}, {icon::RING, L"圆环"}, {icon::PILL, L"胶囊"}, {icon::PLATE, L"平板"}};
 const wchar_t KINDS[] = L"3D 工程和模型 (*.clay;*.obj;*.fbx;*.glb;*.gltf;*.stl;*.ply)\0*.clay;*.obj;*.fbx;*.glb;*.gltf;*.stl;*.ply\0\0";
 Name kind_of(int k) {
@@ -55,7 +56,7 @@ private:
     unsigned kept = 0;                  // the count that was saved last
 
     // what the hand is doing
-    enum Doing { NOTHING, BRUSH, HOLD, TURN, SHIFT_, LIGHT, POSE, STROKE, NODE, PRINT } doing = NOTHING;
+    enum Doing { NOTHING, BRUSH, HOLD, TURN, SHIFT_, LIGHT, POSE, STROKE, NODE, PRINT, FEEL } doing = NOTHING;
     clay::Brush brush;
     POINT last{}, down{};
     float pressed = 1;
@@ -89,9 +90,14 @@ private:
     int heart_part = -1, scroll = 0;
     RECT list{};
     bool moved = false, right = false, pen = false;
-    struct Slide { RECT r; float* v; std::wstring name; };
+    enum { FREE_, SKIN, FEATURE };
+    struct Slide { RECT r; float* v; std::wstring name; int what; };
     std::vector<Slide> slides;
     float* sliding = nullptr;
+    int sliding_ = FREE_, face_page = 0, spot_ = 0;
+    bool spot_right = false;
+    float skin_v[2] = {1, 0.5f}, face_v[clay::FEATURES] = {};
+    clay::Face face_was, face_last;
     RECT slide_at{};
 
     float pixels() const { return float(px(6)) * powf(45.0f, size); }           // the brush's radius
@@ -218,7 +224,7 @@ private:
     static std::vector<stage::Range> ranges_of(const clay::Mesh& m) {
         std::vector<stage::Range> o;
         uint32_t c0 = 0;
-        for (size_t k = 0; k < m.parts.size(); ++k) { const clay::Part& q = m.parts[k]; if (q.shown && q.corners) o.push_back({c0, q.corners, int(k), q.prints}); c0 += q.corners; }
+        for (size_t k = 0; k < m.parts.size(); ++k) { const clay::Part& q = m.parts[k]; if (q.shown && q.corners) o.push_back({c0, q.corners, int(k), q.prints, q.shadow, q.gloss}); c0 += q.corners; }
         o.push_back({0, 0, 0, {}});
         return o;
     }
@@ -683,7 +689,7 @@ private:
     }
     int print_under(const clay::Hit& h) const {
         const auto& all = w.m.parts[size_t(h.part)].prints;
-        for (int i = int(all.size()); i--;) { float u, v, d; if (all[size_t(i)].put(h.at, &u, &v, &d) && u > 0 && v > 0 && u < 1 && v < 1 && d > all[size_t(i)].near_ && d < all[size_t(i)].far_ && clay::dot(h.normal, clay::unit(all[size_t(i)].eye - h.at)) > 0.1f) return i; }
+        for (int i = int(all.size()); i--;) { float u, v, d; if (all[size_t(i)].put(h.at, &u, &v, &d) && (!all[size_t(i)].face || clay::spot(*all[size_t(i)].face, u, v)) && u > 0 && v > 0 && u < 1 && v < 1 && d > all[size_t(i)].near_ && d < all[size_t(i)].far_ && clay::dot(h.normal, clay::unit(all[size_t(i)].eye - h.at)) > 0.1f) return i; }
         return -1;
     }
     template <class F> void each_twin(F f) {
@@ -775,7 +781,7 @@ private:
         const float k = float(vh) / 2, a = ((x0 + x1) / 2 - float(vw) / 2) / k - c.x, b = (float(vh) / 2 - (y0 + y1) / 2) / k - c.y;
         return clay::Print::project(c.from_eye({0, 0, c.distance}), c.from_eye({1, 0, 0}), c.from_eye({0, 1, 0}), c.from_eye({0, 0, -1}), a * c.half, b * c.half, (x1 - x0) / 2 / k * c.half, (y1 - y0) / 2 / k * c.half, 0);
     }
-    void colored() { if (view.style != stage::COLOR && view.style != stage::CEL) view.style = stage::COLOR; }
+    void colored() { if (view.style != stage::COLOR && view.style != stage::CEL && view.style != stage::PLAIN) view.style = stage::COLOR; }
     void stamp_(const std::shared_ptr<const clay::Picture>& of, const float* crop) {
         if (w.active >= int(w.m.parts.size()) || !w.m.parts[size_t(w.active)].shown) { said = L"先选一个看得见的部件。"; return; }
         if (w.m.parts[size_t(w.active)].prints.size() + 1 >= clay::PRINTS) { said = L"这个部件上的印花满了，先删掉几个。"; return; }
@@ -831,6 +837,7 @@ private:
             if (placed) { o.frame((crop[0] - o.crop[0]) / o.crop[2], (crop[1] - o.crop[1]) / o.crop[3], crop[2] / o.crop[2], crop[3] / o.crop[3]); std::copy(crop, crop + 4, o.crop); }
             else o.frame(0.5f - now / was / 2, 0, now / was, 1);
             o.of = p;
+            o.face.reset();
             w.m.fit(part, &o);
         });
         w.end();
@@ -850,7 +857,7 @@ private:
         const bool turned_ = q->flipped();
         const float hx = clay::length(right_) / 2 / z * (turned_ ? -1.0f : 1.0f), hy = clay::length(down_) / 2 / z, angle = hypotf(r.x, r.y) > 0.2f * clay::length(right_) ? atan2f(turned_ ? -r.y : r.y, turned_ ? -r.x : r.x) : 0;
         clay::Print n = clay::Print::project(eye_, c.from_eye({1, 0, 0}), c.from_eye({0, 1, 0}), c.from_eye({0, 0, -1}), o.x / z, o.y / z, hx, hy, angle);
-        n.of = q->of; n.pair = q->pair;
+        n.of = q->of; n.face = q->face; n.pair = q->pair;
         std::copy(q->crop, q->crop + 4, n.crop);
         const int mine_ = w.active, at_ = print_at;
         w.begin_prints();
@@ -871,6 +878,119 @@ private:
         w.end();
         print_at = -1;
         redraw();
+    }
+    // ---- eyes, brows and a mouth drawn on a head
+    int face_of(int part) const {
+        if (part < 0 || part >= int(w.m.parts.size())) return -1;
+        const auto& all = w.m.parts[size_t(part)].prints;
+        for (int i = int(all.size()); i--;) if (all[size_t(i)].face) return i;
+        return -1;
+    }
+    const clay::Face* face_here() const { const int i = face_of(w.active); return i < 0 ? nullptr : w.m.parts[size_t(w.active)].prints[size_t(i)].face.get(); }
+    void wear_face(const clay::Face& f, bool rough = false) {
+        const int i = face_of(w.active);
+        if (i < 0) return;
+        clay::Print& q = w.m.parts[size_t(w.active)].prints[size_t(i)];
+        auto n = std::make_shared<clay::Face>(f);
+        n->settle();
+        if (*n == *q.face) return;
+        q.of = rough ? std::make_shared<const clay::Picture>(clay::draw(*n, 1024)) : clay::drawn(*n);
+        q.face = n;
+        face_last = *n;
+    }
+    void end_face() {
+        const int i = face_of(w.active);
+        if (i >= 0) { clay::Print& q = w.m.parts[size_t(w.active)].prints[size_t(i)]; q.of = clay::drawn(*q.face); }
+        w.end();
+        redraw(); again();
+    }
+    template <class F> bool edit_face(F f) {
+        if (!face_here()) return false;
+        clay::Face n = *face_here();
+        if (!f(&n)) return false;
+        roll(false);
+        w.begin_prints();
+        wear_face(n);
+        w.end();
+        again(); redraw();
+        return true;
+    }
+    void add_face() {
+        if (w.active >= int(w.m.parts.size()) || !w.m.parts[size_t(w.active)].shown) { said = L"先选一个看得见的部件。"; return; }
+        if (w.m.parts[size_t(w.active)].prints.size() >= clay::PRINTS) { said = L"这个部件上的印花满了，先删掉几个。"; return; }
+        roll(false);
+        clay::Print q;
+        if (!clay::give_face(w.m, w.active, face_last, &q)) return;
+        w.begin_prints();
+        w.m.parts[size_t(w.active)].prints.push_back(q);
+        w.end();
+        colored();
+        said.clear();
+        redraw();
+    }
+    void drop_face() {
+        const int i = face_of(w.active);
+        if (i < 0) return;
+        roll(false);
+        w.begin_prints();
+        auto& all = w.m.parts[size_t(w.active)].prints;
+        all.erase(all.begin() + i);
+        w.end();
+        print_at = -1;
+        redraw();
+    }
+    void face_tool() {
+        colored();
+        if (face_here()) return;
+        for (int k = 0; k < int(w.m.parts.size()); ++k) if (face_of(k) >= 0) { w.active = k; print_at = -1; return; }
+        add_face();
+    }
+    bool save_face(const std::wstring& path_) {
+        const bool ok = store::write_file(path_, theme::utf8(clay::words(*face_here())));
+        said = ok ? L"存好了。" : L"存不进去。";
+        return ok;
+    }
+    bool load_face(const std::wstring& path_) {
+        std::string s;
+        bool ok = store::read_file(path_, &s, 65536);
+        ok = ok && edit_face([&](clay::Face* f) { return clay::read(theme::wide(s), f); });
+        said = ok ? L"换好了。" : L"这个文件里没有五官。";
+        return ok;
+    }
+    void ask_face(bool save) {
+        static const wchar_t KIND[] = L"五官 (*.face)\0*.face\0\0";
+        std::wstring p;
+        if (!face_here() || !form::file(self, save, save ? L"存五官" : L"换五官", KIND, L"face", &p) || !face_here()) return;
+        if (save) save_face(p); else load_face(p);
+    }
+    void feel(POINT p) {
+        clay::Hit h;
+        float u, v, d;
+        const int i = face_of(w.active);
+        if (i < 0 || !at(p, &h, w.active) || !w.m.parts[size_t(w.active)].prints[size_t(i)].put(h.at, &u, &v, &d)) return;
+        clay::Face f = face_was;
+        const float x = u - grab_u, y = grab_v - v;
+        if (spot_ == clay::ON_EYE) { f.v[clay::EYE_APART] += (spot_right ? 2 : -2) * x; f.v[clay::EYE_AT] += y; }
+        if (spot_ == clay::ON_BROW) f.v[clay::BROW_UP] += y * f.tall / f.v[clay::EYE_WIDE];
+        if (spot_ == clay::ON_LIPS) f.v[clay::LIPS_AT] += y;
+        wear_face(f, true);
+    }
+    void begin_change(int what) {
+        if (what == FREE_) return;
+        roll(false);
+        if (what == SKIN) w.begin_skin(w.active); else w.begin_prints();
+    }
+    void change(const float* v, int what) {
+        if (what == SKIN && w.active < int(w.m.parts.size())) { clay::Part& q = w.m.parts[size_t(w.active)]; (v == skin_v ? q.shadow : q.gloss) = roundf(*v * 100) / 100; redraw(); }
+        if (what == FEATURE && face_here()) {
+            const ptrdiff_t i = v - face_v;
+            const clay::Trait& t = clay::TRAITS[i];
+            const float k = t.shown == 100 ? 100.0f : t.shown ? 2.0f : 1.0f;
+            clay::Face f = *face_here();
+            f.v[i] = roundf((t.low + (t.high - t.low) * *v) * k) / k;
+            wear_face(f, true);
+            redraw();
+        }
     }
     void own_pairs(std::vector<clay::Piece>* in) const {
         int most = 0;
@@ -1317,7 +1437,7 @@ private:
         right = button == 1;
         pressed = hard;
         clay::Hit h;
-        const bool on = at(p, &h, tool == STAMP || tool == MOVE || brushy() ? mine() : -1);
+        const bool on = at(p, &h, tool == STAMP || tool == MOVE || tool == FACES || brushy() ? mine() : -1);
         const int grip = tool == STAMP && button == 0 && !lamp ? print_handle(p) : 0;
         if (GetKeyState(VK_SPACE) < 0 || button == 2) doing = SHIFT_;
         else if (button == 0 && lamp) doing = LIGHT;
@@ -1330,6 +1450,13 @@ private:
             if (i >= 0) { w.active = h.part; print_at = i; begin_print(p, 1, h); }
             else { if (on && h.part != w.active) w.active = h.part; else print_at = -1; doing = TURN; }
             again();
+        }
+        else if (tool == FACES) {
+            const int i = on ? face_of(h.part) : -1;
+            float d;
+            spot_ = clay::NOWHERE;
+            if (i >= 0 && w.m.parts[size_t(h.part)].prints[size_t(i)].put(h.at, &grab_u, &grab_v, &d) && clay::dot(h.normal, clay::unit(w.m.parts[size_t(h.part)].prints[size_t(i)].eye - h.at)) > 0.1f) spot_ = clay::spot(*w.m.parts[size_t(h.part)].prints[size_t(i)].face, grab_u, grab_v, &spot_right);
+            if (spot_) { w.active = h.part; face_was = *face_here(); w.begin_prints(); doing = FEEL; again(); } else doing = TURN;
         }
         else if (tool == SPIN || tool == CUTS || tool == RIM || tool == GRADE) { trail.assign(1, p); doing = STROKE; }
         else if (tool == MOVE) {
@@ -1347,7 +1474,7 @@ private:
             brush.color = host.color();
             brush.radius = pixels() * far_of(h.at);
             brush.by = {};
-            if (brush.tool == clay::PAINT && view.style != stage::COLOR && view.style != stage::CEL) { view.style = stage::COLOR; again(); }
+            if (brush.tool == clay::PAINT && view.style != stage::COLOR && view.style != stage::CEL && view.style != stage::PLAIN) { view.style = stage::COLOR; again(); }
             if (h.part != w.active) { w.active = h.part; again(); }
             base = w.m.edge(h.part) * 2.1f;
             w.begin(h.at, brush);
@@ -1404,6 +1531,7 @@ private:
         }
         case POSE: pose_to(p, GetKeyState(VK_SHIFT) < 0); last = p; break;
         case PRINT: if (moved) print_to(p, GetKeyState(VK_SHIFT) < 0); last = p; break;
+        case FEEL: if (moved) feel(p); last = p; break;
         case NODE: {
             clay::Node& n = path_[size_t(node)];
             if (GetKeyState(VK_CONTROL) < 0) n.r = max(0.004f, base * powf(1.012f, float(p.x - down.x)));
@@ -1453,6 +1581,7 @@ private:
             again();
         }
         if (was == PRINT) { w.end(); prints_were.clear(); again(); }
+        if (was == FEEL) end_face();
         if (was == POSE) { const unsigned before = w.count; const bool part = w.covered(); w.end(); if (part && w.count != before) mend(); handle = NONE; again(); }
         if (was == STROKE || was == NODE) { if (was == NODE) { if (moved) end_node(); else path_.clear(); } else if (tubing()) end_tube(); else if (tool == SPIN) end_spin(); else if (tool == RIM) end_rim(); else if (tool == GRADE) end_grade(); else end_cut(); again(); }
         if (was == TURN && !moved && right) { clay::Hit h; if (at(p, &h)) { host.set_color(h.color); again(); } }       // as in SAI2: the right button takes the colour
@@ -1578,6 +1707,7 @@ private:
         if (why != clay::FINE) { said = L"太密了，合并不了。"; return; }
         if (fuse_ > 0.005f) { const clay::Box b = o.all(); clay::fuse(&o, a, fuse_ * 0.08f * max(b.hi.x - b.lo.x, max(b.hi.y - b.lo.y, b.hi.z - b.lo.z))); }
         o.parts[0].kind = clay::MODEL;
+        o.parts[0].shadow = w.m.parts[size_t(w.active)].shadow; o.parts[0].gloss = w.m.parts[size_t(w.active)].gloss;
         for (const clay::Part& p : a.parts) {
             if (o.parts[0].name.empty()) o.parts[0].name = p.name;
             for (const clay::Print& q : p.prints) if (o.parts[0].prints.size() < clay::PRINTS) o.parts[0].prints.push_back(q);
@@ -1869,7 +1999,7 @@ private:
         redraw();
         auto all = std::make_shared<std::vector<edits::Fresh>>();
         const int a = cw, b = ch;
-        static const wchar_t* const NAME[] = {L"3D 灰模", L"3D 线条", L"3D 颜色", L"3D 赛璐璐"};
+        static const wchar_t* const NAME[] = {L"3D 灰模", L"3D 线条", L"3D 颜色", L"3D 赛璐璐", L"3D 原色"};
         if (split_) *all = {{L"3D 底色", {}}, {L"3D 影子", {}}, {L"3D 线条", {}}}; else *all = {{NAME[view.style], {}}};
         const int only[] = {stage::FLAT, stage::SHADE, stage::INK};
         const int number = remember();
@@ -1914,7 +2044,7 @@ private:
         if (k >= '1' && k <= '9') { tool = int(k - '1'); lamp = false; again(); return true; }
         if (k == VK_OEM_4) { size = max(0.0f, size - 0.04f); again(); return true; }
         if (k == VK_OEM_6) { size = min(1.0f, size + 0.04f); again(); return true; }
-        if (k == VK_DELETE) { if (tool == STAMP) drop_print(); else drop_part(); again(); return true; }
+        if (k == VK_DELETE) { if (tool == STAMP) drop_print(); else if (tool == FACES) drop_face(); else drop_part(); again(); return true; }
         if (k == VK_F2) { rename_(); return true; }
         if (k == 'O') { only_ = !only_; again(); redraw(); return true; }
         const int hand = k == 'M' ? int(clay::MASK) : k == 'G' ? int(MOVE) : k == 'T' ? int(TUBES) : k == 'C' ? int(CUTS) : -1;
@@ -1927,16 +2057,18 @@ private:
     }
     void press(POINT p, Press how) override {
         if (how == RIGHT || how == MIDDLE) return;
-        for (const Slide& s : slides) if (PtInRect(&s.r, p)) { sliding = s.v; slide_at = s.r; drag(p); return; }
+        for (const Slide& s : slides) if (PtInRect(&s.r, p)) { sliding = s.v; sliding_ = s.what; slide_at = s.r; begin_change(sliding_); drag(p); return; }
         if (acting && (chip = chip_at(p)) >= 0) { chip_from = p; chip_to = -1; }
     }
     void drag(POINT p) override {
         if (chip >= 0) { const int to = chip_at(p); if (to >= 0 && (chip_to >= 0 || abs(p.x - chip_from.x) > px(8)) && to != chip_to) { chip_to = to; again(); } return; }
         if (!sliding) return;
         *sliding = min(1.0f, max(0.0f, float(p.x - slide_at.left - px(7)) / float(max(1L, slide_at.right - slide_at.left - px(14)))));
+        change(sliding, sliding_);
         again();
     }
     void lift(POINT) override {
+        if (sliding && sliding_ == FEATURE) end_face(); else if (sliding && sliding_ == SKIN) { w.end(); again(); }
         sliding = nullptr;
         const int k = chip, to = chip_to;
         chip = chip_to = -1;
@@ -1953,7 +2085,7 @@ private:
         text(g, name, {r.left, r.top + px(22), r.right, r.bottom - px(2)}, px(11), c);
     }
 
-    void slider(G::Graphics& g, const RECT& r, const std::wstring& name, const std::wstring& value, float* v) {
+    void slider(G::Graphics& g, const RECT& r, const std::wstring& name, const std::wstring& value, float* v, int what = FREE_) {
         const int mid = r.bottom - px(11), x0 = r.left + px(7), x1 = r.right - px(7), x = x0 + int(float(x1 - x0) * *v);
         text(g, name, {r.left, r.top, r.right, r.top + px(18)}, px(12), soft(), 0);
         text(g, value, {r.left, r.top, r.right, r.top + px(18)}, px(12), ink(), 2);
@@ -1961,11 +2093,15 @@ private:
         g.FillRectangle(&line, x0, mid - px(1), x1 - x0, px(3));
         g.FillRectangle(&done, x0, mid - px(1), x - x0, px(3));
         g.FillEllipse(&knob, x - px(6), mid - px(6) + px(1) / 2, px(12), px(12));
-        slides.push_back({r, v, name});
+        slides.push_back({r, v, name, what});
     }
     void paint(G::Graphics& g, Buffer& b) override {
         const int m = px(10), rail = px(182), side = px(172), top = px(44), low = px(74), g4 = px(4);
         slides.clear();
+        if (!sliding && w.active < int(w.m.parts.size())) {
+            skin_v[0] = w.m.parts[size_t(w.active)].shadow; skin_v[1] = w.m.parts[size_t(w.active)].gloss;
+            if (const clay::Face* f = face_here()) for (int i = 0; i < clay::FEATURES; ++i) face_v[i] = (f->v[i] - clay::TRAITS[i].low) / (clay::TRAITS[i].high - clay::TRAITS[i].low);
+        }
         int x = m;
         const int y = px(9);
         const int x0 = x;
@@ -1983,12 +2119,12 @@ private:
         text(g, many, {b.w - m - side, y, b.w - m, y + px(26)}, px(12), soft(), 2);
 
         // the hand
-        static const int ORDER[] = {clay::HEAP, clay::SWELL, clay::PULL, clay::GRAB, clay::SMOOTH, clay::FLAT, clay::PINCH, clay::CREASE, DENSE, clay::PAINT, GRADE, STAMP, clay::MASK, MOVE, RIM, TUBES, LOCKS, SPIN, CUTS};
+        static const int ORDER[] = {clay::HEAP, clay::SWELL, clay::PULL, clay::GRAB, clay::SMOOTH, clay::FLAT, clay::PINCH, clay::CREASE, DENSE, clay::PAINT, GRADE, STAMP, clay::MASK, MOVE, RIM, TUBES, LOCKS, SPIN, CUTS, FACES};
         const int half = (rail - px(12) - g4) / 2, third = (rail - px(12) - 2 * g4) / 3;
         int yy = top;
         for (int i = 0; i < HANDS; ++i) {
             const int t = ORDER[i], tx = m + (i % 3) * (third + g4), ty = top + (i / 3) * px(45);
-            tile(g, {tx, ty, tx + third, ty + px(41)}, TILES[t].icon, TILES[t].name, [this, t] { tool = t; lamp = false; hot = NONE; said.clear(); if (t == clay::PAINT || t == GRADE || t == STAMP) colored(); redraw(); }, tool == t && !lamp);
+            tile(g, {tx, ty, tx + third, ty + px(41)}, TILES[t].icon, TILES[t].name, [this, t] { tool = t; lamp = false; hot = NONE; said.clear(); if (t == clay::PAINT || t == GRADE || t == STAMP) colored(); if (t == FACES) face_tool(); redraw(); }, tool == t && !lamp);
             yy = ty + px(45);
         }
         yy += px(6);
@@ -1997,7 +2133,7 @@ private:
         auto pair = [&](icon::Id a, const wchar_t* an, std::function<void()> ago, icon::Id c, const wchar_t* cn, std::function<void()> cgo) { const RECT r = slot(41); tile(g, {r.left, r.top, r.left + half, r.bottom}, a, an, std::move(ago), false); tile(g, {r.left + half + g4, r.top, r.right, r.bottom}, c, cn, std::move(cgo), false); };
         if (brushy() || tubing() || tool == RIM) slider(g, slot(36), L"大小", std::to_wstring(int(pixels() * 96 / float(px(96)) + 0.5f)), &size);
         if (tool < clay::TOOLS && tool != clay::PULL && tool != clay::GRAB) slider(g, slot(36), L"力度", std::to_wstring(int(strength * 100 + 0.5f)), &strength);
-        if (tool != SPIN) labeled(g, slot(26), icon::MIRROR, L"对称", [this] { mirror = !mirror; redraw(); }, mirror);
+        if (tool != SPIN && tool != FACES) labeled(g, slot(26), icon::MIRROR, L"对称", [this] { mirror = !mirror; redraw(); }, mirror);
         if (tool == clay::HEAP || tool == clay::SWELL || tool == clay::PINCH || tool == clay::CREASE) labeled(g, slot(26), icon::NEGATE, L"反向", [this] { invert = !invert; }, invert);
         shown = host.color();
         if (tool == STAMP) {
@@ -2007,6 +2143,39 @@ private:
             labeled(g, {a.left, a.top, a.left + half, a.bottom}, icon::REFRESH, L"换图", [this] { swap_print(); }, false, any);
             labeled(g, {a.left + half + g4, a.top, a.right, a.bottom}, icon::BACKDROP, L"重印", [this] { print_again(); }, false, any);
             labeled(g, b_, icon::TRASH, L"删印花", [this] { drop_print(); }, false, any);
+        }
+        if (tool == FACES) {
+            const clay::Face* f = face_here();
+            if (!f) labeled(g, slot(26), icon::FACE, L"画五官", [this] { add_face(); });
+            else {
+                static const struct { icon::Id i; const wchar_t* n; } PAGE[] = {{icon::EYE, L"眼形"}, {icon::RING, L"眼珠"}, {icon::FACE, L"眉嘴"}, {icon::COLORS, L"配色"}};
+                static const int FROM[] = {clay::EYE_WIDE, clay::LID_OVER, clay::BROW_TILT, clay::FEATURES};
+                const int quarter = (rail - px(12) - 3 * g4) / 4;
+                const RECT t = slot(41);
+                for (int i = 0; i < 4; ++i) { const int tx = t.left + i * (quarter + g4); tile(g, {tx, t.top, tx + quarter, t.bottom}, PAGE[i].i, PAGE[i].n, [this, i] { face_page = i; }, face_page == i); }
+                if (face_page < 3) for (int i = FROM[face_page]; i < FROM[face_page + 1]; ++i) {
+                    const clay::Trait& q = clay::TRAITS[i];
+                    wchar_t n[24];
+                    swprintf(n, 24, q.shown == 1 ? L"%.3g°" : L"%.0f", double(f->v[i] * float(max(1, q.shown))));
+                    slider(g, slot(34), q.name, n, &face_v[i], FEATURE);
+                }
+                else for (int i = 0; i < clay::TINTS; i += 2) {
+                    const RECT r = slot(26);
+                    for (int k = i; k < min(i + 2, int(clay::TINTS)); ++k) {
+                        const RECT c{k == i ? r.left : r.left + half + g4, r.top, k == i ? r.left + half : r.right, r.bottom};
+                        const std::wstring whole = clay::DYES[k].name;
+                        button(g, c, L"", [this, k] { const uint32_t to = host.color() & 0xffffff; edit_face([&](clay::Face* o) { o->c[k] = to; return true; }); });
+                        known_as(whole.c_str());
+                        G::SolidBrush now(argb(f->c[k]));
+                        g.FillRectangle(&now, INT(c.left + px(7)), INT(c.top + px(6)), px(14), px(14));
+                        text(g, whole.substr(0, whole.size() - 1), {c.left + px(26), c.top, c.right, c.bottom}, px(12), ink(), 0);
+                    }
+                }
+                const RECT r = slot(26);
+                labeled(g, {r.left, r.top, r.left + third, r.bottom}, icon::SAVE, L"存", [this] { ask_face(true); });
+                labeled(g, {r.left + third + g4, r.top, r.left + 2 * third + g4, r.bottom}, icon::FOLDER, L"换", [this] { ask_face(false); });
+                labeled(g, {r.left + 2 * (third + g4), r.top, r.right, r.bottom}, icon::TRASH, L"删", [this] { drop_face(); });
+            }
         }
         if (tool == GRADE) {
             const RECT c = slot(26);
@@ -2024,7 +2193,7 @@ private:
             const int cw_ = tool == clay::PAINT ? px(26) : int(c.right - c.left) - 1;
             g.FillRectangle(&now, INT(c.left), INT(c.top), cw_, INT(c.bottom - c.top));
             g.DrawRectangle(&edge, INT(c.left), INT(c.top), cw_, INT(c.bottom - c.top - 1));
-            if (tool == clay::PAINT) labeled(g, {c.left + px(30), c.top, c.right, c.bottom}, icon::FILL, L"涂满", [this] { w.fill(host.color()); if (view.style != stage::CEL) view.style = stage::COLOR; redraw(); });
+            if (tool == clay::PAINT) labeled(g, {c.left + px(30), c.top, c.right, c.bottom}, icon::FILL, L"涂满", [this] { w.fill(host.color()); colored(); redraw(); });
         }
         if (tool == clay::MASK) {
             pair(icon::INVERT, L"反选", [this] { w.cover(clay::INVERT); redraw(); }, icon::CLOSE, L"清除", [this] { w.cover(clay::CLEAR); redraw(); });
@@ -2043,7 +2212,7 @@ private:
         if (tool == CUTS) labeled(g, slot(26), icon::APART, L"留下切块", [this] { apart = !apart; }, apart);
 
         // the parts
-        const int count_ = int(w.m.parts.size()), rx = b.w - m - side + px(10), rw = b.w - m - rx, half_ = (rw - g4) / 2, lined = view.style == stage::LINES || view.inked, looks = px((view.style == stage::CEL ? 270 : view.style == stage::COLOR ? 167 : 130) + (view.style == stage::LINES ? 0 : 29) + (lined ? 37 : 0)), acts = px(count_ > 1 ? 163 : 123);
+        const int count_ = int(w.m.parts.size()), rx = b.w - m - side + px(10), rw = b.w - m - rx, half_ = (rw - g4) / 2, lined = view.style == stage::LINES || view.inked, looks = px((view.style == stage::CEL ? 299 : view.style == stage::COLOR ? 196 : 159) + (lined ? 37 : 0)), acts = px(count_ > 1 ? 200 : 160);
         int ry = top;
         text(g, L"部件", {rx, ry, rx + rw, ry + px(20)}, px(12), soft(), 0);
         labeled(g, {rx + rw - px(94), ry - px(6), rx + rw, ry + px(18)}, icon::SOLO, L"只动选中", [this] { only_ = !only_; redraw(); }, only_);
@@ -2073,14 +2242,18 @@ private:
         for (int i = 0; i < 6; ++i) { const int ax = rx + (i % 2) * (half_ + g4), ay = ry + (i / 2) * px(29); labeled(g, {ax, ay, ax + half_, ay + px(26)}, ACTS[i].i, ACTS[i].n, ACTS[i].go, false, ACTS[i].can); }
         labeled(g, {rx, ry + px(87), rx + rw, ry + px(113)}, icon::RENAME, L"改名", [this] { rename_(); });
         if (count_ > 1) slider(g, {rx, ry + px(117), rx + rw, ry + px(151)}, L"融合", std::to_wstring(int(fuse_ * 100 + 0.5f)), &fuse_);
+        const int skin_y = ry + px(count_ > 1 ? 154 : 117);
+        slider(g, {rx, skin_y, rx + half_, skin_y + px(34)}, L"阴影", std::to_wstring(int(skin_v[0] * 100 + 0.5f)), &skin_v[0], SKIN);
+        slider(g, {rx + half_ + g4, skin_y, rx + rw, skin_y + px(34)}, L"光泽", std::to_wstring(int(skin_v[1] * 100 + 0.5f)), &skin_v[1], SKIN);
 
         // how it looks
         ry = b.h - low - looks + px(6);
         text(g, L"画面", {rx, ry, rx + rw, ry + px(20)}, px(12), soft(), 0);
         ry += px(22);
-        static const struct { int style; icon::Id i; const wchar_t* n; } LOOKS[] = {{stage::GREY, icon::SPHERE, L"灰模"}, {stage::COLOR, icon::COLORS, L"颜色"}, {stage::CEL, icon::CONTRAST, L"赛璐璐"}, {stage::LINES, icon::NIB, L"线稿"}};
-        for (int i = 0; i < 4; ++i) { const int ax = rx + (i % 2) * (half_ + g4), ay = ry + (i / 2) * px(29); labeled(g, {ax, ay, ax + half_, ay + px(26)}, LOOKS[i].i, LOOKS[i].n, [this, i] { view.style = LOOKS[i].style; redraw(); }, view.style == LOOKS[i].style); }
-        ry += px(62);
+        static const struct { int style; icon::Id i; const wchar_t* n; } LOOKS[] = {{stage::GREY, icon::SPHERE, L"灰模"}, {stage::COLOR, icon::COLORS, L"颜色"}, {stage::CEL, icon::CONTRAST, L"赛璐璐"}, {stage::LINES, icon::NIB, L"线稿"}, {stage::PLAIN, icon::IMAGE, L"原色"}};
+        for (int i = 0; i < 5; ++i) { const int ax = rx + (i % 2) * (half_ + g4), ay = ry + (i / 2) * px(29); labeled(g, {ax, ay, ax + half_, ay + px(26)}, LOOKS[i].i, LOOKS[i].n, [this, i] { view.style = LOOKS[i].style; redraw(); }, view.style == LOOKS[i].style); }
+        if (view.style != stage::LINES) labeled(g, {rx + half_ + g4, ry + px(58), rx + rw, ry + px(84)}, icon::PENCIL, L"加描线", [this] { view.inked = !view.inked; redraw(); }, view.inked);
+        ry += px(91);
         auto line = [&](int h) { const RECT r{rx, ry, rx + rw, ry + px(h)}; ry += px(h + 3); return r; };
         auto percent = [](float v) { return std::to_wstring(int(v * 100 + 0.5f)); };
         if (view.style == stage::COLOR) slider(g, line(34), L"柔光", percent(mild_), &mild_);
@@ -2096,7 +2269,6 @@ private:
             g.FillRectangle(&now, INT(c.left + px(8)), INT(c.top + px(6)), px(14), px(14));
             text(g, L"影色", {c.left + px(28), c.top, c.right, c.bottom}, px(12), ink(), 0);
         }
-        if (view.style != stage::LINES) { const RECT r = line(26); labeled(g, {r.left, r.top, r.left + half_, r.bottom}, icon::PENCIL, L"加描线", [this] { view.inked = !view.inked; redraw(); }, view.inked); }
         if (lined) {
             const RECT r = line(34);
             slider(g, {r.left, r.top, r.left + half_, r.bottom}, L"粗细", percent(weight_), &weight_);
@@ -2117,7 +2289,7 @@ private:
         }
 
         text(g, said, {m + rail + px(32), b.h - low + px(4), b.w - m - px(226), b.h - low + px(24)}, px(12), soft(), 0);
-        help(g, m + rail, b.h - low + px(3), L"拖空白处或右键拖动：转　滚轮：放大　空格拖动：平移\nShift：抹平　Ctrl：反向　[ ]：大小\n移动 G　遮罩 M　管子 T　剪切 C　对称 X　正面 F　灯光 L\n只动选中 O　改名 F2 或双击\n印花：拖着走，角上放大缩小，上面的圆点转\n管子：拖圆点改形状，Ctrl 拖圆点改粗细\n剪切：画一圈切掉，画一条线切成两半");
+        help(g, m + rail, b.h - low + px(3), L"拖空白处或右键拖动：转　滚轮：放大　空格拖动：平移\nShift：抹平　Ctrl：反向　[ ]：大小\n移动 G　遮罩 M　管子 T　剪切 C　对称 X　正面 F　灯光 L\n只动选中 O　改名 F2 或双击\n印花：拖着走，角上放大缩小，上面的圆点转\n五官：拖眼睛、眉毛、嘴\n管子：拖圆点改形状，Ctrl 拖圆点改粗细\n剪切：画一圈切掉，画一条线切成两半");
         x = m;
         const int by = b.h - px(38);
         labeled(g, {x, by, x + px(72), by + px(26)}, icon::LAMP, L"灯光", [this] { lamp = !lamp; said.clear(); redraw(); }, lamp);
@@ -2159,7 +2331,11 @@ private:
             if (s.substr(0, e) == L"动作") { to_pose(_wtoi(s.c_str() + e + 1) - 1); return 1; }
             if (s.substr(0, e) == L"换位") { const int v = _wtoi(s.c_str() + e + 1); write_pose(); w.shift_key(v / 10 - 1, v % 10 - 1); redraw(); again(); return 1; }
             if (s.substr(0, e) == L"名字") { call_it(s.substr(e + 1)); return 1; }
-            for (const Slide& o : slides) if (o.name == s.substr(0, e)) { *o.v = float(_wtof(s.c_str() + e + 1)); again(); redraw(); UpdateWindow(self); return 1; }
+            if (s.substr(0, e) == L"五官") return edit_face([&](clay::Face* f) { return clay::read(s.substr(e + 1), f); });
+            if (s.substr(0, e) == L"存五官") return face_here() && save_face(s.substr(e + 1));
+            if (s.substr(0, e) == L"换五官") return load_face(s.substr(e + 1));
+            { clay::Face probe; if (e != std::wstring::npos && probe.set(s.substr(0, e), s.substr(e + 1))) return edit_face([&](clay::Face* f) { return f->set(s.substr(0, e), s.substr(e + 1)); }); }
+            for (const Slide& o : slides) if (o.what != FEATURE && o.name == s.substr(0, e)) { const int what = o.what; float* const to = o.v; begin_change(what); *to = float(_wtof(s.c_str() + e + 1)); change(to, what); if (what != FREE_) w.end(); again(); redraw(); UpdateWindow(self); return 1; }
             return 0;
         }
 #endif

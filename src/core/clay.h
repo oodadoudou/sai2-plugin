@@ -30,6 +30,7 @@ struct Hit { float t = 0; V at, normal; uint32_t color = 0; int part = 0; };
 struct Node { V at; float r = 0.05f; V up; float flat = 1; };
 struct Matrix;
 struct Picture { int w = 0, h = 0; std::vector<uint32_t> px; };
+struct Face;
 constexpr size_t PRINTS = 16;
 struct Print {
     float m[12] = {};
@@ -38,6 +39,7 @@ struct Print {
     float crop[4] = {};
     int pair = 0;
     std::shared_ptr<const Picture> of;
+    std::shared_ptr<const Face> face;
     static Print project(V eye, V right, V up, V ahead, float cx, float cy, float hx, float hy, float angle);
     bool put(V p, float* u, float* v, float* w) const;
     V way(float u, float v) const;
@@ -56,7 +58,8 @@ struct Part {
     std::vector<Node> nodes;
     std::string name;
     std::vector<Print> prints;
-    void like(const Part& o) { shown = o.shown; kind = o.kind; name = o.name; prints = o.prints; }
+    float shadow = 1, gloss = 0.5f;
+    void like(const Part& o) { shown = o.shown; kind = o.kind; name = o.name; prints = o.prints; shadow = o.shadow; gloss = o.gloss; }
 };
 struct Pose { std::vector<V> p; std::vector<Node> nodes; std::vector<Print> prints; };
 struct Shape_ { std::vector<V> p; std::vector<std::vector<Node>> nodes; std::vector<std::vector<Print>> prints; size_t bytes() const { return p.size() * sizeof(V); } };
@@ -182,6 +185,7 @@ public:
     void fill(uint32_t color);                  // all of it one colour, one step
     void grade(V a, V b, uint32_t from, uint32_t to, bool clear, bool mirror);
     void begin_prints();
+    void begin_skin(int part);
     void name(int part, const std::string& name);
     void replace(Mesh&& other);                 // one step too
     void start(Mesh&& other);                   // nothing to take back
@@ -213,6 +217,7 @@ private:
         std::vector<std::pair<int, std::vector<Node>>> nodes;
         std::vector<std::pair<int, std::vector<Print>>> prints;
         std::vector<std::pair<int, std::string>> names;
+        std::vector<std::pair<int, std::pair<float, float>>> skins;
         size_t bytes() const { size_t n = id.size() * 20; for (const Piece& o : old) n += o.bytes(); if (whole || (keyed && id.empty())) for (const Key& k : keys) n += k.shape->bytes() / (whole ? 1 : keys.size()); return n; }
     };
     std::deque<Step> done, undone;

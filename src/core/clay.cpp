@@ -1,4 +1,5 @@
 #include "clay.h"
+#include "face.h"
 #include <string.h>
 #include <algorithm>
 #include <atomic>
@@ -635,6 +636,10 @@ void Work::begin_prints() {
     begin();
     for (int k = 0; k < int(m.parts.size()); ++k) now.prints.push_back({k, m.parts[size_t(k)].prints});
 }
+void Work::begin_skin(int k) {
+    begin();
+    if (k >= 0 && k < int(m.parts.size())) now.skins.push_back({k, {m.parts[size_t(k)].shadow, m.parts[size_t(k)].gloss}});
+}
 void Work::name(int k, const std::string& to) {
     if (k < 0 || k >= int(m.parts.size()) || m.parts[size_t(k)].name == to) return;
     begin();
@@ -799,7 +804,8 @@ void Work::end() {
         return true;
     };
     now.prints.erase(std::remove_if(now.prints.begin(), now.prints.end(), same), now.prints.end());
-    if (now.id.empty() && now.prints.empty() && now.names.empty() && !now.keyed) return;
+    now.skins.erase(std::remove_if(now.skins.begin(), now.skins.end(), [&](const auto& o) { const Part& p = m.parts[size_t(o.first)]; return o.second.first == p.shadow && o.second.second == p.gloss; }), now.skins.end());
+    if (now.id.empty() && now.prints.empty() && now.names.empty() && now.skins.empty() && !now.keyed) return;
     if (bent) for (int side = 0; side < 2; ++side) {
         const int k = side ? other_ : active;
         if ((side && other_ == active) || k >= int(m.parts.size()) || m.parts[size_t(k)].nodes.empty()) continue;
@@ -810,6 +816,7 @@ void Work::end() {
         const float grow = cbrtf(fabsf(x.grow.x * x.grow.y * x.grow.z));
         for (Node& o : n) { const V to = x(o.at, 1); if (length(o.up) > 0.5f) o.up = unit(x(o.at + o.up * 0.01f, 1) - to); o.at = to; o.r *= grow; }
     }
+    for (auto& o : now.prints) for (Print& q : o.second) if (q.face) q.of.reset();
     done.push_back(std::move(now));
     now = Step();
     undone.clear();
@@ -865,7 +872,12 @@ void Work::swap(Step& s) {
     if (seen.size() != m.p.size()) { seen.assign(m.p.size(), 0); saved.assign(m.p.size(), 0); stroke = round = 0; }
     for (size_t k = 0; k < s.id.size(); ++k) { std::swap(m.p[s.id[k]], s.p[k]); std::swap(m.color[s.id[k]], s.color[k]); touched.push_back(s.id[k]); }
     for (auto& n : s.nodes) if (n.first < int(m.parts.size())) m.parts[size_t(n.first)].nodes.swap(n.second);
-    for (auto& n : s.prints) if (n.first < int(m.parts.size())) m.parts[size_t(n.first)].prints.swap(n.second);
+    for (auto& n : s.prints) if (n.first < int(m.parts.size())) {
+        m.parts[size_t(n.first)].prints.swap(n.second);
+        for (Print& q : m.parts[size_t(n.first)].prints) if (q.face && !q.of) q.of = drawn(*q.face);
+        for (Print& q : n.second) if (q.face) q.of.reset();
+    }
+    for (auto& n : s.skins) if (n.first < int(m.parts.size())) { std::swap(m.parts[size_t(n.first)].shadow, n.second.first); std::swap(m.parts[size_t(n.first)].gloss, n.second.second); }
     for (auto& n : s.names) if (n.first < int(m.parts.size())) m.parts[size_t(n.first)].name.swap(n.second);
     moved();
 }

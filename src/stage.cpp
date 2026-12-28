@@ -115,7 +115,7 @@ Out ps(Mid i) {
     [unroll] for (int y = -2; y <= 2; ++y) [unroll] for (int x = -2; x <= 2; ++x) lit += shade.SampleCmpLevelZero(cmp, uv + float2(x, y) * (1.6 / 4096), i.l.z - 0.0015);
     const float4 c = printed(float4(i.c.rgb, 0), i.o, normalize(i.m));
     o.c = float4(c.rgb, lit / 25);
-    o.m = float4(i.c.a, which.x, c.a, 1);
+    o.m = float4(i.c.a, which.x, c.a, which.z);
     o.n = float4(n, -i.e.z);
     return o;
 }
@@ -206,16 +206,20 @@ float edge(int2 p, float4 m) {
     if (a.w > 0 && b.w > 0 && c.w > 0 && d.w > 0 && max(abs(a.w - b.w), abs(c.w - d.w)) < 0.05) e = max(e, smoothstep(lerp(0.68, 0.28, pen.x), lerp(0.92, 0.52, pen.x), a.x - b.x + d.y - c.y));
     return e;
 }
+float2 skin_at(int2 p) { const float v = floor(mark.Load(int3(p, 0)).a * 65535 + 0.5), s = floor(v / 256); return float2(s, v - s * 256) / 200; }
 float4 one(int2 p) {
     const float4 c = paint.Load(int3(p, 0)), m = form.Load(int3(p, 0));
     const int style = (int)(depth.w + 0.5);
     float4 o = float4(0, 0, 0, 0);
     const int only_ = (int)(pen.w + 0.5);
     if (m.w > 0 && (only_ > 0 || style == 3)) {
-        const float k = only_ == 1 || only_ == 2 ? 0 : dusk_at(p, m) * dusk.a;
+        const float k = only_ == 1 || only_ == 2 ? 0 : dusk_at(p, m) * dusk.a * skin_at(p).x;
         if (only_ == 3) o = float4(dusk.rgb * k, k);
         else if (only_ != 1) o = float4(lerp(c.rgb, dusk.rgb, k), 1);
+    } else if (m.w > 0 && style == 4) {
+        o = float4(c.rgb, 1);
     } else if (m.w > 0) {
+        const float2 skin = style == 2 ? skin_at(p) : float2(1, 0.5);
         const float3 n = m.xyz, l = light.xyz;
         const float up = dot(n, l);
         const float key = saturate(up) * c.a;
@@ -229,10 +233,13 @@ float4 one(int2 p) {
             k = lerp(k, base * v * lerp(own_, 1, saturate(v * 1.05)), tent);
         }
         const float rim = pow(1 - saturate(n.z), 3) * (1 - tent * 0.6);
-        k += rim * 0.10 * float3(0.8, 0.9, 1.0) * (0.4 + 0.6 * sky);
+        float3 shine = rim * 0.10 * float3(0.8, 0.9, 1.0) * (0.4 + 0.6 * sky);
         const float3 h = normalize(l + float3(0, 0, 1));
-        k += pow(saturate(dot(n, h)), 28) * 0.10 * c.a * step(0, up) * (1 - tent * 0.5);
-        if (more.x > 0 && style != 1) k *= lerp(0.35, 1, hollow(p, m));
+        const float wet = saturate(skin.y * 2 - 1);
+        shine += pow(saturate(dot(n, h)), 28 + 92 * wet) * (0.10 + 0.45 * wet) * c.a * step(0, up) * (1 - tent * 0.5);
+        shine *= min(1, skin.y * 2) * saturate(skin.x * 4);
+        const float deep = more.x > 0 && style != 1 ? lerp(0.35, 1, hollow(p, m)) : 1;
+        k = (skin.x < 0.999 ? lerp(base, k * deep, skin.x) : k * deep) + shine * deep;
         o = float4(pow(saturate(k), 1 / 2.2), 1);
         if (style == 1) o = 0;
     }
@@ -462,7 +469,7 @@ bool Stage::Inner::targets(int w, int h) {
     t.Width = UINT(w); t.Height = UINT(h); t.MipLevels = t.ArraySize = 1; t.SampleDesc.Count = 1; t.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
     t.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
     if (FAILED(dev->CreateTexture2D(&t, nullptr, &paint)) || FAILED(dev->CreateRenderTargetView(paint, nullptr, &paint_t)) || FAILED(dev->CreateShaderResourceView(paint, nullptr, &paint_r))) return false;
-    t.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    t.Format = DXGI_FORMAT_R16G16B16A16_UNORM;
     if (FAILED(dev->CreateTexture2D(&t, nullptr, &mark)) || FAILED(dev->CreateRenderTargetView(mark, nullptr, &mark_t)) || FAILED(dev->CreateShaderResourceView(mark, nullptr, &mark_r))) return false;
     t.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
     if (FAILED(dev->CreateTexture2D(&t, nullptr, &form)) || FAILED(dev->CreateRenderTargetView(form, nullptr, &form_t)) || FAILED(dev->CreateShaderResourceView(form, nullptr, &form_r))) return false;
@@ -595,6 +602,7 @@ void Stage::Inner::draw(const Consts& k, const View& v, ID3D11RenderTargetView* 
                     ++n;
                 }
                 id[1] = float(n);
+                id[2] = (floorf(std::min(1.0f, std::max(0.0f, r.shadow)) * 200 + 0.5f) * 256 + floorf(std::min(1.0f, std::max(0.0f, r.gloss)) * 200 + 0.5f)) / 65535;
                 c->UpdateSubresource(which, 0, nullptr, id, 0, 0);
                 c->PSSetShaderResources(8, UINT(clay::PRINTS), in);
             }

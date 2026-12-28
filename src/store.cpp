@@ -155,7 +155,7 @@ ToolSettings load_tools() {
     number("wheel", &s.wheel, 0, 2);
     number("groups", &s.groups, 0, 7);
     number("mix_way", &s.mix_way, 0, 4);
-    number("clay_style", &s.clay_style, 0, 3);
+    number("clay_style", &s.clay_style, 0, 4);
     number("clay_edge", &s.clay_edge, 0, 100);
     number("clay_soft", &s.clay_soft, 0, 100);
     number("clay_dark", &s.clay_dark, 0, 100);

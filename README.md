@@ -25,6 +25,7 @@ Shape a rough model, turn it to the angle you need and put it on the canvas as a
 - **Start from a shape** — ball, cube, cylinder, cone, ring, capsule, plate, a realistic head or a manga head, or open a GLB, FBX, OBJ, STL or PLY model.
 - **Sculpt** — build up, inflate, pull out, grab, smooth, flatten, pinch and crease, with pen pressure, left-right symmetry and undo. Go over a spot with 「加密」 to give just that spot more detail.
 - **Colour and print** — paint it, or drag a two-colour fade across a part. Draw an eye on an ordinary layer and 「印花」 (print) puts it on the model from where you look, as sharp as you drew it. Drag, scale, turn, swap or delete it at any time.
+- **Faces** — pick a head, click 「五官」 (face), and a matching pair of eyes, brows and a mouth is printed on it. Sliders change the size of the eyes, the lids, irises, lashes, brows, mouth and blush; every colour can become SAI2's current one; or drag the features right on the face. Save an expression you like and put it on another head.
 - **Work in parts** — each shape is its own part with its own name. Move, turn and scale it with handles on the model; hide, copy, mirror, merge or subtract it. 「只动选中」 keeps the brushes on the part you picked.
 - **Draw tubes** — one stroke makes a strand of hair, a tail or an arm. Drag its points later to bend it or change how thick it is. 「发片」 makes flat locks of hair with a pointed tip.
 - **Reshape by outline** — draw the edge you want and 「轮廓」 pulls the model to it.
@@ -32,7 +33,8 @@ Shape a rough model, turn it to the angle you need and put it on the canvas as a
 - **Turn and cut** — draw half an outline to get a vase or a hat; draw a loop to cut a piece off, or a line to cut it in two.
 - **Even it out** — one button lays the surface anew after big changes, as fine as you set it.
 - **Camera and light** — turn freely or jump to front, side, back, top and three-quarter views, change the lens from wide to long, and drag the light around.
-- **Four looks** — grey clay for light and shade, clean lines for tracing, full colour, or cel shading with a hard shadow. Shadow size, softness, colour and line weight are adjustable.
+- **Five looks** — grey clay for light and shade, clean lines for tracing, full colour, cel shading with a hard shadow, or the plain colours without any light. Shadow size, softness, colour and line weight are adjustable.
+- **Shadow and gloss** — set for each part on its own, so a face can be flat and matte while the hair keeps its depth.
 - **Onto the canvas** — as one layer, or as flat colour, shadow and lines on three separate layers. Either way it is one undo step. To change the angle later, turn the model and click 「更新图层」 (update layer): the same layer is redrawn in place. Or turn the model right on the canvas with 「画布上转」. Your canvas can also show behind the model while you work.
 - **Keep it** — save the project, or export OBJ or STL for other 3D programs. The last model is there again next time. Pick a 3D layer you placed earlier and 「取回模型」 brings its model back.
 - **Poses** — with 「动作」 on, shape the model, add another pose, and the frames in between are worked out for you. Play it, reorder the poses, choose the pace, let the camera move along, then send it to the timeline as an animation.

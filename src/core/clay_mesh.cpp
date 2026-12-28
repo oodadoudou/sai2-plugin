@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <unordered_map>
 #include "clay.h"
+#include "face.h"
 
 namespace clay {
 namespace {
@@ -905,18 +906,24 @@ std::string write_stl(const Mesh& m) {
     return s;
 }
 
-static const char MARK5[8] = {'S', '2', 'C', 'L', 'A', 'Y', '5', '\n'}, MARK[8] = {'S', '2', 'C', 'L', 'A', 'Y', '1', '\n'}, MARK2[8] = {'S', '2', 'C', 'L', 'A', 'Y', '2', '\n'}, MARK3[8] = {'S', '2', 'C', 'L', 'A', 'Y', '3', '\n'}, MARK4[8] = {'S', '2', 'C', 'L', 'A', 'Y', '4', '\n'};
+static const char MARK6[8] = {'S', '2', 'C', 'L', 'A', 'Y', '6', '\n'}, MARK5[8] = {'S', '2', 'C', 'L', 'A', 'Y', '5', '\n'}, MARK[8] = {'S', '2', 'C', 'L', 'A', 'Y', '1', '\n'}, MARK2[8] = {'S', '2', 'C', 'L', 'A', 'Y', '2', '\n'}, MARK3[8] = {'S', '2', 'C', 'L', 'A', 'Y', '3', '\n'}, MARK4[8] = {'S', '2', 'C', 'L', 'A', 'Y', '4', '\n'};
 std::string save(const Mesh& m, const Look& l) {
     bool more = !m.keys.empty();
     std::vector<const Picture*> pictures;
-    const auto note = [&](const std::vector<Print>& v) { for (const Print& q : v) if (std::find(pictures.begin(), pictures.end(), q.of.get()) == pictures.end()) pictures.push_back(q.of.get()); };
-    for (const Part& p : m.parts) { more |= !p.name.empty() || !p.prints.empty(); note(p.prints); }
+    std::vector<const Face*> faces;
+    bool skin = false;
+    const auto note = [&](const std::vector<Print>& v) { for (const Print& q : v) if (q.face) { if (std::find(faces.begin(), faces.end(), q.face.get()) == faces.end()) faces.push_back(q.face.get()); } else if (std::find(pictures.begin(), pictures.end(), q.of.get()) == pictures.end()) pictures.push_back(q.of.get()); };
+    for (const Part& p : m.parts) { more |= !p.name.empty() || !p.prints.empty(); skin |= p.shadow != 1 || p.gloss != 0.5f; note(p.prints); }
     for (const Key& k : m.keys) for (const auto& v : k.shape->prints) note(v);
-    std::string s(!m.keys.empty() ? MARK5 : more ? MARK4 : MARK3, 8);
+    const bool sixth = skin || !faces.empty();
+    more |= sixth;
+    std::string s(sixth ? MARK6 : !m.keys.empty() ? MARK5 : more ? MARK4 : MARK3, 8);
     s.reserve(64 + sizeof l + m.p.size() * (16 + 12 * m.keys.size()) + m.tri.size() * 4);
     const auto put_print = [&](const Print& q) {
         const uint32_t v2[2] = {uint32_t(q.pair), uint32_t(std::find(pictures.begin(), pictures.end(), q.of.get()) - pictures.begin())};
         put(&s, q.m, 12); put(&s, &q.eye, 1); put(&s, &q.near_, 1); put(&s, &q.far_, 1); put(&s, q.crop, 4); put(&s, v2, 2);
+        const uint32_t f = q.face ? uint32_t(std::find(faces.begin(), faces.end(), q.face.get()) - faces.begin()) + 1 : 0;
+        if (sixth) put(&s, &f, 1);
     };
     put(&s, &l, 1);
     const uint32_t n[3] = {uint32_t(m.parts.size()), uint32_t(m.p.size()), uint32_t(m.tri.size())};
@@ -928,6 +935,7 @@ std::string save(const Mesh& m, const Look& l) {
         if (!more) continue;
         const uint32_t w[2] = {uint32_t(p.name.size()), uint32_t(p.prints.size())};
         put(&s, w, 2);
+        if (sixth) { put(&s, &p.shadow, 1); put(&s, &p.gloss, 1); }
         s += p.name;
         for (const Print& q : p.prints) put_print(q);
     }
@@ -936,10 +944,15 @@ std::string save(const Mesh& m, const Look& l) {
         put(&s, &c, 1);
         for (const Picture* p : pictures) { const uint32_t v[2] = {uint32_t(p->w), uint32_t(p->h)}; put(&s, v, 2); put(&s, p->px.data(), p->px.size()); }
     }
+    if (sixth) {
+        const uint32_t c[3] = {uint32_t(faces.size()), FEATURES, TINTS};
+        put(&s, c, 3);
+        for (const Face* f : faces) { put(&s, f->v, FEATURES); put(&s, f->c, TINTS); put(&s, &f->tall, 1); }
+    }
     put(&s, m.p.data(), m.p.size());
     put(&s, m.color.data(), m.color.size());
     put(&s, m.tri.data(), m.tri.size());
-    if (m.keys.empty()) return s;
+    if (m.keys.empty() && !sixth) return s;
     const uint32_t k[2] = {uint32_t(m.keys.size()), uint32_t(m.key + 1)};
     put(&s, k, 2);
     for (const Key& o : m.keys) {
@@ -957,7 +970,7 @@ std::string save(const Mesh& m, const Look& l) {
 static bool unpack(const std::string& d, Mesh* out, Look* l) {
     if (d.size() < 8) return false;
     const bool old = !memcmp(d.data(), MARK, 8), second = !memcmp(d.data(), MARK2, 8);
-    const bool keyed = !memcmp(d.data(), MARK5, 8), more = keyed || !memcmp(d.data(), MARK4, 8);
+    const bool sixth = !memcmp(d.data(), MARK6, 8), keyed = sixth || !memcmp(d.data(), MARK5, 8), more = keyed || !memcmp(d.data(), MARK4, 8);
     if (!old && !second && !more && memcmp(d.data(), MARK3, 8)) return false;
     size_t at = 8;
     Look look;
@@ -967,14 +980,22 @@ static bool unpack(const std::string& d, Mesh* out, Look* l) {
     if (!sane(reinterpret_cast<const float*>(&look), sizeof look / 4)) return false;
     if (!n[0] || n[0] > PARTS || !n[1] || !n[2] || n[2] % 3 || n[1] > n[2]) return false;
     m.parts.resize(n[0]);
-    std::vector<std::vector<uint32_t>> which(n[0]);
+    std::vector<std::vector<uint32_t>> which(n[0]), whose(n[0]);
+    std::vector<std::shared_ptr<const Face>> faces;
     std::vector<std::shared_ptr<const Picture>> all;
-    const auto get_print = [&](Print* q, uint32_t* of) {
+    const auto get_print = [&](Print* q, uint32_t* of, uint32_t* face) {
         uint32_t v2[2];
         if (!get(d, &at, q->m, 12) || !get(d, &at, &q->eye, 1) || !get(d, &at, &q->near_, 1) || !get(d, &at, &q->far_, 1) || !get(d, &at, q->crop, 4) || !get(d, &at, v2, 2)) return false;
         if (!sane(q->m, 12) || !sane(&q->eye.x, 3) || !sane(&q->near_, 1) || !(q->far_ > q->near_) || !sane(q->crop, 4)) return false;
         q->pair = int(v2[0] & 0x7fffffff);
         *of = v2[1];
+        *face = 0;
+        return !sixth || get(d, &at, face, 1);
+    };
+    const auto finish = [&](Print* q, uint32_t of, uint32_t face) {
+        if (face) { if (face > faces.size()) return false; q->face = faces[face - 1]; if (out) q->of = drawn(*q->face); return true; }
+        if (of >= all.size()) return false;
+        q->of = all[of];
         return true;
     };
     if (old) { m.parts[0].points = n[1]; m.parts[0].corners = n[2]; m.parts[0].kind = MODEL; }
@@ -992,10 +1013,11 @@ static bool unpack(const std::string& d, Mesh* out, Look* l) {
             if (!more) continue;
             uint32_t w[2];
             if (!get(d, &at, w, 2) || w[0] > 400 || w[1] > PRINTS || d.size() - at < w[0]) return false;
+            if (sixth && (!get(d, &at, &p.shadow, 1) || !get(d, &at, &p.gloss, 1) || !(p.shadow >= 0 && p.shadow <= 1) || !(p.gloss >= 0 && p.gloss <= 1) || d.size() - at < w[0])) return false;
             p.name = d.substr(at, w[0]);
             at += w[0];
             p.prints.resize(w[1]);
-            for (Print& q : p.prints) { uint32_t i; if (!get_print(&q, &i)) return false; which[size_t(&p - m.parts.data())].push_back(i); }
+            for (Print& q : p.prints) { uint32_t i, f; if (!get_print(&q, &i, &f)) return false; which[size_t(&p - m.parts.data())].push_back(i); whose[size_t(&p - m.parts.data())].push_back(f); }
         }
         if (points != n[1] || corners != n[2]) return false;
     }
@@ -1011,7 +1033,21 @@ static bool unpack(const std::string& d, Mesh* out, Look* l) {
             get(d, &at, p->px.data(), p->px.size());
             all.push_back(p);
         }
-        for (size_t k = 0; k < which.size(); ++k) for (size_t i = 0; i < which[k].size(); ++i) { if (which[k][i] >= all.size()) return false; m.parts[k].prints[i].of = all[which[k][i]]; }
+        if (sixth) {
+            uint32_t v[3];
+            if (!get(d, &at, v, 3) || v[0] > 65536 || v[1] > 256 || v[2] > 256) return false;
+            for (uint32_t i = 0; i < v[0]; ++i) {
+                std::vector<float> a(v[1]);
+                std::vector<uint32_t> b(v[2]);
+                auto f = std::make_shared<Face>();
+                if (!get(d, &at, a.data(), a.size()) || !get(d, &at, b.data(), b.size()) || !get(d, &at, &f->tall, 1) || !sane(a.data(), a.size()) || !sane(&f->tall, 1)) return false;
+                std::copy(a.begin(), a.begin() + std::min<ptrdiff_t>(FEATURES, ptrdiff_t(a.size())), f->v);
+                std::copy(b.begin(), b.begin() + std::min<ptrdiff_t>(TINTS, ptrdiff_t(b.size())), f->c);
+                f->settle();
+                faces.push_back(f);
+            }
+        }
+        for (size_t k = 0; k < which.size(); ++k) for (size_t i = 0; i < which[k].size(); ++i) if (!finish(&m.parts[k].prints[i], which[k][i], whose[k][i])) return false;
     }
     if (keyed ? d.size() - at < size_t(n[1]) * 16 + size_t(n[2]) * 4 : d.size() - at != size_t(n[1]) * 16 + size_t(n[2]) * 4) return false;
     m.p.resize(n[1]); m.color.resize(n[1]); m.tri.resize(n[2]);
@@ -1038,7 +1074,7 @@ static bool unpack(const std::string& d, Mesh* out, Look* l) {
                 s->nodes.emplace_back(v[0]);
                 if (!get(d, &at, s->nodes.back().data(), v[0]) || !sane(reinterpret_cast<const float*>(s->nodes.back().data()), size_t(v[0]) * 8)) return false;
                 s->prints.emplace_back(v[1]);
-                for (Print& q : s->prints.back()) { uint32_t of; if (!get_print(&q, &of) || of >= all.size()) return false; q.of = all[of]; }
+                for (Print& q : s->prints.back()) { uint32_t of, f; if (!get_print(&q, &of, &f) || !finish(&q, of, f)) return false; }
             }
             if ((d.size() - at) / sizeof(V) < n[1]) return false;
             s->p.resize(n[1]);

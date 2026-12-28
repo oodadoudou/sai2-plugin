@@ -6,12 +6,12 @@
 #include "core/clay.h"
 
 namespace stage {
-enum Style { GREY, LINES, COLOR, CEL, STYLES };
+enum Style { GREY, LINES, COLOR, CEL, PLAIN, STYLES };
 enum Pass { WHOLE, INK, FLAT, SHADE };
 constexpr float DISTANCE = 4.2f;                // how far the eye is when a whole model fills the picture, for a view of `angle()`
 
 struct Stroke { float x0, y0, x1, y1, wide; uint32_t color; float a; };
-struct Range { uint32_t from, count; int id; std::vector<clay::Print> prints; };
+struct Range { uint32_t from, count; int id; std::vector<clay::Print> prints; float shadow = 1, gloss = 0.5f; };
 struct View {
     clay::Look look;
     int style = GREY;

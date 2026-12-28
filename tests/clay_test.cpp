@@ -4,6 +4,7 @@
 #include <string.h>
 #include <chrono>
 #include <map>
+#include "../src/core/face.h"
 #include "../src/core/clay.h"
 #include "../src/core/model_in.h"
 using namespace clay;
@@ -748,6 +749,71 @@ int main() {
         for (size_t i = 0; i < was.size(); ++i) { const float k = free_of(one.m.color[i]); if (k >= 1) tip = std::max(tip, gap(o.p[i], half(was[i], 1))); if (k <= 0) foot = std::max(foot, gap(o.p[i], was[i])); }
         printf("bent part way: tip off by %g, foot by %g\n", double(tip), double(foot));
         CHECK(tip < 0.03f && foot == 0);
+    }
+    {
+        Work w;
+        Mesh m;
+        make(BALL, 80, &m);
+        w.start(std::move(m));
+        CHECK(save(w.m, Look())[6] == '3');
+        w.begin_skin(0); w.end(); CHECK(!w.can_undo());
+        w.begin_skin(0); w.m.parts[0].shadow = 0.3f; w.m.parts[0].gloss = 0.12f; w.end();
+        CHECK(w.undo() && w.m.parts[0].shadow == 1 && w.m.parts[0].gloss == 0.5f && w.redo() && w.m.parts[0].shadow == 0.3f && w.m.parts[0].gloss == 0.12f);
+        Mesh back;
+        std::string file = save(w.m, Look());
+        CHECK(file[6] == '6' && load(file, &back, nullptr) && back.parts[0].shadow == 0.3f && back.parts[0].gloss == 0.12f && back.keys.empty());
+
+        const double t = now();
+        const Picture big = draw(Face());
+        printf("a face %.0f ms, %d x %d\n", now() - t, big.w, big.h);
+        CHECK(big.w == 2048 && big.h == 2048);
+        const auto px = [&](const Picture& p, float x, float y) { return p.px[size_t(y * float(p.h)) * size_t(p.w) + size_t(x * float(p.w))]; };
+        CHECK(!px(big, 0.5f, 0.5f) && !px(big, 0.02f, 0.02f) && px(big, 0.5f, 1 - 0.17f) >> 24 > 200);
+        size_t odd = 0, on = 0;
+        for (int y = 0; y < big.h; ++y) for (int x = 0; x < big.w / 2; ++x) { const uint32_t a = big.px[size_t(y) * 2048 + size_t(x)], b = big.px[size_t(y) * 2048 + 2047 - size_t(x)]; on += a >> 24 > 0; odd += abs(int(a >> 24) - int(b >> 24)) > 2 || abs(int(a >> 8 & 255) - int(b >> 8 & 255)) > 6; }
+        CHECK(on > 50000 && odd > 200 && odd < on / 20);
+        Face none; none.v[GLINT] = 0;
+        const Picture same_ = draw(none);
+        odd = 0;
+        for (int y = 0; y < big.h; ++y) for (int x = 0; x < big.w / 2; ++x) { const uint32_t a = same_.px[size_t(y) * 2048 + size_t(x)], b = same_.px[size_t(y) * 2048 + 2047 - size_t(x)]; odd += abs(int(a >> 24) - int(b >> 24)) > 2 || abs(int(a >> 8 & 255) - int(b >> 8 & 255)) > 6; }
+        CHECK(odd == 0);
+        for (int side = 0; side < 2; ++side) for (int i = 0; i < FEATURES; ++i) { Face f; f.v[i] = side ? TRAITS[i].high : TRAITS[i].low; const Picture p = draw(f, 512); CHECK(p.px != draw(Face(), 512).px); }
+        for (int i = 0; i < TINTS; ++i) { Face f; f.c[i] = 0x00ff00; CHECK(draw(f, 512).px != draw(Face(), 512).px); }
+        Face odd_; for (float& f : odd_.v) f = NAN; CHECK(draw(odd_, 64).w == 64);
+        for (float& f : odd_.v) f = 1e9f; CHECK(draw(odd_, 64).w == 64);
+
+        Face f;
+        bool right = false;
+        CHECK(spot(f, 0.7f, 1 - f.v[EYE_AT], &right) == ON_EYE && right && spot(f, 0.3f, 1 - f.v[EYE_AT], &right) == ON_EYE && !right && spot(f, 0.5f, 1 - f.v[LIPS_AT]) == ON_LIPS && !spot(f, 0.5f, 0.1f) && spot(f, 0.7f, 1 - f.v[EYE_AT] - 0.25f * (0.31f + 0.048f + 0.22f + 0.03f + 0.04f)) == ON_BROW);
+        CHECK(f.set(TRAITS[EYE_HIGH].name, L"0.8") && f.v[EYE_HIGH] == 0.8f && f.set(DYES[T_IRIS].name, L"#112233") && f.c[T_IRIS] == 0x112233 && !f.set(L"x", L"1") && !f.set(TRAITS[0].name, L"a") && !f.set(DYES[0].name, L"#12"));
+        Face g;
+        CHECK(read(words(f), &g) && g == f && !read(L"", &g) && !read(L"what=1", &g) && g == f);
+
+        Print q;
+        CHECK(give_face(w.m, 0, f, &q) && !give_face(w.m, 3, f, &q) && q.of && fabsf(q.face->tall - 1) < 0.05f);
+        float u, v, d;
+        CHECK(q.put({0, 0, 1}, &u, &v, &d) && fabsf(u - 0.5f) < 0.01f && fabsf(v - 0.5f) < 0.01f && q.put({0.5f, 0.5f, 0.7f}, &u, &v, &d) && fabsf(u - 0.778f) < 0.01f && fabsf(v - 0.222f) < 0.01f);
+        const V eye_{0.36f, (f.v[EYE_AT] - 0.5f) * 1.8f, 0}, front{eye_.x, eye_.y, sqrtf(0.81f - eye_.x * eye_.x - eye_.y * eye_.y)}, rear{eye_.x, eye_.y, -front.z};
+        CHECK(q.over(front, unit(front), BARE) != BARE && q.over(rear, unit(rear), BARE) == BARE);
+        w.begin_prints(); w.m.parts[0].prints.push_back(q); w.end();
+        w.begin_prints();
+        auto next = std::make_shared<Face>(f); next->v[LIPS_BOW] = 0.5f;
+        w.m.parts[0].prints[0].face = next; w.m.parts[0].prints[0].of = drawn(*next);
+        w.end();
+        const std::vector<uint32_t> smile = w.m.parts[0].prints[0].of->px;
+        CHECK(w.undo() && *w.m.parts[0].prints[0].face == *q.face && w.m.parts[0].prints[0].of && w.m.parts[0].prints[0].of->px == q.of->px);
+        CHECK(w.redo() && w.m.parts[0].prints[0].face->v[LIPS_BOW] == 0.5f && w.m.parts[0].prints[0].of->px == smile);
+        w.begin_prints(); w.m.parts[0].prints[0].of = drawn(*next); w.end();
+        CHECK(w.undo() && w.redo());
+        file = save(w.m, Look());
+        CHECK(file[6] == '6' && file.size() < 3000000 && load(file, nullptr, nullptr) && load(file, &back, nullptr) && back.parts[0].prints.size() == 1 && *back.parts[0].prints[0].face == *next && back.parts[0].prints[0].of->px == smile);
+        for (size_t cut : {size_t(1), size_t(9), file.size() / 3, file.size() - 300}) CHECK(!load(file.substr(0, file.size() - cut), nullptr, nullptr));
+        w.add_key(Look(), false);
+        w.begin_prints(); w.m.parts[0].prints[0].face = q.face; w.m.parts[0].prints[0].of = q.of; w.end();
+        w.write_key(Look(), false);
+        file = save(w.m, Look());
+        CHECK(load(file, &back, nullptr) && back.keys.size() == 2 && back.keys[0].shape->prints[0][0].face->v[LIPS_BOW] == 0.5f && back.keys[1].shape->prints[0][0].face->v[LIPS_BOW] == 0 && back.keys[1].shape->prints[0][0].of->px == q.of->px);
+        w.to_key(0); CHECK(w.m.parts[0].prints[0].of->px == smile && w.undo() && w.m.parts[0].prints[0].of->px == q.of->px);
     }
     printf("%d checks, %d failed\n", checks, failed);
     return failed != 0;
