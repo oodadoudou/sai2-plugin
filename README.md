@@ -25,7 +25,7 @@ Shape a rough model, turn it to the angle you need and put it on the canvas as a
 - **Start from a shape** — ball, cube, cylinder, cone, ring, capsule, plate, a realistic head or a manga head, or open a GLB, FBX, OBJ, STL or PLY model.
 - **Sculpt** — build up, inflate, pull out, grab, smooth, flatten, pinch and crease, with pen pressure, left-right symmetry and undo. Go over a spot with 「加密」 to give just that spot more detail.
 - **Colour and print** — paint it, or drag a two-colour fade across a part. Draw an eye on an ordinary layer and 「印花」 (print) puts it on the model from where you look, as sharp as you drew it. Drag, scale, turn, swap or delete it at any time.
-- **Faces** — pick a head, click 「五官」 (face), and a matching pair of eyes, brows and a mouth is printed on it. Sliders change the size of the eyes, the lids, irises, lashes, brows, mouth and blush; every colour can become SAI2's current one; or drag the features right on the face. Save an expression you like and put it on another head.
+- **Faces** — pick a head, click 「五官」 (face), and a matching pair of eyes, brows and a mouth is printed on it. Sliders change the size of the eyes, the lids, irises and how softly their colours blend, lashes, brows, mouth and blush; every colour can become SAI2's current one; or drag the features right on the face. Save an expression you like and put it on another head.
 - **Work in parts** — each shape is its own part with its own name. Move, turn and scale it with handles on the model; hide, copy, mirror, merge or subtract it. 「只动选中」 keeps the brushes on the part you picked.
 - **Draw tubes** — one stroke makes a strand of hair, a tail or an arm. Drag its points later to bend it or change how thick it is. 「发片」 makes flat locks of hair with a pointed tip.
 - **Reshape by outline** — draw the edge you want and 「轮廓」 pulls the model to it.
@@ -40,7 +40,7 @@ Shape a rough model, turn it to the angle you need and put it on the canvas as a
 - **Poses** — with 「动作」 on, shape the model, add another pose, and the frames in between are worked out for you. Play it, reorder the poses, choose the pace, let the camera move along, then send it to the timeline as an animation.
 - **Turntable** — one full turn of the model becomes an animation.
 
-<img src="assets/readme/screenshots/3d-looks.webp" width="100%" alt="The same figure as grey clay, as lines, in full colour and in cel shading">
+<img src="assets/readme/screenshots/3d-looks.webp" width="100%" alt="The same figure as grey clay, as lines, in full colour, in cel shading and in plain colour">
 
 <p align="center">
   <img src="assets/readme/screenshots/3d-turn.webp" width="42%" alt="The cat-eared girl turning slowly">

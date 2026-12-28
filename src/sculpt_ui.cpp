@@ -985,7 +985,7 @@ private:
         if (what == FEATURE && face_here()) {
             const ptrdiff_t i = v - face_v;
             const clay::Trait& t = clay::TRAITS[i];
-            const float k = t.shown == 100 ? 100.0f : t.shown ? 2.0f : 1.0f;
+            const float k = t.shown >= 100 ? float(t.shown) : t.shown ? 2.0f : 1.0f;
             clay::Face f = *face_here();
             f.v[i] = roundf((t.low + (t.high - t.low) * *v) * k) / k;
             wear_face(f, true);
@@ -2149,15 +2149,16 @@ private:
             if (!f) labeled(g, slot(26), icon::FACE, L"画五官", [this] { add_face(); });
             else {
                 static const struct { icon::Id i; const wchar_t* n; } PAGE[] = {{icon::EYE, L"眼形"}, {icon::RING, L"眼珠"}, {icon::FACE, L"眉嘴"}, {icon::COLORS, L"配色"}};
-                static const int FROM[] = {clay::EYE_WIDE, clay::LID_OVER, clay::BROW_TILT, clay::FEATURES};
+                using namespace clay;
+                static const std::vector<int> OWN[] = {{EYE_WIDE, EYE_HIGH, EYE_APART, EYE_AT, EYE_TILT, LID_BOW}, {IRIS, LID_OVER, FADE, GLINT, LASH, LASHES, LASH_LOW}, {BROW_TILT, BROW_UP, BROW_THICK, LIPS_WIDE, LIPS_BOW, LIPS_AT, BLUSH}};
                 const int quarter = (rail - px(12) - 3 * g4) / 4;
                 const RECT t = slot(41);
                 for (int i = 0; i < 4; ++i) { const int tx = t.left + i * (quarter + g4); tile(g, {tx, t.top, tx + quarter, t.bottom}, PAGE[i].i, PAGE[i].n, [this, i] { face_page = i; }, face_page == i); }
-                if (face_page < 3) for (int i = FROM[face_page]; i < FROM[face_page + 1]; ++i) {
+                if (face_page < 3) for (int i : OWN[face_page]) {
                     const clay::Trait& q = clay::TRAITS[i];
                     wchar_t n[24];
                     swprintf(n, 24, q.shown == 1 ? L"%.3g°" : L"%.0f", double(f->v[i] * float(max(1, q.shown))));
-                    slider(g, slot(34), q.name, n, &face_v[i], FEATURE);
+                    slider(g, slot(31), q.name, n, &face_v[i], FEATURE);
                 }
                 else for (int i = 0; i < clay::TINTS; i += 2) {
                     const RECT r = slot(26);

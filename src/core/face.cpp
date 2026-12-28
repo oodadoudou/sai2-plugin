@@ -8,14 +8,15 @@ namespace clay {
 const Trait TRAITS[FEATURES] = {
     {L"眼宽", 0.10f, 0.45f, 0.25f, 100}, {L"眼高", 0.10f, 1.60f, 0.62f, 100}, {L"眼距", 0.15f, 0.75f, 0.40f, 100}, {L"眼位", 0.10f, 0.85f, 0.42f, 100}, {L"眼角", -20, 25, 3, 1}, {L"眼皮弧度", 0, 1, 0.35f, 100},
     {L"眼皮遮挡", 0, 0.70f, 0.20f, 100}, {L"虹膜", 0.30f, 1.10f, 0.68f, 100}, {L"高光", 0, 0.40f, 0.12f, 100}, {L"眼线", 0, 0.25f, 0.08f, 100}, {L"睫毛", 0, 4, 2, 0},
-    {L"眉角度", -30, 30, 4, 1}, {L"眉高", 0, 0.80f, 0.22f, 100}, {L"嘴宽", 0.02f, 0.40f, 0.07f, 100}, {L"嘴弯", -1, 1, 0, 100}, {L"嘴位", 0.02f, 0.70f, 0.17f, 100}, {L"腮红", 0, 1, 0.25f, 100}};
+    {L"眉角度", -30, 30, 4, 1}, {L"眉高", 0, 0.80f, 0.22f, 100}, {L"嘴宽", 0.02f, 0.40f, 0.07f, 100}, {L"嘴弯", -1, 1, 0, 100}, {L"嘴位", 0.02f, 0.70f, 0.17f, 100}, {L"腮红", 0, 1, 0.25f, 100},
+    {L"过渡", 0, 1, 0.50f, 100}, {L"下眼线", 0, 0.60f, 0.13f, 100}, {L"眉粗", 0.004f, 0.070f, 0.020f, 1000}};
 const Dye DYES[TINTS] = {{L"眼线色", 0x38272b}, {L"外圈色", 0x553439}, {L"虹膜暗色", 0x713d45}, {L"虹膜色", 0xa65f65}, {L"虹膜亮色", 0xce8582}, {L"瞳孔色", 0x39252c}, {L"高光色", 0xfff5ea}, {L"眼白色", 0xfff9f3}, {L"眉色", 0x8a6350}, {L"嘴色", 0x8a5548}, {L"腮红色", 0xf2a79a}};
 
 namespace {
 struct P { float x, y; };
 struct Dot { P at; float r; };
 constexpr int BOWS = 1024;
-constexpr float BROW_THICK = 0.030f, LIP_THICK = 0.0048f, BROW_LONG = 0.36f;
+constexpr float LIP_THICK = 0.0048f, BROW_LONG = 0.36f;
 float step_(float a, float b, float x) { const float t = std::min(1.0f, std::max(0.0f, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
 P spun(P p, float a) { const float c = cosf(a), s = sinf(a); return {p.x * c - p.y * s, p.x * s + p.y * c}; }
 constexpr float DEGREE = 3.14159265f / 180;
@@ -29,6 +30,19 @@ float far_(const std::vector<Dot>& line, P p) {
     }
     return best;
 }
+float block(const std::vector<P>& line, P p) {
+    float best = 1e9f;
+    bool in = false;
+    for (size_t i = 0, k = line.size() - 1; i < line.size(); k = i++) {
+        const P a = line[k], b = line[i];
+        const float dx = b.x - a.x, dy = b.y - a.y, l = dx * dx + dy * dy, t = l > 0 ? std::min(1.0f, std::max(0.0f, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l)) : 0, x = p.x - a.x - dx * t, y = p.y - a.y - dy * t;
+        best = std::min(best, x * x + y * y);
+        if ((a.y > p.y) != (b.y > p.y) && p.x < a.x + dx * (p.y - a.y) / dy) in = !in;
+    }
+    return in ? -sqrtf(best) : sqrtf(best);
+}
+P arc(P a, P b, P c, float t) { const float s = 1 - t; return {a.x * s * s + 2 * b.x * s * t + c.x * t * t, a.y * s * s + 2 * b.y * s * t + c.y * t * t}; }
+float melt(float a, float b, float k) { const float h = std::max(0.0f, k - fabsf(a - b)) / std::max(k, 1e-6f); return std::min(a, b) - h * h * k * 0.25f; }
 float oval(P p, float a, float b) {
     const float x = p.x / a, y = p.y / b, f = sqrtf(x * x + y * y), g = sqrtf(x * x / (a * a) + y * y / (b * b));
     return g > 1e-6f ? (f - 1) * f / g : -std::min(a, b);
@@ -41,7 +55,10 @@ struct Box2 {
 struct Eye {
     float high, top, bow, corner, iris_w, iris_h, iris_y, wide;
     std::vector<float> up, low;
-    std::vector<std::vector<Dot>> dark;
+    std::vector<P> lid;
+    std::vector<std::vector<Dot>> hair;
+    std::vector<Dot> beneath;
+    float join;
     std::vector<Dot> brow;
     P glint;
     float glint_r;
@@ -50,26 +67,29 @@ struct Eye {
         iris_w = f.v[IRIS] / 2; iris_h = iris_w * 1.16f; iris_y = top + f.v[LID_OVER] * iris_h * 2 - iris_h;
         for (int i = 0; i <= BOWS; ++i) { const float x = float(i) / BOWS - 0.5f; up.push_back(over(x)); low.push_back(under(x)); }
         const float t = f.v[LASH];
+        join = t * 0.9f;
         if (t > 0.002f) {
-            std::vector<Dot> l;
-            for (int i = 0; i <= 28; ++i) { const float s = float(i) / 28, x = -0.5f + s, r = t * (0.07f + 0.43f * powf(s, 0.8f)); l.push_back({{x, over(x) + r * 0.55f}, r}); }
-            l.push_back({{0.5f + t * 0.45f, corner - t * 0.25f}, t * 0.22f});
-            dark.push_back(l);
             const int n = int(f.v[LASHES] + 0.5f);
-            for (int i = 0; i < n; ++i) {
-                const float x = 0.49f - 0.105f * float(i), a = (24 + 15 * float(i)) * DEGREE, long_ = (0.09f + t * 0.9f) * (1 - 0.13f * float(i));
-                const P from{x, over(x) + t * 0.35f}, mid{from.x + cosf(a) * long_ * 0.55f, from.y + sinf(a) * long_ * 0.45f}, tip{from.x + cosf(a) * long_, from.y + sinf(a) * long_ * 1.08f};
-                dark.push_back({{from, t * 0.36f}, {mid, t * 0.20f}, {tip, 0.002f}});
+            const float turn = 0.40f, far = 0.04f + t * (n ? 1.15f : 0.8f) + (n ? 0.05f : 0);
+            const P top_{turn, over(turn) + t}, tip{0.5f + far, over(turn) + t * 0.95f + far * 0.42f}, foot{0.5f + t * 0.06f, corner - t * 0.10f};
+            for (int i = 0; i <= 40; ++i) { const float q = float(i) / 40, s = q * q, x = -0.5f + (turn + 0.5f) * s; lid.push_back({x, over(x) + t * (0.10f + 0.90f * powf(s, 0.8f))}); }
+            for (int i = 1; i <= 8; ++i) lid.push_back(arc(top_, {0.5f + far * 0.15f, top_.y - t * 0.10f}, tip, float(i) / 8));
+            for (int i = 1; i <= 10; ++i) lid.push_back(arc(tip, {0.5f + t * 0.42f, corner + (tip.y - corner) * 0.42f}, foot, float(i) / 10));
+            for (int i = 0; i <= 40; ++i) { const float a = float(i) / 40 * 3.14159265f, x = 0.5f * cosf(a); lid.push_back({x, over(x) - t * 0.10f * (x + 0.5f)}); }
+            for (int i = 1; i < n; ++i) {
+                const float x = 0.49f - 0.105f * float(i), a = (30 + 14 * float(i)) * DEGREE, long_ = (0.10f + t * 1.1f) * (1 - 0.12f * float(i));
+                const P from{x, over(x) + t * 0.45f}, to{from.x + cosf(a) * long_, from.y + sinf(a) * long_ + t * 0.25f}, mid{from.x + cosf(a) * long_ * 0.62f, from.y + sinf(a) * long_ * 0.36f};
+                std::vector<Dot> l;
+                for (int k = 0; k <= 8; ++k) { const float s = float(k) / 8; l.push_back({arc(from, mid, to, s), t * 0.30f * powf(1 - s, 0.9f)}); }
+                hair.push_back(l);
             }
-            l.clear();
-            for (int i = 0; i <= 12; ++i) { const float s = float(i) / 12, x = 0.17f + 0.27f * s; l.push_back({{x, under(x)}, 0.002f + t * 0.13f * sinf(s * 3.14159265f)}); }
-            dark.push_back(l);
+            if (f.v[LASH_LOW] > 0) for (int i = 0; i <= 30; ++i) { const float s = float(i) / 30, x = 0.17f + 0.27f * s; beneath.push_back({{x, under(x)}, t * f.v[LASH_LOW] * 0.5f * sinf(s * 3.14159265f)}); }
         }
         const float a = f.v[BROW_TILT] * DEGREE;
         for (int i = 0; i <= 14; ++i) {
             const float s = float(i) / 7 - 1;
             P p = spun({s * BROW_LONG, 0.045f * (1 - s * s)}, a);
-            brow.push_back({{p.x + 0.02f, p.y + top + std::max(0.0f, t) * 0.6f + f.v[BROW_UP] + BROW_THICK}, BROW_THICK * (s < 0 ? 1 - 0.18f * s * s : 1 - 0.55f * s * s)});
+            brow.push_back({{p.x + 0.02f, p.y + top + std::max(0.0f, t) * 0.6f + f.v[BROW_UP] + f.v[BROW_THICK]}, f.v[BROW_THICK] * (s < 0 ? 1 - 0.18f * s * s : 1 - 0.55f * s * s)});
         }
         glint_r = f.v[GLINT] * iris_w;
         glint = {-iris_w * 0.40f, std::min(iris_y + iris_h * 0.36f, over(iris_w * 0.40f) - glint_r * 1.5f - iris_h * 0.10f)};
@@ -160,7 +180,7 @@ int spot(const Face& f, float u, float v, bool* right) {
     const P c = eye_at(f, p.x > 0 ? 1 : -1);
     const float x = (p.x > 0 ? 1.0f : -1.0f) * (p.x - c.x) / e.wide, y = (p.y - c.y) / e.wide;
     if (hypotf(p.x, p.y - (f.v[LIPS_AT] - 0.5f) * f.tall) < std::max(0.035f, f.v[LIPS_WIDE] / 2 + 0.015f)) return ON_LIPS;
-    if (far_(e.brow, {x, y}) < 0.06f) return ON_BROW;
+    if (far_(e.brow, {x, y}) < 0.07f) return ON_BROW;
     return fabsf(x) < 0.56f && fabsf(y) < e.top + 0.10f ? ON_EYE : NOWHERE;
 }
 
@@ -172,16 +192,20 @@ Picture draw(const Face& in, int wide) {
     o.px.assign(size_t(o.w) * size_t(o.h), 0);
     const Eye e(f);
     const std::vector<Dot> mouth = lips(f);
-    const float unit = 1 / float(wide), fine = unit / e.wide, blur = 0.010f, tilt = f.v[EYE_TILT] * DEGREE;
+    const float unit = 1 / float(wide), fine = unit / e.wide, fade = 0.010f + f.v[FADE] * e.iris_h * 0.35f, blur = 0.010f + f.v[FADE] * 0.012f, tilt = f.v[EYE_TILT] * DEGREE;
     Box2 lash, brow, lip;
-    std::vector<Box2> strokes(e.dark.size());
-    for (size_t n = 0; n < strokes.size(); ++n) for (const Dot& d : e.dark[n]) strokes[n].add(d.at, d.r + fine * 2);
     lash.add({-0.5f, -e.top}, fine * 2); lash.add({0.5f, e.top}, fine * 2);
-    for (const auto& l : e.dark) for (const Dot& d : l) lash.add(d.at, d.r + fine * 2);
+    Box2 lid, low;
+    std::vector<Box2> strokes(e.hair.size());
+    for (const P& p : e.lid) lid.add(p, fine * 2 + e.join);
+    for (const Dot& d : e.beneath) low.add(d.at, d.r + fine * 2);
+    for (size_t n = 0; n < strokes.size(); ++n) for (const Dot& d : e.hair[n]) strokes[n].add(d.at, d.r + fine * 2 + e.join);
+    for (const Box2* b : {&lid, &low}) if (b->x1 > b->x0) { lash.add({b->x0, b->y0}, 0); lash.add({b->x1, b->y1}, 0); }
+    for (const Box2& b : strokes) { lash.add({b.x0, b.y0}, 0); lash.add({b.x1, b.y1}, 0); }
     for (const Dot& d : e.brow) brow.add(d.at, d.r + fine * 2);
     for (const Dot& d : mouth) lip.add(d.at, d.r + unit * 2);
     const auto cover = [](float d, float one) { return std::min(1.0f, std::max(0.0f, 0.5f - d / one)); };
-    const auto soft = [&](float d) { return 1 - step_(-blur, blur, d); };
+    const auto soft = [](float d, float by) { return 1 - step_(-by, by, d); };
     const float red_x = e.wide * 0.40f, red_y = e.wide * 0.22f;
     each(o.h, [&](int row) {
         const float y = (0.5f - (float(row) + 0.5f) / float(o.h)) * f.tall;
@@ -203,7 +227,7 @@ Picture draw(const Face& in, int wide) {
                         const float lid = e.over(p.x);
                         Ink w;
                         lay(&w, f.c[T_WHITE], 1);
-                        lay(&w, gray(f.c[T_WHITE]), soft(lid - f.v[LASH] * 0.25f - e.high * 0.085f - p.y));
+                        lay(&w, gray(f.c[T_WHITE]), soft(lid - f.v[LASH] * 0.25f - e.high * 0.085f - p.y, 0.010f));
                         const P q{p.x, p.y - e.iris_y};
                         const float all = oval(q, e.iris_w, e.iris_h), ring = oval(q, e.iris_w * 0.87f, e.iris_h * 0.89f), bent = q.x * q.x / e.iris_w;
                         if (all < fine) {
@@ -211,19 +235,21 @@ Picture draw(const Face& in, int wide) {
                             lay(&iris, f.c[T_RIM], 1);
                             Ink inner;
                             lay(&inner, f.c[T_IRIS], 1);
-                            lay(&inner, f.c[T_LIGHT], soft(q.y + e.iris_h * 0.34f - bent * 0.75f));
-                            lay(&inner, f.c[T_DARK], soft(e.iris_h * 0.16f - bent * 0.25f - q.y));
-                            const float a = soft(ring);
+                            lay(&inner, f.c[T_LIGHT], soft(q.y + e.iris_h * 0.34f - bent * 0.75f, fade));
+                            lay(&inner, f.c[T_DARK], soft(e.iris_h * 0.16f - bent * 0.25f - q.y, fade));
+                            const float a = soft(ring, blur);
                             iris = {iris.r + (inner.r - iris.r) * a, iris.g + (inner.g - iris.g) * a, iris.b + (inner.b - iris.b) * a, 1};
-                            lay(&iris, f.c[T_PUPIL], soft(oval({q.x, q.y - e.iris_h * 0.04f}, e.iris_w * 0.36f, e.iris_h * 0.42f)));
+                            lay(&iris, f.c[T_PUPIL], soft(oval({q.x, q.y - e.iris_h * 0.04f}, e.iris_w * 0.36f, e.iris_h * 0.42f), blur));
                             const float b = cover(all, fine);
                             w = {w.r + (iris.r - w.r) * b, w.g + (iris.g - w.g) * b, w.b + (iris.b - w.b) * b, 1};
                         }
                         if (e.glint_r > 0.001f) lay(&w, f.c[T_GLINT], cover(hypotf(float(side) * p.x - e.glint.x, p.y - e.glint.y) - e.glint_r, fine));
                         k = {k.r + (w.r - k.r) * in_, k.g + (w.g - k.g) * in_, k.b + (w.b - k.b) * in_, k.a + (1 - k.a) * in_};
                     }
-                    float d = 1e9f;
-                    for (size_t n = 0; n < e.dark.size(); ++n) if (p.x > strokes[n].x0 && p.x < strokes[n].x1 && p.y > strokes[n].y0 && p.y < strokes[n].y1) d = std::min(d, far_(e.dark[n], p));
+                    const auto in_box = [&](const Box2& b) { return p.x > b.x0 && p.x < b.x1 && p.y > b.y0 && p.y < b.y1; };
+                    float d = in_box(lid) ? block(e.lid, p) : 1e9f;
+                    for (size_t n = 0; n < e.hair.size(); ++n) if (in_box(strokes[n])) d = melt(d, far_(e.hair[n], p), e.join * step_(0.3f, 1.1f, (p.y - e.over(p.x)) / std::max(e.join, 1e-4f)));
+                    if (in_box(low)) d = std::min(d, far_(e.beneath, p));
                     lay(&k, f.c[T_LASH], cover(d, fine));
                 }
                 if (k.a > 0.002f) o.px[size_t(row) * size_t(o.w) + size_t(i)] = uint32_t(k.a * 255 + 0.5f) << 24 | uint32_t(std::min(255.0f, k.r / k.a + 0.5f)) << 16 | uint32_t(std::min(255.0f, k.g / k.a + 0.5f)) << 8 | uint32_t(std::min(255.0f, k.b / k.a + 0.5f));

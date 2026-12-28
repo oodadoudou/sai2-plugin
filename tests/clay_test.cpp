@@ -807,6 +807,14 @@ int main() {
         CHECK(w.undo() && w.redo());
         file = save(w.m, Look());
         CHECK(file[6] == '6' && file.size() < 3000000 && load(file, nullptr, nullptr) && load(file, &back, nullptr) && back.parts[0].prints.size() == 1 && *back.parts[0].prints[0].face == *next && back.parts[0].prints[0].of->px == smile);
+        {
+            const uint32_t was[2] = {FEATURES, TINTS}, now[2] = {FADE, TINTS};
+            const size_t at = file.find(std::string(reinterpret_cast<const char*>(was), 8));
+            CHECK(at != std::string::npos);
+            std::string old = file;
+            old.erase(at + 8 + FADE * 4, (FEATURES - FADE) * 4).replace(at, 8, reinterpret_cast<const char*>(now), 8);
+            CHECK(load(old, &back, nullptr) && *back.parts[0].prints[0].face == *next);
+        }
         for (size_t cut : {size_t(1), size_t(9), file.size() / 3, file.size() - 300}) CHECK(!load(file.substr(0, file.size() - cut), nullptr, nullptr));
         w.add_key(Look(), false);
         w.begin_prints(); w.m.parts[0].prints[0].face = q.face; w.m.parts[0].prints[0].of = q.of; w.end();
