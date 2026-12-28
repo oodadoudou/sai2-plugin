@@ -9,9 +9,7 @@
 </p>
 <p align="center">English | <a href="README.zh-CN.md">简体中文</a></p>
 
-<p align="center">
-  <img src="assets/readme/screenshots/3d.webp" width="100%" alt="The 3D window with a chibi cat-eared girl holding a strawberry, and the list of her parts on the right">
-</p>
+<p align="center"><a href="#3d-mode">3D</a> · <a href="#merch">Foil merch</a> · <a href="#filters">Filters</a> · <a href="#animation">Animation</a> · <a href="#colour">Colour</a> · <a href="#painting-and-export">Painting and export</a> · <a href="#interface-colours">Interface colours</a> · <a href="#installation"><strong>Install</strong></a></p>
 
 <p align="center">
   <img src="assets/readme/screenshots/goods-card.webp" width="61%" alt="A folded card with a fox and a gold foil moon, turning slowly">
@@ -26,6 +24,22 @@
 ### 3D mode
 
 Shape a rough model, turn it to the angle you need and put it on the canvas as a new layer to draw over.
+
+<p align="center">
+  <img src="assets/readme/screenshots/3d.webp" width="100%" alt="The 3D window with a chibi cat-eared girl holding a strawberry, and the list of her parts on the right">
+</p>
+
+<p align="center">
+  <img src="assets/readme/screenshots/3d-looks.webp" width="100%" alt="The same figure as grey clay, as lines, in full colour, in cel shading and in plain colour">
+</p>
+
+- **Sculpt** — start from a ball, a box or a head, or open a model you have. With pen pressure, left-right symmetry and undo.
+- **Colour and faces** — paint it, print eyes you drew yourself, or get a whole face with one click and adjust it with sliders.
+- **Five looks** — grey clay, lines, full colour, cel shading and plain colour, with adjustable shadows and lines.
+- **Onto the canvas** — one click makes a new layer. Turn the model later and update that same layer.
+
+<details>
+<summary>All 3D tools</summary>
 
 - **Start from a shape** — ball, cube, cylinder, cone, ring, capsule, plate, a realistic head or a manga head, or open a GLB, FBX, OBJ, STL or PLY model.
 - **Sculpt** — build up, inflate, pull out, grab, smooth, flatten, pinch and crease, with pen pressure, left-right symmetry and undo. Go over a spot with 「加密」 to give just that spot more detail.
@@ -45,17 +59,15 @@ Shape a rough model, turn it to the angle you need and put it on the canvas as a
 - **Poses** — with 「动作」 on, shape the model, add another pose, and the frames in between are worked out for you. Play it, reorder the poses, choose the pace, let the camera move along, then send it to the timeline as an animation.
 - **Turntable** — one full turn of the model becomes an animation.
 
-<img src="assets/readme/screenshots/3d-looks.webp" width="100%" alt="The same figure as grey clay, as lines, in full colour, in cel shading and in plain colour">
-
-<p align="center">
-  <img src="assets/readme/screenshots/3d-turn.webp" width="42%" alt="The cat-eared girl turning slowly">
-</p>
+</details>
 
 ### Merch
 
-<img src="assets/readme/screenshots/goods.webp" width="100%" alt="A folded card, book, badge, standee, envelope, mug, phone case, key ring, pillow, postcards, hanging scroll and art board, printed with public domain art">
-
 Put your picture on real things in 3D and see how they would turn out.
+
+<p align="center">
+  <img src="assets/readme/screenshots/goods.webp" width="100%" alt="A folded card, book, badge, standee, envelope, mug, phone case, key ring, pillow, postcards, hanging scroll and art board, printed with public domain art">
+</p>
 
 - **Fifteen things** — folded card, badge, hardcover, paperback, envelope, acrylic standee, key ring, holographic ticket, art board, postcard, instant photo, hanging scroll, mug, pillow and phone case, in several sizes and poses.
 - **Foil** — a thin frame, just the lines, everywhere close to the foreground colour, or a layer you choose. Gold, silver, rose gold, holographic, or the picture's own colours. Light sweeps over the metal as it turns.
@@ -66,7 +78,12 @@ Put your picture on real things in 3D and see how they would turn out.
 
 41 filters for colour, blur, effects, styles and comics, all with a live preview. The overview shows them side by side on your own picture; click one to open it.
 
-<img src="assets/readme/screenshots/filters.webp" width="100%" alt="The overview: filters applied to Van Gogh's Café Terrace at Night">
+<p align="center">
+  <img src="assets/readme/screenshots/filters.webp" width="100%" alt="The overview: filters applied to Van Gogh's Café Terrace at Night">
+</p>
+
+<details>
+<summary>All filters</summary>
 
 - **Colour** — hue shift that keeps the lightness, levels, curves, colour balance, vibrance, gradient maps, posterise, threshold, invert and `.cube` colour tables.
 - **Blur** — motion, zoom, spin, path, lens, surface, tilt-shift and more.
@@ -75,11 +92,36 @@ Put your picture on real things in 3D and see how they would turn out.
 - **Liquify and rub-through eraser** — push, swell, shrink and twirl with a brush, or erase through several layers at once.
 - **Editable layers** — keep an outline or a colour adjustment as a layer and change it later.
 
+</details>
+
+### Animation
+
+A folder with 「动画」 (animation) in its name is an animation, and each layer in it is a frame. Paint with SAI2's own brushes; the window follows.
+
+<p align="center">
+  <img src="assets/readme/screenshots/animation.webp" width="54%" alt="The animation window: preview, playback buttons and a timeline with two rows">
+  <img src="assets/readme/screenshots/3d-turn.webp" width="43.5%" alt="The cat-eared girl turning slowly">
+</p>
+
+- **Timeline** — a thumbnail for every frame. Drag its right edge to hold it longer, drag the frame to move it. Several animations can run side by side, each on its own loop.
+- **Motion** — turns one layer into flowing, swinging, breathing, floating, shaking, bouncing, spinning or fading frames. Choose how strong and how many; one undo takes it all back.
+- **Export** — GIF, APNG, MP4, separate PNGs or all frames on one sprite sheet, with a clear background if you want one, in the size and number of loops you choose, sticker size included.
+
+<details>
+<summary>More about animation</summary>
+
+- **The next drawing** — only the frame you are on shows, with the ones before and after it as red and blue onion skin.
+- **Playback** — 1 to 30 frames a second, looping, back and forth, or once.
+- **Blink and move** — turn an eye layer into a blink, or drag, resize and turn a layer in the preview and it travels there, easing, steady or springy, with a fade if you like.
+- **The whole row** — hold every frame longer or shorter at once, or play the animation backwards.
+
+</details>
+
 ### Colour
 
 <p align="center">
-  <img src="assets/readme/screenshots/picker.webp" width="31%" alt="The colour picker with the equal-lightness wheel">
-  <img src="assets/readme/screenshots/palette.webp" width="44%" alt="Eight colours taken from a painting">
+  <img src="assets/readme/screenshots/picker.webp" width="28.6%" alt="The colour picker with the equal-lightness wheel">
+  <img src="assets/readme/screenshots/palette.webp" width="67.5%" alt="Eight colours taken from a painting">
 </p>
 
 - **Picker** — square, triangle or equal-lightness wheel, where hue can change while light and shade stay. HSV, RGB and LCH sliders can be open together, and a magnifier picks colours anywhere on the screen.
@@ -87,68 +129,37 @@ Put your picture on real things in 3D and see how they would turn out.
 - **Palette** — takes the main colours from the canvas or a picture, with their share. Keep them, copy them or turn them into a gradient map.
 - **Grey view** — a small grey copy of the canvas, or the whole canvas in grey, to check values. The picture itself never changes.
 
-### Painting
+### Painting and export
 
 <p align="center">
-  <img src="assets/readme/screenshots/references.webp" width="50%" alt="The reference board">
+  <img src="assets/readme/screenshots/references.webp" width="28.6%" alt="The reference board">
+  <img src="assets/readme/screenshots/showcase.webp" width="33.3%" alt="A painting in a film frame">
+  <img src="assets/readme/screenshots/slice.webp" width="34.6%" alt="A painting cut into nine tiles">
 </p>
 
 - **References** — a board for pictures beside the canvas: zoom, flip, turn, view in grey and pick colours from them.
 - **Brushes** — rename many at once, sort into groups, import `.abr`, `.sut`, `.sutg`, `.brush` and `.brushset`, and share your own with their tips and textures. SAI2's brush settings are backed up before every change.
 - **Actions** — record a series of steps and replay it with one click or a shortcut.
-- **Habits** — small helpers, each with its own switch: snap a moved layer to the middle of the canvas, turn the view in steps, hold a layer to see only that one, show the brush shape at the pointer, and more.
-- **Pen sounds** — pencil, nib, marker or brush, in three volumes.
-
-### Finished work
-
-<p align="center">
-  <img src="assets/readme/screenshots/showcase.webp" width="42%" alt="A painting in a film frame">
-  <img src="assets/readme/screenshots/slice.webp" width="43%" alt="A painting cut into nine tiles">
-</p>
-
 - **Time-lapse** — records while you paint and exports MP4. Off until you turn it on.
 - **Slices** — cut the canvas into a grid or along your own lines, as PNG or JPG.
 - **Showcase** — film, record, player, ticket, receipt and ring templates for posting.
+
+<details>
+<summary>More small helpers</summary>
+
+- **Habits** — small helpers, each with its own switch: snap a moved layer to the middle of the canvas, turn the view in steps, hold a layer to see only that one, show the brush shape at the pointer, and more.
+- **Pen sounds** — pencil, nib, marker or brush, in three volumes.
 - **Drawing diary** — time, strokes, undos and the brushes you used, by day.
 
-### Animation
-
-<p align="center">
-  <img src="assets/readme/screenshots/animation.webp" width="80%" alt="The animation window: preview, playback buttons and a timeline with two rows">
-</p>
-
-A folder with 「动画」 (animation) in its name is an animation, and each layer in it is a frame. Paint with SAI2's own brushes; the window follows.
-
-- **Timeline** — a thumbnail for every frame. Drag its right edge to hold it longer, drag the frame to move it. Several animations can run side by side, each on its own loop.
-- **The next drawing** — only the frame you are on shows, with the ones before and after it as red and blue onion skin.
-- **Playback** — 1 to 30 frames a second, looping, back and forth, or once.
-- **Motion** — turns one layer into flowing, swinging, breathing, floating, shaking, bouncing, spinning or fading frames. Choose how strong and how many; one undo takes it all back.
-- **Blink and move** — turn an eye layer into a blink, or drag, resize and turn a layer in the preview and it travels there, easing, steady or springy, with a fade if you like.
-- **The whole row** — hold every frame longer or shorter at once, or play the animation backwards.
-- **Export** — GIF, APNG, MP4, separate PNGs or all frames on one sprite sheet, with a clear background if you want one, in the size and number of loops you choose, sticker size included.
+</details>
 
 ### Interface colours
+
+Recolour SAI2's own interface part by part with a live preview, change its font, keep a set for light and one for dark, and import or export them as files.
 
 <p align="center">
   <img src="assets/readme/screenshots/theme.webp" width="80%" alt="The panel for SAI2's interface colours">
 </p>
-
-Recolour SAI2's own interface part by part with a live preview, change its font, keep a set for light and one for dark, and import or export them as files.
-
-### Where to find it
-
-Six buttons sit at the right end of SAI2's menu row.
-
-| Button | Inside |
-| --- | --- |
-| 取色 Pick | Colour picker, mixing, screen picker |
-| 颜色 Colour | Palette, grey view |
-| 滤镜 Filters | All filters, liquify, editable layers, stamp visible, canvas size |
-| 画画 Paint | References, brushes, actions, 3D, habits, pen sounds |
-| 成品 Finish | Time-lapse, animation, slices, showcase, merch, diary |
-| 配色 Theme | Interface colours, font, and which buttons to show |
-
-<img src="assets/readme/screenshots/menus.webp" width="100%" alt="The filter menu and the painting menu">
 
 ### Why SAI2 Plugin
 
@@ -166,6 +177,21 @@ Six buttons sit at the right end of SAI2's menu row.
 The installer checks the build first and changes nothing if it does not match. To remove the plug-in, close SAI2 and double-click **卸载.cmd** (uninstall).
 
 If SAI2 ever has trouble starting, hold Shift while opening it: the plug-in then stays off.
+
+### Where to find it
+
+Six buttons sit at the right end of SAI2's menu row.
+
+| Button | Inside |
+| --- | --- |
+| 取色 Pick | Colour picker, mixing, screen picker |
+| 颜色 Colour | Palette, grey view |
+| 滤镜 Filters | All filters, liquify, editable layers, stamp visible, canvas size |
+| 画画 Paint | References, brushes, actions, 3D, habits, pen sounds |
+| 成品 Finish | Time-lapse, animation, slices, showcase, merch, diary |
+| 配色 Theme | Interface colours, font, and which buttons to show |
+
+<img src="assets/readme/screenshots/menus.webp" width="100%" alt="The filter menu and the painting menu">
 
 ### Development
 
