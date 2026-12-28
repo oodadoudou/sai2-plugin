@@ -1,7 +1,7 @@
 <p align="center">
   <img src="assets/readme/sai2-plugin-hero.svg" width="100%" alt="SAI2 Plugin">
 </p>
-<p align="center"><strong>在 PaintTool SAI Ver.2 里直接捏 3D、加滤镜、按明度取色。</strong></p>
+<p align="center"><strong>在 PaintTool SAI Ver.2 里直接捏 3D、看烫金周边、加滤镜、按明度取色。</strong></p>
 <p align="center">
   <a href="https://github.com/oodadoudou/sai2-plugin/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/oodadoudou/sai2-plugin?style=flat-square"></a>
   <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%2064--bit-lightgrey?style=flat-square">
@@ -11,6 +11,11 @@
 
 <p align="center">
   <img src="assets/readme/screenshots/3d.webp" width="100%" alt="3D 窗口，里面是一个抱着草莓的 Q 版猫耳女生，右边是她的部件列表">
+</p>
+
+<p align="center">
+  <img src="assets/readme/screenshots/goods-card.webp" width="61%" alt="狐狸和烫金月亮的立体卡慢慢转动">
+  <img src="assets/readme/screenshots/goods-book.webp" width="36.5%" alt="烫了细金框的蝴蝶画册慢慢转动">
 </p>
 
 > [!IMPORTANT]
@@ -45,6 +50,17 @@
 <p align="center">
   <img src="assets/readme/screenshots/3d-turn.webp" width="42%" alt="猫耳女生慢慢转一圈">
 </p>
+
+### 周边
+
+<img src="assets/readme/screenshots/goods.webp" width="100%" alt="立体卡、画册、吧唧、立牌、信封、马克杯、手机壳、钥匙扣、抱枕、明信片、挂画和色纸，印着公版名画">
+
+把画直接套到立体的周边上，看看做出来是什么样。
+
+- **十五种**：立体卡、吧唧、精装书、平装本、信封、立牌、钥匙扣、镭射票、色纸、明信片、拍立得、挂画、马克杯、抱枕、手机壳。尺寸和摆法可以换。
+- **烫金**：只烫一圈细框、只烫线条、只烫和前景色一样的地方，或者指定一个图层。金、银、玫瑰金、镭射，也能用画里自己的颜色。转起来，光会在金属上扫过去。
+- **表面**：哑光、亮膜、镭射、细闪。立牌和钥匙扣会沿着画的轮廓切边。
+- **导出**：图片可以透明底，动图存成 GIF 或 MP4。
 
 ### 滤镜
 
@@ -94,22 +110,6 @@
 - **切图**：按格子或自己拖的线切开，存成 PNG 或 JPG。
 - **展示图**：胶片、唱片、播放器、车票、小票、环形，发图时直接套。
 - **绘画记录**：按天统计画了多久、多少笔、撤回几次、用了哪些笔刷。
-
-### 周边
-
-<img src="assets/readme/screenshots/goods.webp" width="100%" alt="立体卡、画册、吧唧、立牌、信封、马克杯、手机壳、钥匙扣、抱枕、明信片、挂画和色纸，印着公版名画">
-
-把画直接套到立体的周边上，看看做出来是什么样。
-
-<p align="center">
-  <img src="assets/readme/screenshots/goods-card.webp" width="52%" alt="狐狸和烫金月亮的立体卡慢慢转动">
-  <img src="assets/readme/screenshots/goods-book.webp" width="31%" alt="烫了细金框的蝴蝶画册慢慢转动">
-</p>
-
-- **十五种**：立体卡、吧唧、精装书、平装本、信封、立牌、钥匙扣、镭射票、色纸、明信片、拍立得、挂画、马克杯、抱枕、手机壳。尺寸和摆法可以换。
-- **烫金**：只烫一圈细框、只烫线条、只烫和前景色一样的地方，或者指定一个图层。金、银、玫瑰金、镭射，也能用画里自己的颜色。转起来，光会在金属上扫过去。
-- **表面**：哑光、亮膜、镭射、细闪。立牌和钥匙扣会沿着画的轮廓切边。
-- **导出**：图片可以透明底，动图存成 GIF 或 MP4。
 
 ### 动画
 

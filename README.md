@@ -1,7 +1,7 @@
 <p align="center">
   <img src="assets/readme/sai2-plugin-hero.svg" width="100%" alt="SAI2 Plugin">
 </p>
-<p align="center"><strong>Sculpt in 3D, run filters and pick colours by lightness without leaving PaintTool SAI Ver.2.</strong></p>
+<p align="center"><strong>Sculpt in 3D, preview your art as foil-stamped merch, run filters and pick colours by lightness without leaving PaintTool SAI Ver.2.</strong></p>
 <p align="center">
   <a href="https://github.com/oodadoudou/sai2-plugin/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/oodadoudou/sai2-plugin?style=flat-square"></a>
   <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%2064--bit-lightgrey?style=flat-square">
@@ -11,6 +11,11 @@
 
 <p align="center">
   <img src="assets/readme/screenshots/3d.webp" width="100%" alt="The 3D window with a chibi cat-eared girl holding a strawberry, and the list of her parts on the right">
+</p>
+
+<p align="center">
+  <img src="assets/readme/screenshots/goods-card.webp" width="61%" alt="A folded card with a fox and a gold foil moon, turning slowly">
+  <img src="assets/readme/screenshots/goods-book.webp" width="36.5%" alt="A book with a butterfly and a thin gold frame, turning slowly">
 </p>
 
 > [!IMPORTANT]
@@ -45,6 +50,17 @@ Shape a rough model, turn it to the angle you need and put it on the canvas as a
 <p align="center">
   <img src="assets/readme/screenshots/3d-turn.webp" width="42%" alt="The cat-eared girl turning slowly">
 </p>
+
+### Merch
+
+<img src="assets/readme/screenshots/goods.webp" width="100%" alt="A folded card, book, badge, standee, envelope, mug, phone case, key ring, pillow, postcards, hanging scroll and art board, printed with public domain art">
+
+Put your picture on real things in 3D and see how they would turn out.
+
+- **Fifteen things** — folded card, badge, hardcover, paperback, envelope, acrylic standee, key ring, holographic ticket, art board, postcard, instant photo, hanging scroll, mug, pillow and phone case, in several sizes and poses.
+- **Foil** — a thin frame, just the lines, everywhere close to the foreground colour, or a layer you choose. Gold, silver, rose gold, holographic, or the picture's own colours. Light sweeps over the metal as it turns.
+- **Surface** — matte, gloss, holographic or glitter. Standees and key rings are cut along the outline of the picture.
+- **Export** — a picture, with a clear background if you want one, or a GIF or MP4 of it turning.
 
 ### Filters
 
@@ -94,22 +110,6 @@ Shape a rough model, turn it to the angle you need and put it on the canvas as a
 - **Slices** — cut the canvas into a grid or along your own lines, as PNG or JPG.
 - **Showcase** — film, record, player, ticket, receipt and ring templates for posting.
 - **Drawing diary** — time, strokes, undos and the brushes you used, by day.
-
-### Merch
-
-<img src="assets/readme/screenshots/goods.webp" width="100%" alt="A folded card, book, badge, standee, envelope, mug, phone case, key ring, pillow, postcards, hanging scroll and art board, printed with public domain art">
-
-Put your picture on real things in 3D and see how they would turn out.
-
-<p align="center">
-  <img src="assets/readme/screenshots/goods-card.webp" width="52%" alt="A folded card with a fox and a gold foil moon, turning slowly">
-  <img src="assets/readme/screenshots/goods-book.webp" width="31%" alt="A book with a butterfly and a thin gold frame, turning slowly">
-</p>
-
-- **Fifteen things** — folded card, badge, hardcover, paperback, envelope, acrylic standee, key ring, holographic ticket, art board, postcard, instant photo, hanging scroll, mug, pillow and phone case, in several sizes and poses.
-- **Foil** — a thin frame, just the lines, everywhere close to the foreground colour, or a layer you choose. Gold, silver, rose gold, holographic, or the picture's own colours. Light sweeps over the metal as it turns.
-- **Surface** — matte, gloss, holographic or glitter. Standees and key rings are cut along the outline of the picture.
-- **Export** — a picture, with a clear background if you want one, or a GIF or MP4 of it turning.
 
 ### Animation
 
